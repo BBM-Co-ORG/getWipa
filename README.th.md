@@ -80,3 +80,10 @@ open build/Wipa.app
 - [Product Backlog](docs/BACKLOG.md)
 - [Versioning & Release Policy](docs/RELEASE_POLICY.md)
 - [macOS Changelog](macos/CHANGELOG.md) · [Android Changelog](android/CHANGELOG.md)
+
+---
+
+## สัญญาอนุญาต (License)
+
+Copyright © 2026 **BBM Co., Ltd.**  
+เผยแพร่ภายใต้สัญญาอนุญาต **[Apache License 2.0](LICENSE)** ดูรายละเอียดเพิ่มเติมใน [NOTICE](NOTICE)

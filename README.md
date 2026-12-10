@@ -81,3 +81,10 @@ All external model weights are stored outside the repository and outside `Wipa.a
 - [Product Backlog](docs/BACKLOG.md)
 - [Versioning & Release Policy](docs/RELEASE_POLICY.md)
 - [macOS Changelog](macos/CHANGELOG.md) · [Android Changelog](android/CHANGELOG.md)
+
+---
+
+## License
+
+Copyright © 2026 **BBM Co., Ltd.**  
+Licensed under the **[Apache License 2.0](LICENSE)**. See [NOTICE](NOTICE) for attribution details.
