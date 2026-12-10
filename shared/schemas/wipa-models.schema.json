@@ -1,0 +1,333 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wipa.local/schemas/wipa-models.schema.json",
+  "title": "Wipa Canonical Data Models",
+  "description": "Shared JSON schema matching macos/Sources/Wipa/Models/WipaModels.swift for cross-platform compatibility (macOS Swift Codable <-> Android Kotlin kotlinx.serialization).",
+  "type": "object",
+  "$defs": {
+    "UUID": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "ISODateTime": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO-8601 UTC timestamp for cross-platform sync/export."
+    },
+    "AIProvider": {
+      "type": "string",
+      "enum": [
+        "on_device",
+        "openthai",
+        "claude_cli",
+        "codex_cli",
+        "thclaws_cli",
+        "gemini",
+        "openai"
+      ]
+    },
+    "ASREngine": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "openthai_streaming",
+        "apple_speech",
+        "android_speech"
+      ]
+    },
+    "DictationStyle": {
+      "type": "string",
+      "enum": [
+        "auto_context",
+        "ai_prompt",
+        "natural",
+        "formal",
+        "casual",
+        "bullets",
+        "technical"
+      ]
+    },
+    "DictationPolishSpeed": {
+      "type": "string",
+      "enum": [
+        "fast",
+        "balanced"
+      ]
+    },
+    "SpeechLanguage": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "th-TH",
+        "en-US"
+      ]
+    },
+    "SummaryTemplate": {
+      "type": "string",
+      "enum": [
+        "meeting_notes",
+        "executive",
+        "brainstorm",
+        "interview",
+        "standup"
+      ]
+    },
+    "MeetingAudioSource": {
+      "type": "string",
+      "enum": [
+        "mic_and_system",
+        "system_only",
+        "mic_only"
+      ]
+    },
+    "TaskPriority": {
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "AgentToolType": {
+      "type": "string",
+      "enum": [
+        "create_task",
+        "apple_reminder",
+        "calendar_event",
+        "draft_email",
+        "save_note",
+        "run_shortcut",
+        "open_app",
+        "run_thclaws",
+        "manage_thclaws_bot",
+        "trigger_webhook",
+        "answer_only"
+      ]
+    },
+    "DictationEntry": {
+      "type": "object",
+      "required": [
+        "id",
+        "createdAt",
+        "rawText",
+        "polishedText",
+        "style",
+        "language",
+        "durationSeconds",
+        "pastedAutomatically",
+        "providerUsed"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/UUID" },
+        "createdAt": { "$ref": "#/$defs/ISODateTime" },
+        "rawText": { "type": "string" },
+        "polishedText": { "type": "string" },
+        "style": { "$ref": "#/$defs/DictationStyle" },
+        "language": { "$ref": "#/$defs/SpeechLanguage" },
+        "durationSeconds": { "type": "number", "minimum": 0 },
+        "pastedAutomatically": { "type": "boolean" },
+        "providerUsed": { "$ref": "#/$defs/AIProvider" },
+        "targetAppName": { "type": ["string", "null"] },
+        "isVoiceCommandEdit": { "type": "boolean", "default": false },
+        "polishLatencySeconds": { "type": ["number", "null"] }
+      }
+    },
+    "DictionaryEntry": {
+      "type": "object",
+      "required": ["id", "spokenTerm", "replacement"],
+      "properties": {
+        "id": { "$ref": "#/$defs/UUID" },
+        "spokenTerm": { "type": "string" },
+        "replacement": { "type": "string" },
+        "note": { "type": "string", "default": "" },
+        "isEnabled": { "type": "boolean", "default": true }
+      }
+    },
+    "VoiceSnippet": {
+      "type": "object",
+      "required": ["id", "triggerPhrase", "expansion"],
+      "properties": {
+        "id": { "$ref": "#/$defs/UUID" },
+        "triggerPhrase": { "type": "string" },
+        "expansion": { "type": "string" },
+        "note": { "type": "string", "default": "" },
+        "isEnabled": { "type": "boolean", "default": true }
+      }
+    },
+    "MeetingSlideSnapshot": {
+      "type": "object",
+      "required": ["id", "timestamp", "imageFileName"],
+      "properties": {
+        "id": { "$ref": "#/$defs/UUID" },
+        "timestamp": { "type": "number", "minimum": 0 },
+        "imageFileName": { "type": "string" },
+        "caption": { "type": "string", "default": "" },
+        "ocrText": { "type": "string", "default": "" },
+        "ocrEngineUsed": { "type": "string", "default": "" }
+      }
+    },
+    "TranscriptSegment": {
+      "type": "object",
+      "required": ["id", "speaker", "timestamp", "text"],
+      "properties": {
+        "id": { "$ref": "#/$defs/UUID" },
+        "speaker": { "type": "string" },
+        "timestamp": { "type": "string", "pattern": "^[0-9]{2,}:[0-9]{2}$" },
+        "text": { "type": "string" },
+        "isHighlighted": { "type": "boolean", "default": false }
+      }
+    },
+    "ActionItem": {
+      "type": "object",
+      "required": ["id", "title"],
+      "properties": {
+        "id": { "$ref": "#/$defs/UUID" },
+        "title": { "type": "string" },
+        "owner": { "type": "string", "default": "" },
+        "dueDate": { "type": "string", "default": "" },
+        "isCompleted": { "type": "boolean", "default": false },
+        "sentToAgent": { "type": "boolean", "default": false }
+      }
+    },
+    "MindMapNode": {
+      "type": "object",
+      "required": ["id", "title", "children"],
+      "properties": {
+        "id": { "$ref": "#/$defs/UUID" },
+        "title": { "type": "string" },
+        "children": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/MindMapNode" },
+          "default": []
+        }
+      }
+    },
+    "MeetingSummary": {
+      "type": "object",
+      "required": [
+        "overview",
+        "keyPoints",
+        "decisions",
+        "actionItems",
+        "mindMap",
+        "templateUsed",
+        "generatedAt"
+      ],
+      "properties": {
+        "overview": { "type": "string" },
+        "keyPoints": { "type": "array", "items": { "type": "string" } },
+        "decisions": { "type": "array", "items": { "type": "string" } },
+        "actionItems": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ActionItem" }
+        },
+        "mindMap": { "$ref": "#/$defs/MindMapNode" },
+        "templateUsed": { "$ref": "#/$defs/SummaryTemplate" },
+        "generatedAt": { "$ref": "#/$defs/ISODateTime" }
+      }
+    },
+    "ChatMessage": {
+      "type": "object",
+      "required": ["id", "role", "content", "timestamp"],
+      "properties": {
+        "id": { "$ref": "#/$defs/UUID" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string" },
+        "timestamp": { "$ref": "#/$defs/ISODateTime" }
+      }
+    },
+    "MeetingRecording": {
+      "type": "object",
+      "required": ["id", "title", "createdAt", "durationSeconds", "audioFileName"],
+      "properties": {
+        "id": { "$ref": "#/$defs/UUID" },
+        "title": { "type": "string" },
+        "createdAt": { "$ref": "#/$defs/ISODateTime" },
+        "durationSeconds": { "type": "number", "minimum": 0 },
+        "audioFileName": { "type": "string" },
+        "systemAudioFileName": { "type": ["string", "null"] },
+        "audioSource": { "$ref": "#/$defs/MeetingAudioSource", "default": "mic_only" },
+        "highlightTimestamps": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 0 },
+          "default": []
+        },
+        "slides": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/MeetingSlideSnapshot" },
+          "default": []
+        },
+        "transcript": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/TranscriptSegment" },
+          "default": []
+        },
+        "fullTranscriptText": { "type": "string", "default": "" },
+        "summary": {
+          "oneOf": [
+            { "$ref": "#/$defs/MeetingSummary" },
+            { "type": "null" }
+          ]
+        },
+        "askHistory": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ChatMessage" },
+          "default": []
+        },
+        "tags": { "type": "array", "items": { "type": "string" }, "default": [] },
+        "isProcessing": { "type": "boolean", "default": false }
+      }
+    },
+    "AgentTask": {
+      "type": "object",
+      "required": ["id", "title"],
+      "properties": {
+        "id": { "$ref": "#/$defs/UUID" },
+        "title": { "type": "string" },
+        "details": { "type": "string", "default": "" },
+        "dueDate": { "type": "string", "default": "" },
+        "priority": { "$ref": "#/$defs/TaskPriority", "default": "medium" },
+        "isCompleted": { "type": "boolean", "default": false },
+        "source": { "type": "string", "default": "Voice Agent" },
+        "createdAt": { "$ref": "#/$defs/ISODateTime" },
+        "tags": { "type": "array", "items": { "type": "string" }, "default": [] },
+        "groupPath": {
+          "type": "string",
+          "default": "",
+          "description": "Slash-delimited hierarchy up to 3 levels (e.g. 'Work/Q4/Release')."
+        }
+      }
+    },
+    "AgentActionPlan": {
+      "type": "object",
+      "required": ["id", "tool", "title", "summary", "parameters"],
+      "properties": {
+        "id": { "$ref": "#/$defs/UUID" },
+        "tool": { "$ref": "#/$defs/AgentToolType" },
+        "title": { "type": "string" },
+        "summary": { "type": "string" },
+        "parameters": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "requiresConfirmation": { "type": "boolean", "default": false },
+        "executed": { "type": "boolean", "default": false },
+        "executionResult": { "type": ["string", "null"] }
+      }
+    },
+    "AgentRunLog": {
+      "type": "object",
+      "required": ["id", "createdAt", "userCommand", "assistantReply", "actions"],
+      "properties": {
+        "id": { "$ref": "#/$defs/UUID" },
+        "createdAt": { "$ref": "#/$defs/ISODateTime" },
+        "userCommand": { "type": "string" },
+        "assistantReply": { "type": "string" },
+        "actions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AgentActionPlan" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,83 @@
+🌐 **English** | [ภาษาไทย](README.th.md)
+
+# Wipa (วิภา) — Voice Intelligence for macOS
+
+**Wipa** is a native macOS app (Swift + SwiftUI) crafted with a **Quiet Luminance & Liquid Glass** aesthetic that unifies three voice-driven workflows in one lightweight app — with native Thai-English intelligence, live **English / Thai** UI switching, and optional offline local AI models.
+
+📖 **[Read the Complete macOS User Guide (English)](docs/USER_GUIDE_MACOS.md)** · **[อ่านคู่มือ macOS ภาษาไทย](docs/USER_GUIDE_MACOS.th.md)**
+
+---
+
+## Key Capabilities (v0.4.0-preview.1)
+
+### 1. Quick Dictate (`Right ⌥` Hold-to-Talk / `⌥D`)
+- **Hold-to-Talk & Hands-Free Lock:** Hold **Right `⌥`** (configurable to `Fn`, Right `⌘`, or Right `⌃`) to speak and release to polish & paste instantly — or double-tap to lock hands-free recording. Press `Esc` anytime to cancel.
+- **App-Aware Smart Tone & AI Prompt Mode:** Reads the active macOS app, window title, and text near your cursor to automatically adapt tone: Casual for LINE/Slack, Formal for Mail/Docs, Technical for VS Code/Terminal/Xcode, and structured **AI Prompt** formatting for interactive AI chats & coding agents.
+- **Voice Edit Selection:** Highlight text in any app and speak an edit command (e.g., *"translate to polite Thai"*, *"summarize into 3 bullets"*) to replace it in place.
+- **Fast Polish Mode (`Fast ⚡`) & Thai/EN Backtrack:** Strips fillers and mid-sentence self-corrections, pastes short replies in `< 0.1s`, automatically **preserves your previous clipboard**, and plays subtle audio earcons.
+- **Voice Snippets & Voice Auto-Submit:** Expand multi-line templates with dynamic `{{date}}`, `{{time}}`, `{{weekday}}`, and `{{iso_date}}` variables in `< 0.05s`, and say *"send it"* / *"ส่งเลย"* at the end of a prompt to auto-press Enter.
+
+### 2. Bot-Free Voice Notes & Meetings (`⌘⇧R`)
+- **3 Bot-Free Audio Modes:** **Mic + System**, **System Only** (via Apple `ScreenCaptureKit` — works even with headphones), and **Mic Only**.
+- **Floating Meeting Mini-Bar:** Auto-collapses the main window into a draggable Liquid Glass floating bar with expand/collapse toggle, Pause/Resume, Highlight (`⌘⇧H`), Cancel with confirmation, and Stop & Summarize.
+- **3-Mode Slide Capture (`⌥S`) & Pluggable Slide OCR:** Capture **Full Screen (auto-hiding Wipa)**, **Selected Window**, or **Drag-to-Crop Region** with an instant thumbnail toast. Automatically extracts slide text/tables/figures via **OpenThai OCR / Typhoon OCR** (Ollama/vLLM) or offline **Apple Vision On-Device**, feeding slide content into summaries, search, and **Ask Wipa**.
+- **Local Speaker Diarization, 1-Click Rename & Click-to-Seek:** Offline voiceprint diarization (Pyannote 3.0 + TitaNet) separates `Speaker 1, 2, 3...`, 1-click batch speaker rename updates the whole transcript and summary, and clicking any timestamp jumps audio playback immediately.
+- **1-Click Export (`⌘⇧E`):** Copy formatted summaries for LINE/Slack, export Markdown with embedded slide PNG assets to `~/Documents/WipaNotes`, or draft a follow-up email with slide attachments in Apple Mail.
+
+### 3. Wipa Assistant (`⌥A`)
+- Execute local macOS workflows by voice or text: Wipa Task Board, **Apple Reminders**, **Apple Calendar**, **Apple Mail** drafts, Markdown Notes, **macOS Shortcuts**, and **Webhooks** (n8n / Make / custom backends).
+
+---
+
+## Supported Speech, OCR & AI Engines
+- **Speech-to-Text & Diarization (ASR):** OpenThai 2.0 ASR Streaming (WebSocket `/v1/live` + offline Pyannote/TitaNet `/v1/transcribe_diarized`), Apple Speech On-Device (automatic chunking for long audio), Gemini Multimodal, OpenAI Whisper.
+- **Slide OCR:** OpenThai OCR (`iapp/openthai2.0-ocr-markdown`, `2.1`), Typhoon OCR (`scb10x/typhoon-ocr-7b`, `1.5-2b`) via Ollama / llama.cpp / vLLM, and offline Apple Vision On-Device.
+- **LLM Polishing & Intelligence:** Claude Code CLI (`claude -p`), Codex CLI (`codex exec`), OpenThai 2.0 (Ollama / vLLM), Google Gemini API, OpenAI API, and offline On-Device mode.
+
+---
+
+## Download Preview Releases
+
+| Platform | Status | Download |
+| :--- | :--- | :--- |
+| **macOS** (Apple Silicon, macOS 14+) | **Preview Available (`v0.4.0-preview.1`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
+| **Windows / Android / iOS** | Planned | Coming soon |
+
+### Installing macOS Preview
+1. Download the latest `.dmg` or `.zip` from **[GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases)**.
+2. Open the `.dmg` and drag **Wipa.app** into **Applications** (or unzip `Wipa-*.zip` and move `Wipa.app` to `/Applications`).
+3. Because this preview build is ad-hoc signed (not yet notarized by Apple), remove the quarantine flag once before launching:
+   ```bash
+   xattr -cr /Applications/Wipa.app
+   open /Applications/Wipa.app
+   ```
+
+---
+
+## Build & Run from Source (macOS 14+)
+
+```bash
+./scripts/build-macos.sh
+open build/Wipa.app
+```
+
+### Optional: Install & Run OpenThai 2.0 ASR + Local Speaker Diarization
+All external model weights are stored outside the repository and outside `Wipa.app` at `~/Library/Application Support/Wipa/Models/`.
+
+```bash
+./scripts/setup-openthai-asr.sh
+./scripts/run-openthai-asr.sh
+```
+
+> All user data, API keys, recordings, and downloaded models remain outside the repo in `~/Library/Application Support/Wipa/`.
+
+---
+
+## Documentation
+- **[macOS User Guide & Keyboard Shortcuts (English)](docs/USER_GUIDE_MACOS.md)**
+- **[คู่มือการใช้งาน macOS ฉบับสมบูรณ์ (ภาษาไทย)](docs/USER_GUIDE_MACOS.th.md)**
+- [Brand Identity & UI Design Guide](docs/BRAND_GUIDE.md)
+- [Platform Capability Matrix](docs/PLATFORM_MATRIX.md)
+- [Product Backlog](docs/BACKLOG.md)
+- [Versioning & Release Policy](docs/RELEASE_POLICY.md)
+- [macOS Changelog](macos/CHANGELOG.md) · [Android Changelog](android/CHANGELOG.md)

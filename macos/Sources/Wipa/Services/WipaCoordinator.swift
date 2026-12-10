@@ -1,0 +1,1289 @@
+import Foundation
+import AppKit
+
+@MainActor
+final class WipaCoordinator: ObservableObject {
+    static let shared = WipaCoordinator()
+
+    @Published var isBusy: Bool = false
+    @Published var errorMessage: String?
+    @Published var draftMeetingTitle: String = ""
+    @Published var draftMeetingTemplate: SummaryTemplate = .meetingNotes
+    @Published var isConfirmingCancelMeeting: Bool = false
+    @Published var activeDictationContext: DictationContextSnapshot = .empty
+    @Published var activeDictationTriggerIsHold: Bool = false
+    @Published var activeDictationIsHandsFreeLocked: Bool = false
+
+    let store = WipaStore.shared
+    let recorder = AudioRecorderService.shared
+    let openThaiStream = OpenThaiStreamingService.shared
+    let systemCapture = SystemMeetingCaptureService.shared
+    let contextService = ActiveContextService.shared
+    let ai = AIService.shared
+    let hotkeys = HotkeyAndPasteService.shared
+    let executor = AgentExecutorService.shared
+
+    @Published var activeStreamingPurpose: AudioRecorderService.RecordingPurpose?
+    private var hudDismissTask: Task<Void, Never>?
+    private var activeMeetingSource: MeetingAudioSource = .micAndSystem
+    private var oneShotDictationStyleOverride: DictationStyle?
+    private var meetingProcessingTasks: [UUID: Task<Void, Never>] = [:]
+    @Published var activeProcessingMeetingIDs: Set<UUID> = []
+    @Published var translatingMeetingIDs: Set<UUID> = []
+    @Published var runningActionStartTimes: [UUID: Date] = [:]
+
+    var activeMeetingAudioSource: MeetingAudioSource {
+        activeMeetingSource
+    }
+
+    var isDictationRecordingActive: Bool {
+        (recorder.isRecording && recorder.activeMode == .dictation)
+            || (openThaiStream.isStreaming && activeStreamingPurpose == .dictation)
+    }
+
+    var isAgentVoiceRecordingActive: Bool {
+        (recorder.isRecording && recorder.activeMode == .agentCommand)
+            || (openThaiStream.isStreaming && activeStreamingPurpose == .agentCommand)
+    }
+
+    private init() {}
+
+    func setup() {
+        WipaLogger.shared.info("App", "WipaCoordinator setup started (provider=\(store.settings.provider.rawValue), asr=\(store.settings.asrEngine.rawValue))")
+        hotkeys.onDictationHotkey = { [weak self] in
+            Task { @MainActor in
+                await self?.toggleDictationRecording()
+            }
+        }
+        hotkeys.onAgentHotkey = { [weak self] in
+            Task { @MainActor in
+                await self?.toggleAgentVoiceRecording()
+            }
+        }
+        hotkeys.onSlideCaptureHotkey = { [weak self] in
+            Task { @MainActor in
+                await self?.handleSlideHotkeyTriggered()
+            }
+        }
+        hotkeys.onHoldToTalkStart = { [weak self] isHandsFree in
+            Task { @MainActor in
+                await self?.startDictationRecording(isHold: !isHandsFree, isHandsFree: isHandsFree)
+            }
+        }
+        hotkeys.onHoldToTalkRelease = { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                let isDictating = (self.openThaiStream.isStreaming && self.activeStreamingPurpose == .dictation)
+                    || (self.recorder.isRecording && self.recorder.activeMode == .dictation)
+                if isDictating {
+                    await self.finishDictationRecording()
+                }
+            }
+        }
+        hotkeys.onHoldToTalkAbort = { [weak self] in
+            Task { @MainActor in
+                await self?.cancelActiveVoiceRecording()
+            }
+        }
+        hotkeys.registerHotkeys(
+            dictationPreset: store.settings.dictationHotkey,
+            agentPreset: store.settings.agentHotkey,
+            slidePreset: store.settings.slideCaptureHotkey
+        )
+        hotkeys.configureHoldToTalkMonitor(
+            preset: store.settings.holdToTalkKey,
+            doubleTapEnabled: store.settings.enableDoubleTapHandsFree
+        )
+    }
+
+    private func handleSlideHotkeyTriggered() async {
+        guard isMeetingRecordingActive else {
+            showHUDTransient(.error(L10n.t("เริ่มอัดเสียงใน 'บันทึก & สรุป' ก่อนกดเก็บสไลด์", "Start a meeting recording before capturing slides")))
+            return
+        }
+        await captureMeetingSlide()
+    }
+
+    // MARK: - Quick Dictate Flow
+
+    func toggleDictationRecording() async {
+        if openThaiStream.isStreaming {
+            if activeStreamingPurpose == .dictation {
+                await finishDictationRecording()
+            } else if activeStreamingPurpose == .agentCommand {
+                await finishAgentVoiceRecording()
+            } else {
+                await cancelActiveVoiceRecording()
+            }
+            return
+        }
+
+        if recorder.isRecording {
+            if recorder.activeMode == .dictation {
+                await finishDictationRecording()
+            } else if recorder.activeMode == .agentCommand {
+                await finishAgentVoiceRecording()
+            } else {
+                showHUDTransient(.error(L10n.t("กำลังอัดเสียงประชุมอยู่ กรุณาหยุดการประชุมก่อน", "A meeting recording is currently active")))
+            }
+            return
+        }
+
+        await startDictationRecording(isHold: false, isHandsFree: false)
+    }
+
+    func startDictationRecording(isHold: Bool, isHandsFree: Bool, styleOverride: DictationStyle? = nil) async {
+        guard !openThaiStream.isStreaming && !recorder.isRecording else { return }
+
+        // Prevent race condition when user re-triggers while previous dictation is still processing
+        if isBusy {
+            let msg = L10n.t("กำลังประมวลผลเสียงรอบก่อนหน้าอยู่ กรุณารอสักครู่", "Still processing previous audio — please wait")
+            WipaLogger.shared.warning("Dictation", "Ignored start while busy")
+            showHUDTransient(.error(msg))
+            hotkeys.resetHoldToTalkState()
+            return
+        }
+
+        // Fail loud if selected AI provider is missing required credentials/CLI
+        if let issue = ai.configurationIssue(settings: store.settings) {
+            errorMessage = issue
+            showHUDTransient(.error(L10n.t("ยังไม่ได้ตั้งค่า AI — ตรวจสอบหน้าตั้งค่า", "AI not configured — check Settings")))
+            hotkeys.resetHoldToTalkState()
+            return
+        }
+
+        oneShotDictationStyleOverride = styleOverride
+        activeDictationTriggerIsHold = isHold
+        activeDictationIsHandsFreeLocked = isHandsFree
+
+        // Capture active macOS app, window title, selected text & nearby text BEFORE starting HUD
+        activeDictationContext = contextService.captureSnapshot(readScreenText: store.settings.enableContextAwareness)
+
+        // Check OpenThai 2.0 ASR Streaming (real-time live stream, no 60s limit)
+        if store.settings.asrEngine == .openThaiStreaming {
+            let ready = await openThaiStream.pingASRServer(baseURL: store.settings.openThaiASRBaseURL)
+            guard ready else {
+                let msg = "ไม่สามารถเชื่อมต่อ OpenThai 2.0 ASR Streaming ที่ \(store.settings.openThaiASRBaseURL) ได้ กรุณากด \"เปิด Local ASR\" ในหน้าตั้งค่าหรือตรวจสอบเซิร์ฟเวอร์"
+                WipaLogger.shared.error("Dictation", msg)
+                errorMessage = msg
+                showHUDTransient(.error(L10n.t("OpenThai ASR Server ไม่ตอบสนอง", "OpenThai ASR Server unreachable")))
+                return
+            }
+            do {
+                activeStreamingPurpose = .dictation
+                try await openThaiStream.startLiveStreaming(baseURL: store.settings.openThaiASRBaseURL)
+                armEscapeCancel()
+                setHUD(.recordingDictation)
+                return
+            } catch {
+                activeStreamingPurpose = nil
+                WipaLogger.shared.error("Dictation", "OpenThai live stream failed: \(error.localizedDescription)")
+                errorMessage = L10n.t("เริ่มสตรีม OpenThai ASR ไม่สำเร็จ: \(error.localizedDescription)", "Failed to start OpenThai ASR stream: \(error.localizedDescription)")
+                showHUDTransient(.error(L10n.t("เริ่มสตรีม OpenThai ASR ไม่สำเร็จ", "OpenThai ASR stream failed")))
+                return
+            }
+        } else if store.settings.asrEngine == .auto {
+            // In auto mode, prefer OpenThai 2.0 ASR Streaming whenever the local/remote server is ready!
+            if await openThaiStream.pingASRServer(baseURL: store.settings.openThaiASRBaseURL) {
+                do {
+                    activeStreamingPurpose = .dictation
+                    try await openThaiStream.startLiveStreaming(baseURL: store.settings.openThaiASRBaseURL)
+                    WipaLogger.shared.info("Dictation", "Auto mode connected to live OpenThai 2.0 ASR Streaming")
+                    armEscapeCancel()
+                    setHUD(.recordingDictation)
+                    return
+                } catch {
+                    activeStreamingPurpose = nil
+                    WipaLogger.shared.warning("Dictation", "Auto OpenThai stream error: \(error.localizedDescription) — falling back to file capture")
+                }
+            }
+        }
+
+        let fileName = "dictation-\(UUID().uuidString).m4a"
+        let url = store.audioURL(for: fileName)
+        do {
+            try await recorder.startRecording(to: url, purpose: .dictation)
+            WipaLogger.shared.info("Dictation", "Started file recording -> \(fileName)")
+            armEscapeCancel()
+            setHUD(.recordingDictation)
+        } catch {
+            WipaLogger.shared.error("Dictation", "Mic recording failed: \(error.localizedDescription)")
+            errorMessage = error.localizedDescription
+            showHUDTransient(.error(error.localizedDescription))
+        }
+    }
+
+    private func armEscapeCancel() {
+        WipaSoundService.shared.playStart()
+        hotkeys.startEscapeCancelMonitor { [weak self] in
+            Task { @MainActor in
+                await self?.cancelActiveVoiceRecording()
+            }
+        }
+    }
+
+    func cancelActiveVoiceRecording() async {
+        hotkeys.stopEscapeCancelMonitor()
+        hotkeys.resetHoldToTalkState()
+        activeDictationTriggerIsHold = false
+        activeDictationIsHandsFreeLocked = false
+        var cancelled = false
+        if openThaiStream.isStreaming {
+            activeStreamingPurpose = nil
+            _ = await openThaiStream.stopLiveStreaming()
+            cancelled = true
+        }
+        if recorder.isRecording && (recorder.activeMode == .dictation || recorder.activeMode == .agentCommand) {
+            recorder.cancelRecording()
+            cancelled = true
+        }
+        if cancelled {
+            WipaSoundService.shared.playCancel()
+            WipaLogger.shared.info("Dictation", "Cancelled active voice recording via Esc / HUD")
+            showHUDTransient(.completed(L10n.t("ยกเลิกการอัดเสียงแล้ว", "Recording cancelled")))
+        }
+    }
+
+    var isVoiceCommandEditActive: Bool {
+        store.settings.enableVoiceCommandMode && activeDictationContext.hasSelectedText
+    }
+
+    private func extractVoiceSubmitIntent(from text: String) -> (cleanedText: String, shouldSubmit: Bool) {
+        guard store.settings.enableVoiceAutoSubmit else {
+            return (text, false)
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trailingPunctuation = CharacterSet(charactersIn: " .!?,;:\"'")
+        let strippedTail = trimmed.trimmingCharacters(in: trailingPunctuation)
+        let lower = strippedTail.lowercased()
+
+        let cues = [
+            "ส่งข้อความเลยครับ", "ส่งข้อความเลยค่ะ", "ส่งข้อความเลย",
+            "กดส่งเลยครับ", "กดส่งเลยค่ะ", "กดส่งเลย",
+            "ส่งเลยครับ", "ส่งเลยค่ะ", "ส่งเลย",
+            "submit now", "send it", "hit enter"
+        ]
+
+        for cue in cues {
+            if lower.hasSuffix(cue) {
+                let prefixEnd = strippedTail.index(strippedTail.endIndex, offsetBy: -cue.count)
+                let remaining = String(strippedTail[..<prefixEnd])
+                    .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ",.:;-")))
+                // Only auto-submit when there is real message content before the cue
+                if !remaining.isEmpty {
+                    return (remaining, true)
+                }
+            }
+        }
+        return (text, false)
+    }
+
+    func finishDictationRecording() async {
+        hotkeys.stopEscapeCancelMonitor()
+        hotkeys.resetHoldToTalkState()
+        activeDictationTriggerIsHold = false
+        activeDictationIsHandsFreeLocked = false
+        if openThaiStream.isStreaming && activeStreamingPurpose == .dictation {
+            activeStreamingPurpose = nil
+            let streamed = await openThaiStream.stopLiveStreaming()
+            guard !streamed.text.isEmpty else {
+                let msg = "ไม่พบคำพูดจาก OpenThai 2.0 ASR Streaming (ระยะเวลา \(String(format: "%.1f", streamed.duration)) วินาที) กรุณาเช็กไมโครโฟน"
+                WipaLogger.shared.warning("Dictation", msg)
+                errorMessage = msg
+                showHUDTransient(.error(L10n.t("ไม่พบคำพูดจากไมโครโฟน", "No speech detected from microphone")))
+                return
+            }
+
+            let ctx = activeDictationContext
+            let styleOverride = oneShotDictationStyleOverride
+            oneShotDictationStyleOverride = nil
+            let resolvedStyle = styleOverride ?? ctx.effectiveStyle(for: store.settings.dictationStyle)
+            let contextBlock = store.settings.enableContextAwareness
+                ? ctx.promptContextBlock(includeScreenText: !isVoiceCommandEditActive)
+                : ""
+            let commandMode = isVoiceCommandEditActive
+
+            let polishStart = Date()
+            let submitCheck = commandMode
+                ? (cleanedText: streamed.text, shouldSubmit: false)
+                : extractVoiceSubmitIntent(from: streamed.text)
+            let spokenForProcessing = submitCheck.cleanedText
+            let shouldAutoSubmit = submitCheck.shouldSubmit
+
+            // Fast-path: Exact Voice Snippet match expands immediately (<10ms) with zero LLM wait!
+            if !commandMode, let snippet = store.exactSnippetMatch(for: spokenForProcessing) {
+                let expanded = store.expandSnippetTemplate(snippet.expansion)
+                let pasted = hotkeys.copyAndAutoPaste(
+                    text: expanded,
+                    autoPaste: store.settings.autoPasteEnabled,
+                    preserveClipboard: store.settings.preserveClipboardOnAutoPaste,
+                    pressEnterAfterPaste: shouldAutoSubmit
+                )
+                let entry = DictationEntry(
+                    rawText: streamed.text,
+                    polishedText: expanded,
+                    style: resolvedStyle,
+                    language: store.settings.language,
+                    durationSeconds: streamed.duration,
+                    pastedAutomatically: pasted,
+                    providerUsed: .onDevice,
+                    targetAppName: ctx.appName.isEmpty ? nil : ctx.appName,
+                    polishLatencySeconds: Date().timeIntervalSince(polishStart)
+                )
+                store.dictations.insert(entry, at: 0)
+                let msg = pasted
+                    ? (shouldAutoSubmit
+                       ? L10n.t("แทรกและส่ง Snippet แล้ว ↵", "Inserted & sent snippet ↵")
+                       : L10n.t("แทรก Snippet \"\(snippet.triggerPhrase)\" แล้ว", "Inserted snippet \"\(snippet.triggerPhrase)\""))
+                    : L10n.t("คัดลอก Snippet แล้ว", "Copied snippet")
+                WipaSoundService.shared.playSuccess()
+                WipaLogger.shared.info("Snippet", "Instant snippet match '\(snippet.triggerPhrase)' (\(expanded.count) chars, autoSubmit=\(shouldAutoSubmit))")
+                store.lastStatusBanner = msg
+                showHUDTransient(.completed(msg))
+                return
+            }
+
+            isBusy = true
+            setHUD(.processing(commandMode
+                               ? L10n.t("กำลังแก้ข้อความตามคำสั่งเสียง...", "Editing selected text by voice...")
+                               : L10n.t("กำลังเกลาคำ (\(resolvedStyle.shortName))...", "Polishing (\(resolvedStyle.shortName))...")))
+            do {
+                let outputRaw: String
+                if commandMode {
+                    outputRaw = try await ai.transformSelectedText(
+                        selectedText: ctx.selectedText,
+                        instruction: streamed.text,
+                        settings: store.settings,
+                        dictionaryContext: store.dictionaryPromptContext(),
+                        extraContext: contextBlock
+                    )
+                } else {
+                    outputRaw = try await ai.polishExistingText(
+                        rawText: spokenForProcessing,
+                        settings: store.settings,
+                        dictionaryContext: store.dictionaryPromptContext(),
+                        styleOverride: resolvedStyle,
+                        extraContext: contextBlock
+                    )
+                }
+                let finalPolished = store.applySnippets(to: store.applyDictionary(to: outputRaw)).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !finalPolished.isEmpty else {
+                    throw NSError(domain: "Wipa.Dictation", code: 10, userInfo: [NSLocalizedDescriptionKey: "AI ส่งผลลัพธ์ว่างเปล่ากลับมา"])
+                }
+                let pasted = hotkeys.copyAndAutoPaste(
+                    text: finalPolished,
+                    autoPaste: store.settings.autoPasteEnabled,
+                    preserveClipboard: store.settings.preserveClipboardOnAutoPaste,
+                    pressEnterAfterPaste: shouldAutoSubmit
+                )
+                let latency = Date().timeIntervalSince(polishStart)
+
+                let rawRecord = commandMode
+                    ? "คำสั่ง: \(streamed.text)\nต้นฉบับ: \(ctx.selectedText)"
+                    : streamed.text
+
+                let entry = DictationEntry(
+                    rawText: rawRecord,
+                    polishedText: finalPolished,
+                    style: resolvedStyle,
+                    language: store.settings.language,
+                    durationSeconds: streamed.duration,
+                    pastedAutomatically: pasted,
+                    providerUsed: store.settings.provider,
+                    targetAppName: ctx.appName.isEmpty ? nil : ctx.appName,
+                    isVoiceCommandEdit: commandMode,
+                    polishLatencySeconds: latency
+                )
+                store.dictations.insert(entry, at: 0)
+                let statusMsg: String
+                if commandMode {
+                    statusMsg = pasted ? L10n.t("แก้ข้อความแทนที่แล้ว", "Replaced selected text") : L10n.t("คัดลอกข้อความที่แก้แล้ว", "Copied edited text")
+                } else if pasted && shouldAutoSubmit {
+                    statusMsg = L10n.t("พิมพ์และส่งข้อความแล้ว ↵", "Pasted & submitted ↵")
+                } else {
+                    statusMsg = pasted ? L10n.t("พิมพ์ข้อความลงแอปแล้ว", "Pasted into app") : L10n.t("คัดลอกข้อความลงคลิปบอร์ดแล้ว", "Copied to clipboard")
+                }
+                WipaSoundService.shared.playSuccess()
+                WipaLogger.shared.info("Dictation", "Live \(commandMode ? "voice-edit" : "dictation") complete (\(finalPolished.count) chars, pasted=\(pasted))")
+                store.lastStatusBanner = statusMsg
+                showHUDTransient(.completed(statusMsg))
+            } catch {
+                WipaLogger.shared.error("Dictation", "Polish/edit failed (preserving raw transcript): \(error.localizedDescription)")
+                let fallbackText = store.applyDictionary(to: streamed.text)
+                let savedEntry = DictationEntry(
+                    rawText: streamed.text,
+                    polishedText: fallbackText,
+                    style: resolvedStyle,
+                    language: store.settings.language,
+                    durationSeconds: streamed.duration,
+                    pastedAutomatically: false,
+                    providerUsed: .onDevice,
+                    targetAppName: ctx.appName.isEmpty ? nil : ctx.appName,
+                    isVoiceCommandEdit: commandMode
+                )
+                store.dictations.insert(savedEntry, at: 0)
+                errorMessage = "ถอดเสียงสำเร็จ (\(streamed.text.count) ตัวอักษร — เก็บข้อความดิบไว้ในประวัติให้แล้ว) แต่ประมวลผลด้วย \(store.settings.provider.shortName) ไม่สำเร็จ:\n\n\(error.localizedDescription)"
+                showHUDTransient(.error(L10n.t("ประมวลผลไม่สำเร็จ — เก็บข้อความดิบไว้แล้ว", "Polish failed — raw text saved")))
+            }
+            isBusy = false
+            return
+        }
+
+        guard let capture = recorder.stopRecording() else { return }
+        WipaLogger.shared.info("Dictation", "Stopped file recording (duration=\(String(format: "%.1f", capture.duration))s)")
+
+        let ctx = activeDictationContext
+        let styleOverride = oneShotDictationStyleOverride
+        oneShotDictationStyleOverride = nil
+        let resolvedStyle = styleOverride ?? ctx.effectiveStyle(for: store.settings.dictationStyle)
+        let contextBlock = store.settings.enableContextAwareness
+            ? ctx.promptContextBlock(includeScreenText: !isVoiceCommandEditActive)
+            : ""
+        let commandMode = isVoiceCommandEditActive
+
+        let filePolishStart = Date()
+        isBusy = true
+        setHUD(.processing(commandMode
+                           ? L10n.t("กำลังแก้ข้อความตามคำสั่งเสียง...", "Editing selected text by voice...")
+                           : L10n.t("กำลังถอดเสียงและเกลาคำ (\(resolvedStyle.shortName))...", "Transcribing & polishing (\(resolvedStyle.shortName))...")))
+
+        do {
+            let rawText: String
+            let outputRaw: String
+            let providerUsed: AIProvider
+
+            if commandMode {
+                let instruction = try await ai.transcribeAudioOnly(audioURL: capture.url, settings: store.settings)
+                guard !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw NSError(domain: "Wipa.Dictation", code: 11, userInfo: [NSLocalizedDescriptionKey: "ไม่ได้รับคำสั่งเสียงสำหรับแก้ข้อความ"])
+                }
+                rawText = "คำสั่ง: \(instruction)\nต้นฉบับ: \(ctx.selectedText)"
+                outputRaw = try await ai.transformSelectedText(
+                    selectedText: ctx.selectedText,
+                    instruction: instruction,
+                    settings: store.settings,
+                    dictionaryContext: store.dictionaryPromptContext(),
+                    extraContext: contextBlock
+                )
+                providerUsed = store.settings.provider
+            } else {
+                let result = try await ai.transcribeAndPolishDictation(
+                    audioURL: capture.url,
+                    settings: store.settings,
+                    dictionaryContext: store.dictionaryPromptContext(),
+                    styleOverride: resolvedStyle,
+                    extraContext: contextBlock
+                )
+                rawText = result.rawText
+                outputRaw = result.polishedText
+                providerUsed = result.providerUsed
+            }
+
+            let rawSubmitCheck = commandMode
+                ? (cleanedText: outputRaw, shouldSubmit: false)
+                : extractVoiceSubmitIntent(from: outputRaw)
+            let finalPolished = store.applySnippets(to: store.applyDictionary(to: rawSubmitCheck.cleanedText)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !finalPolished.isEmpty else {
+                let preserved = preserveFailedAudio(capture.url)
+                let msg = "ถอดเสียงได้ค่าว่าง (อัดไป \(String(format: "%.1f", capture.duration)) วินาที) — เก็บไฟล์เสียงสำรองไว้ให้แล้วที่ \(preserved.lastPathComponent) กรุณาตรวจไมโครโฟนหรือเปิดใช้ OpenThai 2.0 ASR Streaming"
+                WipaLogger.shared.error("Dictation", msg)
+                errorMessage = msg
+                showHUDTransient(.error(L10n.t("ถอดเสียงได้ค่าว่าง (เก็บไฟล์สำรองไว้แล้ว)", "Empty transcript (audio backup saved)")))
+                isBusy = false
+                return
+            }
+
+            try? FileManager.default.removeItem(at: capture.url)
+            let pasted = hotkeys.copyAndAutoPaste(
+                text: finalPolished,
+                autoPaste: store.settings.autoPasteEnabled,
+                preserveClipboard: store.settings.preserveClipboardOnAutoPaste,
+                pressEnterAfterPaste: rawSubmitCheck.shouldSubmit
+            )
+
+            let entry = DictationEntry(
+                rawText: rawText,
+                polishedText: finalPolished,
+                style: resolvedStyle,
+                language: store.settings.language,
+                durationSeconds: capture.duration,
+                pastedAutomatically: pasted,
+                providerUsed: providerUsed,
+                targetAppName: ctx.appName.isEmpty ? nil : ctx.appName,
+                isVoiceCommandEdit: commandMode,
+                polishLatencySeconds: Date().timeIntervalSince(filePolishStart)
+            )
+            store.dictations.insert(entry, at: 0)
+
+            let statusMsg: String
+            if commandMode {
+                statusMsg = pasted ? L10n.t("แก้ข้อความแทนที่แล้ว", "Replaced selected text") : L10n.t("คัดลอกข้อความที่แก้แล้ว", "Copied edited text")
+            } else if pasted && rawSubmitCheck.shouldSubmit {
+                statusMsg = L10n.t("พิมพ์และส่งข้อความแล้ว ↵", "Pasted & submitted ↵")
+            } else {
+                statusMsg = pasted ? L10n.t("พิมพ์ข้อความลงแอปแล้ว", "Pasted into app") : L10n.t("คัดลอกข้อความลงคลิปบอร์ดแล้ว", "Copied to clipboard")
+            }
+            WipaSoundService.shared.playSuccess()
+            WipaLogger.shared.info("Dictation", "File \(commandMode ? "voice-edit" : "dictation") complete (\(finalPolished.count) chars, provider=\(providerUsed.shortName), pasted=\(pasted))")
+            store.lastStatusBanner = statusMsg
+            showHUDTransient(.completed(statusMsg))
+        } catch {
+            let preserved = preserveFailedAudio(capture.url)
+            WipaLogger.shared.error("Dictation", "Dictation error (saved backup \(preserved.lastPathComponent)): \(error.localizedDescription)")
+            errorMessage = "\(error.localizedDescription)\n\n(สำรองไฟล์เสียงไว้แล้วที่: \(preserved.path))"
+            showHUDTransient(.error(L10n.t("ประมวลผลไม่สำเร็จ — ดูรายละเอียด", "Processing failed — see details")))
+        }
+        isBusy = false
+    }
+
+    private func preserveFailedAudio(_ url: URL) -> URL {
+        let failedDir = store.baseDirectory.appendingPathComponent("FailedAudio", isDirectory: true)
+        try? FileManager.default.createDirectory(at: failedDir, withIntermediateDirectories: true)
+        let dest = failedDir.appendingPathComponent(url.lastPathComponent)
+        if FileManager.default.fileExists(atPath: url.path) {
+            try? FileManager.default.moveItem(at: url, to: dest)
+        }
+        return dest
+    }
+
+    private func shouldUseLiveOpenThaiStream() -> Bool {
+        store.settings.asrEngine == .openThaiStreaming || store.settings.asrEngine == .auto
+    }
+
+    // MARK: - Voice Notes & Meeting Recording Flow
+
+    var isMeetingRecordingActive: Bool {
+        (recorder.isRecording && recorder.activeMode == .meeting) || systemCapture.isCapturingSystemAudio
+    }
+
+    var isMeetingPaused: Bool {
+        if activeMeetingSource == .systemOnly {
+            return systemCapture.isPaused
+        }
+        return recorder.isPaused
+    }
+
+    var activeMeetingElapsedTime: TimeInterval {
+        if activeMeetingSource == .systemOnly {
+            return systemCapture.elapsedTime
+        }
+        return recorder.elapsedTime
+    }
+
+    var activeMeetingWaveform: [Float] {
+        if activeMeetingSource == .systemOnly {
+            return systemCapture.waveformSamples
+        }
+        return recorder.waveformSamples
+    }
+
+    var activeMeetingHighlightCount: Int {
+        if activeMeetingSource == .systemOnly {
+            return systemCapture.highlightTimestamps.count
+        }
+        return recorder.highlightTimestamps.count
+    }
+
+    func startMeetingRecording(source: MeetingAudioSource = .micAndSystem) async {
+        guard !isMeetingRecordingActive && !recorder.isRecording else { return }
+        let sessionID = UUID().uuidString
+        let micURL = store.audioURL(for: "meeting-\(sessionID)-mic.m4a")
+        let sysURL = store.audioURL(for: "meeting-\(sessionID)-sys.m4a")
+
+        activeMeetingSource = source
+        isConfirmingCancelMeeting = false
+        systemCapture.clearCapturedSlides()
+        WipaLogger.shared.info("Meeting", "Starting meeting recording (source=\(source.rawValue))")
+
+        do {
+            switch source {
+            case .systemOnly:
+                try await systemCapture.startSystemAudioCapture(to: sysURL)
+            case .micOnly:
+                try await recorder.startRecording(to: micURL, purpose: .meeting)
+            case .micAndSystem:
+                try await recorder.startRecording(to: micURL, purpose: .meeting)
+                do {
+                    try await systemCapture.startSystemAudioCapture(to: sysURL)
+                } catch {
+                    recorder.cancelRecording()
+                    WipaLogger.shared.error("Meeting", "System audio start failed: \(error.localizedDescription)")
+                    errorMessage = error.localizedDescription
+                    return
+                }
+            }
+            FloatingMeetingBarController.shared.show(minimizeMainWindow: store.settings.autoMinimizeOnMeetingRecord)
+            if store.settings.autoCaptureSlidesEnabled {
+                startAutoSlideCaptureIfAuthorized()
+            }
+            if store.settings.meetingLiveMode != .postOnly {
+                if store.settings.meetingLiveMode == .liveCopilot {
+                    LiveMeetingDigestService.shared.start(settings: store.settings)
+                    LiveMeetingTranscriptionService.shared.onSegmentSettled = { segment in
+                        LiveMeetingDigestService.shared.handleNewSettledSegment(segment)
+                    }
+                } else {
+                    LiveMeetingDigestService.shared.cancel()
+                    LiveMeetingTranscriptionService.shared.onSegmentSettled = nil
+                }
+                LiveMeetingTranscriptionService.shared.start(
+                    source: source,
+                    settings: store.settings,
+                    elapsedProvider: { [weak self] in self?.activeMeetingElapsedTime ?? 0 }
+                )
+            } else {
+                LiveMeetingTranscriptionService.shared.cancel()
+                LiveMeetingDigestService.shared.cancel()
+            }
+        } catch {
+            WipaLogger.shared.error("Meeting", "Meeting recording start failed: \(error.localizedDescription)")
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func toggleMeetingPause() {
+        if activeMeetingSource == .systemOnly {
+            let nextPaused = !systemCapture.isPaused
+            systemCapture.setPaused(nextPaused)
+            AutoSlideCaptureService.shared.setPaused(nextPaused)
+            LiveMeetingTranscriptionService.shared.setPaused(nextPaused)
+            return
+        }
+        if recorder.isPaused {
+            recorder.resumeRecording()
+            systemCapture.setPaused(false)
+            AutoSlideCaptureService.shared.setPaused(false)
+            LiveMeetingTranscriptionService.shared.setPaused(false)
+        } else {
+            recorder.pauseRecording()
+            systemCapture.setPaused(true)
+            AutoSlideCaptureService.shared.setPaused(true)
+            LiveMeetingTranscriptionService.shared.setPaused(true)
+        }
+    }
+
+    func toggleAutoSlideCaptureDuringMeeting() {
+        let next = !store.settings.autoCaptureSlidesEnabled
+        store.settings.autoCaptureSlidesEnabled = next
+        guard isMeetingRecordingActive else { return }
+        if next {
+            startAutoSlideCaptureIfAuthorized()
+        } else {
+            AutoSlideCaptureService.shared.stop()
+        }
+    }
+
+    private func startAutoSlideCaptureIfAuthorized() {
+        systemCapture.refreshPermissionStatus()
+        guard systemCapture.isScreenCaptureAuthorized else {
+            systemCapture.requestScreenCapturePermission()
+            store.lastStatusBanner = L10n.t("กรุณาอนุญาตสิทธิ์ Screen Recording เพื่อเปิดเก็บสไลด์อัตโนมัติ", "Grant Screen Recording permission for Auto Slide")
+            return
+        }
+        AutoSlideCaptureService.shared.start(
+            timestampProvider: { [weak self] in self?.activeMeetingElapsedTime ?? 0 },
+            store: store,
+            systemCapture: systemCapture
+        )
+        if isMeetingPaused {
+            AutoSlideCaptureService.shared.setPaused(true)
+        }
+    }
+
+    private func recordHighlightTimestampOnly() {
+        if activeMeetingSource == .systemOnly {
+            systemCapture.addHighlight()
+        } else {
+            recorder.addHighlight()
+        }
+    }
+
+    func addMeetingHighlight() {
+        guard isMeetingRecordingActive else { return }
+        recordHighlightTimestampOnly()
+        let captureMode: SlideCaptureMode = {
+            let configured = store.settings.slideCaptureMode
+            if configured == .cropRegion {
+                return systemCapture.selectedWindowID != nil ? .selectedWindow : .fullScreen
+            }
+            return configured
+        }()
+        Task {
+            await captureMeetingSlide(overrideMode: captureMode, alsoAddHighlight: false)
+        }
+    }
+
+    func captureMeetingSlide(overrideMode: SlideCaptureMode? = nil, alsoAddHighlight: Bool = true) async {
+        guard isMeetingRecordingActive else { return }
+        let ts = activeMeetingElapsedTime
+        let mode = overrideMode ?? store.settings.slideCaptureMode
+        do {
+            let captured = try await systemCapture.captureSlideSnapshot(
+                timestamp: ts,
+                store: store,
+                mode: mode,
+                windowID: systemCapture.selectedWindowID,
+                onBeforeInteractiveCapture: {
+                    FloatingMeetingBarController.shared.setTemporarilyHidden(true)
+                },
+                onAfterInteractiveCapture: {
+                    FloatingMeetingBarController.shared.setTemporarilyHidden(false)
+                }
+            )
+            if captured != nil {
+                if alsoAddHighlight {
+                    recordHighlightTimestampOnly()
+                }
+                WipaLogger.shared.info("Slide", "Captured slide (mode=\(mode.rawValue), total=\(systemCapture.capturedSlides.count))")
+            }
+        } catch {
+            WipaLogger.shared.error("Slide", "Slide capture failed: \(error.localizedDescription)")
+            errorMessage = error.localizedDescription
+            showHUDTransient(.error(L10n.t("เก็บสไลด์ไม่สำเร็จ — ตรวจสิทธิ์หน้าจอ", "Slide capture failed — check Screen permission")))
+        }
+    }
+
+    func cancelMeetingRecording() async {
+        guard isMeetingRecordingActive else {
+            isConfirmingCancelMeeting = false
+            FloatingMeetingBarController.shared.hide(restoreMainWindow: true)
+            return
+        }
+
+        AutoSlideCaptureService.shared.stop()
+        LiveMeetingTranscriptionService.shared.cancel()
+        LiveMeetingDigestService.shared.cancel()
+        let discardedSlides = systemCapture.capturedSlides
+        for slide in discardedSlides {
+            try? FileManager.default.removeItem(at: store.slideURL(for: slide.imageFileName))
+        }
+        systemCapture.clearCapturedSlides()
+
+        if recorder.isRecording && recorder.activeMode == .meeting {
+            recorder.cancelRecording()
+        }
+        if systemCapture.isCapturingSystemAudio {
+            await systemCapture.stopSystemAudioCaptureAndDiscard()
+        }
+
+        isConfirmingCancelMeeting = false
+        FloatingMeetingBarController.shared.hide(restoreMainWindow: true)
+        store.selectedSection = .meetings
+        store.lastStatusBanner = L10n.t("ยกเลิกการอัดเสียงแล้ว (ไม่ได้บันทึก)", "Recording discarded")
+        WipaLogger.shared.info("Meeting", "Cancelled and discarded meeting recording (discardedSlides=\(discardedSlides.count))")
+    }
+
+    func finishMeetingRecording(title: String, template: SummaryTemplate) async {
+        AutoSlideCaptureService.shared.stop()
+        systemCapture.cancelLiveOCRQueue()
+        let liveSegments = await LiveMeetingTranscriptionService.shared.flushAndStop()
+        let liveDigests = LiveMeetingDigestService.shared.stopAndCollectDigests()
+        let slides = systemCapture.capturedSlides
+        let timeline = systemCapture.slideTimeline
+        let source = activeMeetingSource
+
+        isConfirmingCancelMeeting = false
+        FloatingMeetingBarController.shared.hide(restoreMainWindow: true)
+        store.selectedSection = .meetings
+
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "บันทึกการประชุม \(formattedDateNow())"
+            : title
+
+        if source == .systemOnly {
+            guard let sysCapture = await systemCapture.stopSystemAudioCapture() else {
+                systemCapture.clearCapturedSlides()
+                let msg = "ไม่ได้รับเสียงจากระบบ (System Audio) ระหว่างอัด กรุณาตรวจว่ามีเสียงเล่นอยู่ในเครื่องและเปิดสิทธิ์ Screen & System Audio Recording แล้ว"
+                WipaLogger.shared.warning("Meeting", msg)
+                errorMessage = msg
+                return
+            }
+            systemCapture.clearCapturedSlides()
+
+            let actualDuration = VoiceIsolationService.shared.audioDuration(of: sysCapture.url)
+            let finalDuration = actualDuration > 0 ? actualDuration : sysCapture.duration
+
+            let meeting = MeetingRecording(
+                title: cleanTitle,
+                durationSeconds: finalDuration,
+                audioFileName: sysCapture.url.lastPathComponent,
+                micAudioFileName: nil,
+                systemAudioFileName: nil,
+                audioSource: .systemOnly,
+                highlightTimestamps: sysCapture.highlights,
+                slides: slides,
+                slideTimeline: timeline,
+                transcript: liveSegments,
+                fullTranscriptText: liveSegments.map { "[\($0.timestamp)] \($0.speaker): \($0.text)" }.joined(separator: "\n"),
+                liveDigests: liveDigests,
+                isProcessing: true
+            )
+            store.meetings.insert(meeting, at: 0)
+            store.selectedMeetingID = meeting.id
+            WipaLogger.shared.info("Meeting", "Finished system-only recording (duration=\(String(format: "%.1f", finalDuration))s, slides=\(slides.count))")
+            await processMeeting(meetingID: meeting.id, template: template)
+            return
+        }
+
+        guard let capture = recorder.stopRecording() else { return }
+        let systemResult = await systemCapture.stopSystemAudioCapture()
+        let systemAudioURL = systemResult?.url
+        systemCapture.clearCapturedSlides()
+
+        var playbackFileName = capture.url.lastPathComponent
+        var savedMicFileName: String? = nil
+        var savedSystemFileName: String? = systemAudioURL?.lastPathComponent
+
+        if let sysURL = systemAudioURL {
+            savedMicFileName = capture.url.lastPathComponent
+            let mixFileName = "meeting-\(UUID().uuidString)-mix.m4a"
+            let mixURL = store.audioURL(for: mixFileName)
+            if let merged = await systemCapture.mergeAudioTracks(micURL: capture.url, systemURL: sysURL, outputURL: mixURL) {
+                playbackFileName = merged.lastPathComponent
+            }
+        } else {
+            savedSystemFileName = nil
+        }
+
+        let playbackURL = store.audioURL(for: playbackFileName)
+        let actualDuration = VoiceIsolationService.shared.audioDuration(of: playbackURL)
+        let finalDuration = actualDuration > 0 ? actualDuration : capture.duration
+
+        let meeting = MeetingRecording(
+            title: cleanTitle,
+            durationSeconds: finalDuration,
+            audioFileName: playbackFileName,
+            micAudioFileName: savedMicFileName,
+            systemAudioFileName: savedSystemFileName,
+            audioSource: systemAudioURL != nil ? .micAndSystem : .micOnly,
+            highlightTimestamps: capture.highlights,
+            slides: slides,
+            slideTimeline: timeline,
+            transcript: liveSegments,
+            fullTranscriptText: liveSegments.map { "[\($0.timestamp)] \($0.speaker): \($0.text)" }.joined(separator: "\n"),
+            liveDigests: liveDigests,
+            isProcessing: true
+        )
+        store.meetings.insert(meeting, at: 0)
+        store.selectedMeetingID = meeting.id
+
+        await processMeeting(meetingID: meeting.id, template: template, micOnlyURL: systemAudioURL != nil ? capture.url : nil)
+    }
+
+    func importMeetingAudio(from sourceURL: URL, template: SummaryTemplate) async {
+        let ext = sourceURL.pathExtension.isEmpty ? "m4a" : sourceURL.pathExtension
+        let fileName = "imported-\(UUID().uuidString).\(ext)"
+        let destURL = store.audioURL(for: fileName)
+        do {
+            try FileManager.default.copyItem(at: sourceURL, to: destURL)
+            let actualDuration = VoiceIsolationService.shared.audioDuration(of: destURL)
+            let baseTitle = sourceURL.deletingPathExtension().lastPathComponent
+            let meeting = MeetingRecording(
+                title: baseTitle,
+                durationSeconds: actualDuration,
+                audioFileName: fileName,
+                audioSource: .micOnly,
+                isProcessing: true
+            )
+            store.meetings.insert(meeting, at: 0)
+            store.selectedMeetingID = meeting.id
+            await processMeeting(meetingID: meeting.id, template: template)
+        } catch {
+            errorMessage = "นำเข้าไฟล์เสียงไม่สำเร็จ: \(error.localizedDescription)"
+        }
+    }
+
+    func runSlideOCR(meetingID: UUID, forceReprocess: Bool = false) async {
+        guard let idx = store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
+        var slides = store.meetings[idx].slides
+        guard !slides.isEmpty else { return }
+
+        SlideOCRService.shared.isRunningOCR = true
+        defer { SlideOCRService.shared.isRunningOCR = false }
+
+        var changed = false
+        for i in slides.indices {
+            if !forceReprocess && !slides[i].ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                continue
+            }
+            let imgURL = store.slideURL(for: slides[i].imageFileName)
+            let result = await SlideOCRService.shared.extractText(from: imgURL, settings: store.settings)
+            if !result.text.isEmpty {
+                slides[i].ocrText = result.text
+                slides[i].ocrEngineUsed = result.engineUsed
+                changed = true
+                WipaLogger.shared.info("SlideOCR", "Extracted \(result.text.count) chars from \(slides[i].imageFileName) via \(result.engineUsed)")
+            }
+        }
+
+        if changed, let updatedIdx = store.meetings.firstIndex(where: { $0.id == meetingID }) {
+            store.meetings[updatedIdx].slides = slides
+        }
+    }
+
+    func cancelMeetingProcessing(meetingID: UUID) {
+        meetingProcessingTasks[meetingID]?.cancel()
+        meetingProcessingTasks.removeValue(forKey: meetingID)
+        activeProcessingMeetingIDs.remove(meetingID)
+        if let idx = store.meetings.firstIndex(where: { $0.id == meetingID }) {
+            store.meetings[idx].isProcessing = false
+        }
+        WipaLogger.shared.info("Meeting", "Cancelled processing for meeting \(meetingID)")
+    }
+
+    func processMeeting(
+        meetingID: UUID,
+        template: SummaryTemplate,
+        micOnlyURL: URL? = nil,
+        transcriptionMode: MeetingTranscriptionMode = .auto,
+        languageOverride: SpeechLanguage? = nil,
+        useVoiceIsolation: Bool? = nil
+    ) async {
+        guard let index = store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
+        meetingProcessingTasks[meetingID]?.cancel()
+        store.meetings[index].isProcessing = true
+        activeProcessingMeetingIDs.insert(meetingID)
+
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.meetingProcessingTasks.removeValue(forKey: meetingID)
+                self.activeProcessingMeetingIDs.remove(meetingID)
+            }
+
+            // Run Slide OCR before summarizing so slide figures, headings, and tables feed into the summary & Ask Wipa!
+            await self.runSlideOCR(meetingID: meetingID, forceReprocess: false)
+            if Task.isCancelled { return }
+
+            guard let refreshedIdx = self.store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
+            let meeting = self.store.meetings[refreshedIdx]
+            let audioURL = self.store.audioURL(for: meeting.audioFileName)
+            let resolvedMicURL = micOnlyURL ?? meeting.micAudioFileName.map { self.store.audioURL(for: $0) }
+            let systemAudioURL = meeting.systemAudioFileName.map { self.store.audioURL(for: $0) }
+
+            do {
+                let canReuseLive = self.store.settings.postMeetingASRReuse == .reuseLiveTranscript
+                    && !meeting.transcript.isEmpty
+                    && transcriptionMode == .auto
+                    && languageOverride == nil
+                    && useVoiceIsolation == nil
+
+                let analysis: MeetingAnalysisResult
+                if canReuseLive {
+                    let alignAudioURL = systemAudioURL ?? (meeting.audioSource == .systemOnly ? audioURL : nil)
+                    analysis = try await self.ai.finalizeFromLiveMeeting(
+                        liveSegments: meeting.transcript,
+                        liveDigests: meeting.liveDigests,
+                        slides: meeting.slides,
+                        systemAudioURL: alignAudioURL,
+                        title: meeting.title,
+                        template: template,
+                        highlightTimestamps: meeting.highlightTimestamps,
+                        settings: self.store.settings,
+                        dictionaryContext: self.store.dictionaryPromptContext(),
+                        onStatusUpdate: { [weak self] status in
+                            self?.store.lastStatusBanner = status
+                        },
+                        onTranscriptReady: { [weak self] segments, fullText in
+                            guard let self,
+                                  let updatedIdx = self.store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
+                            self.store.meetings[updatedIdx].transcript = segments
+                            self.store.meetings[updatedIdx].fullTranscriptText = self.store.applyDictionary(to: fullText)
+                        }
+                    )
+                } else {
+                    analysis = try await self.ai.analyzeMeetingAudio(
+                        audioURL: audioURL,
+                        micTrackURL: resolvedMicURL,
+                        systemAudioURL: systemAudioURL,
+                        slides: meeting.slides,
+                        title: meeting.title,
+                        template: template,
+                        highlightTimestamps: meeting.highlightTimestamps,
+                        settings: self.store.settings,
+                        dictionaryContext: self.store.dictionaryPromptContext(),
+                        transcriptionMode: transcriptionMode,
+                        languageOverride: languageOverride,
+                        useVoiceIsolation: useVoiceIsolation,
+                        onStatusUpdate: { [weak self] status in
+                            self?.store.lastStatusBanner = status
+                        },
+                        onTranscriptReady: { [weak self] segments, fullText in
+                            guard let self,
+                                  let updatedIdx = self.store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
+                            self.store.meetings[updatedIdx].transcript = segments
+                            self.store.meetings[updatedIdx].fullTranscriptText = self.store.applyDictionary(to: fullText)
+                            WipaLogger.shared.info("Meeting", "Saved intermediate transcript for \(meetingID): \(segments.count) segments, \(fullText.count) chars")
+                        }
+                    )
+                }
+                if Task.isCancelled { return }
+
+                if let updatedIdx = self.store.meetings.firstIndex(where: { $0.id == meetingID }) {
+                    let measuredDuration = VoiceIsolationService.shared.audioDuration(of: audioURL)
+                    if measuredDuration > 0 {
+                        self.store.meetings[updatedIdx].durationSeconds = measuredDuration
+                    }
+                    self.store.meetings[updatedIdx].transcript = analysis.segments
+                    self.store.meetings[updatedIdx].fullTranscriptText = self.store.applyDictionary(to: analysis.fullText)
+                    self.store.meetings[updatedIdx].translationLanguage = nil
+                    self.store.meetings[updatedIdx].summary = analysis.summary
+                    self.store.meetings[updatedIdx].isProcessing = false
+                    self.store.lastStatusBanner = L10n.t("ถอดเสียงและสรุปการประชุมเรียบร้อยแล้ว", "Meeting transcription & summary completed")
+                    WipaLogger.shared.info("Meeting", "Completed processing for \(meetingID): \(analysis.segments.count) segments")
+
+                    // Optional audio retention: discard audio files after successful processing when user opted out
+                    if !self.store.settings.saveMeetingAudio && !meeting.audioFileName.isEmpty {
+                        try? FileManager.default.removeItem(at: audioURL)
+                        if let micName = meeting.micAudioFileName {
+                            try? FileManager.default.removeItem(at: self.store.audioURL(for: micName))
+                        }
+                        if let sysName = meeting.systemAudioFileName {
+                            try? FileManager.default.removeItem(at: self.store.audioURL(for: sysName))
+                        }
+                        self.store.meetings[updatedIdx].audioFileName = ""
+                        self.store.meetings[updatedIdx].micAudioFileName = nil
+                        self.store.meetings[updatedIdx].systemAudioFileName = nil
+                    }
+                }
+            } catch {
+                if Task.isCancelled || error is CancellationError { return }
+                let hasSavedTranscript: Bool
+                if let updatedIdx = self.store.meetings.firstIndex(where: { $0.id == meetingID }) {
+                    self.store.meetings[updatedIdx].isProcessing = false
+                    hasSavedTranscript = !self.store.meetings[updatedIdx].fullTranscriptText.isEmpty
+                } else {
+                    hasSavedTranscript = false
+                }
+                WipaLogger.shared.error("Meeting", "Processing failed for \(meetingID) (transcriptSaved=\(hasSavedTranscript)): \(error.localizedDescription)")
+                if hasSavedTranscript {
+                    self.errorMessage = L10n.t(
+                        "บันทึกคำถอดเสียงไว้แล้ว แต่สรุปด้วย AI ไม่สำเร็จ: \(error.localizedDescription)",
+                        "Transcript saved, but AI summary failed: \(error.localizedDescription)"
+                    )
+                } else {
+                    self.errorMessage = error.localizedDescription
+                }
+            }
+        }
+        meetingProcessingTasks[meetingID] = task
+        await task.value
+    }
+
+    func translateMeetingTranscript(meetingID: UUID, targetLanguageCode: String) async {
+        guard let index = store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
+        let segments = store.meetings[index].transcript
+        guard !segments.isEmpty else { return }
+
+        translatingMeetingIDs.insert(meetingID)
+        defer { translatingMeetingIDs.remove(meetingID) }
+
+        do {
+            let translations = try await ai.translateTranscriptSegments(
+                segments,
+                targetLanguageCode: targetLanguageCode,
+                settings: store.settings
+            )
+            guard let updatedIdx = store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
+            var updatedSegments = store.meetings[updatedIdx].transcript
+            for i in updatedSegments.indices where i < translations.count {
+                updatedSegments[i].translatedText = translations[i]
+            }
+            store.meetings[updatedIdx].transcript = updatedSegments
+            store.meetings[updatedIdx].translationLanguage = targetLanguageCode
+            store.lastStatusBanner = targetLanguageCode == "en"
+                ? L10n.t("แปลคำถอดเสียงเป็นภาษาอังกฤษแล้ว", "Translated transcript to English")
+                : L10n.t("แปลคำถอดเสียงเป็นภาษาไทยแล้ว", "Translated transcript to Thai")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func askWipa(question: String, meetingID: UUID) async {
+        let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let index = store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
+
+        store.meetings[index].askHistory.append(ChatMessage(role: "user", content: trimmed))
+        let snapshot = store.meetings[index]
+
+        do {
+            let answer = try await ai.askAboutMeeting(question: trimmed, meeting: snapshot, settings: store.settings)
+            if let idx = store.meetings.firstIndex(where: { $0.id == meetingID }) {
+                store.meetings[idx].askHistory.append(ChatMessage(role: "assistant", content: answer))
+            }
+        } catch {
+            if let idx = store.meetings.firstIndex(where: { $0.id == meetingID }) {
+                store.meetings[idx].askHistory.append(ChatMessage(role: "assistant", content: "เกิดข้อผิดพลาด: \(error.localizedDescription)"))
+            }
+        }
+    }
+
+    // MARK: - AI Agent Flow (Voice & Text)
+
+    func toggleAgentVoiceRecording() async {
+        if openThaiStream.isStreaming {
+            if activeStreamingPurpose == .agentCommand {
+                await finishAgentVoiceRecording()
+            } else if activeStreamingPurpose == .dictation {
+                await finishDictationRecording()
+            } else {
+                await cancelActiveVoiceRecording()
+            }
+            return
+        }
+
+        if recorder.isRecording {
+            if recorder.activeMode == .agentCommand {
+                await finishAgentVoiceRecording()
+            } else if recorder.activeMode == .dictation {
+                await finishDictationRecording()
+            } else {
+                showHUDTransient(.error(L10n.t("กำลังอัดเสียงประชุมอยู่ กรุณาหยุดการประชุมก่อน", "A meeting recording is currently active")))
+            }
+            return
+        }
+
+        if shouldUseLiveOpenThaiStream(), await openThaiStream.pingASRServer(baseURL: store.settings.openThaiASRBaseURL) {
+            do {
+                activeStreamingPurpose = .agentCommand
+                try await openThaiStream.startLiveStreaming(baseURL: store.settings.openThaiASRBaseURL)
+                armEscapeCancel()
+                setHUD(.recordingAgent)
+                return
+            } catch {
+                activeStreamingPurpose = nil
+            }
+        }
+
+        let fileName = "agent-\(UUID().uuidString).m4a"
+        let url = store.audioURL(for: fileName)
+        do {
+            try await recorder.startRecording(to: url, purpose: .agentCommand)
+            armEscapeCancel()
+            setHUD(.recordingAgent)
+        } catch {
+            errorMessage = error.localizedDescription
+            showHUDTransient(.error(error.localizedDescription))
+        }
+    }
+
+    func finishAgentVoiceRecording() async {
+        hotkeys.stopEscapeCancelMonitor()
+        if openThaiStream.isStreaming && activeStreamingPurpose == .agentCommand {
+            activeStreamingPurpose = nil
+            let streamed = await openThaiStream.stopLiveStreaming()
+            guard !streamed.text.isEmpty else {
+                showHUDTransient(.error(L10n.t("ไม่ได้รับคำสั่งเสียง", "No voice command detected")))
+                return
+            }
+            isBusy = true
+            setHUD(.processing(L10n.t("กำลังวิเคราะห์คำสั่งผู้ช่วยวิภา...", "Analyzing Wipa Assistant command...")))
+            await runAgentCommand(streamed.text)
+            showHUDTransient(.completed(L10n.t("ผู้ช่วยวิภาประมวลผลคำสั่งแล้ว", "Wipa Assistant completed command")))
+            isBusy = false
+            return
+        }
+
+        guard let capture = recorder.stopRecording() else { return }
+        defer { try? FileManager.default.removeItem(at: capture.url) }
+
+        isBusy = true
+        setHUD(.processing(L10n.t("กำลังวิเคราะห์คำสั่งผู้ช่วยวิภา...", "Analyzing Wipa Assistant command...")))
+        do {
+            let command = try await ai.transcribeAudioOnly(audioURL: capture.url, settings: store.settings)
+            await runAgentCommand(command)
+            showHUDTransient(.completed(L10n.t("ผู้ช่วยวิภาประมวลผลคำสั่งแล้ว", "Wipa Assistant completed command")))
+        } catch {
+            errorMessage = error.localizedDescription
+            showHUDTransient(.error(error.localizedDescription))
+        }
+        isBusy = false
+    }
+
+    func runAgentCommand(_ command: String) async {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        isBusy = true
+
+        let meetingsContext = store.meetings.prefix(3).map { m in
+            "- \(m.title): \(m.summary?.overview ?? String(m.fullTranscriptText.prefix(200)))"
+        }.joined(separator: "\n")
+
+        let tasksContext = store.tasks.prefix(8).map { t in
+            "- [\(t.isCompleted ? "x" : " ")] \(t.title) (\(t.priority.displayName))"
+        }.joined(separator: "\n")
+
+        do {
+            let plan = try await ai.planAgentActions(
+                command: trimmed,
+                meetingsContext: meetingsContext.isEmpty ? "No meetings yet." : meetingsContext,
+                tasksContext: tasksContext.isEmpty ? "No tasks yet." : tasksContext,
+                settings: store.settings
+            )
+
+            var executedActions: [AgentActionPlan] = []
+            for var action in plan.actions {
+                if !action.requiresConfirmation {
+                    let result = await executor.execute(action: action, store: store)
+                    action.executed = true
+                    action.executionResult = result
+                }
+                executedActions.append(action)
+            }
+
+            let log = AgentRunLog(
+                userCommand: trimmed,
+                assistantReply: plan.reply,
+                actions: executedActions
+            )
+            store.agentLogs.insert(log, at: 0)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isBusy = false
+    }
+
+    func approveAndExecuteAction(logID: UUID, actionID: UUID) async {
+        guard runningActionStartTimes[actionID] == nil else { return }
+        guard let logIdx = store.agentLogs.firstIndex(where: { $0.id == logID }),
+              let actIdx = store.agentLogs[logIdx].actions.firstIndex(where: { $0.id == actionID }) else { return }
+
+        let action = store.agentLogs[logIdx].actions[actIdx]
+        guard !action.executed else { return }
+
+        runningActionStartTimes[actionID] = Date()
+        defer { runningActionStartTimes.removeValue(forKey: actionID) }
+
+        let result = await executor.execute(action: action, store: store)
+
+        guard let updatedLogIdx = store.agentLogs.firstIndex(where: { $0.id == logID }),
+              let updatedActIdx = store.agentLogs[updatedLogIdx].actions.firstIndex(where: { $0.id == actionID }) else { return }
+        store.agentLogs[updatedLogIdx].actions[updatedActIdx].executed = true
+        store.agentLogs[updatedLogIdx].actions[updatedActIdx].executionResult = result
+    }
+
+    // MARK: - HUD Helpers
+
+    func setHUD(_ mode: HUDMode) {
+        hudDismissTask?.cancel()
+        store.hudMode = mode
+    }
+
+    func showHUDTransient(_ mode: HUDMode) {
+        hudDismissTask?.cancel()
+        store.hudMode = mode
+        hudDismissTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            if !Task.isCancelled {
+                store.hudMode = .idle
+            }
+        }
+    }
+
+    private func formattedDateNow() -> String {
+        let df = DateFormatter()
+        df.dateFormat = "dd/MM HH:mm"
+        return df.string(from: Date())
+    }
+}

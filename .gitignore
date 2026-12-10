@@ -1,0 +1,53 @@
+# macOS & Xcode
+.DS_Store
+*.swp
+*~.nib
+.Spotlight-V100
+.Trashes
+*.xcuserdata
+*.xcscmblueprint
+*.xccheckout
+DerivedData/
+
+# Swift Package Manager & Build Artifacts
+.build/
+.swiftpm/
+build/
+Package.resolved
+macos/.build/
+macos/.swiftpm/
+macos/Package.resolved
+
+# Python / Local OpenThai ASR Sidecar
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Large Models, Audio Recordings & Local Secrets (Never commit)
+/Models/
+*.onnx
+*.nemo
+*.gguf
+*.bin
+*.m4a
+*.wav
+*.mp3
+*.aiff
+.env
+.env.*
+secrets/
+
+# Android / Gradle / IntelliJ
+android/.gradle/
+android/.idea/
+android/local.properties
+android/**/build/
+android/captures/
+*.iml
+*.hprof
+*.keystore
+*.jks
+*.apk
+*.aab
