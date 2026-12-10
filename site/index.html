@@ -1,0 +1,1071 @@
+<!DOCTYPE html>
+<html lang="th" data-theme="auto">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wipa (วิภา) — Voice Intelligence for macOS &amp; Beyond</title>
+  <meta name="description" content="Wipa (วิภา) — Quiet Luminance Voice Intelligence app for Quick Dictate, Bot-Free Meeting Copilot with Live Slide OCR, and Wipa Assistant. Native Thai-English AI." />
+  <meta property="og:title" content="Wipa (วิภา) — Voice Intelligence" />
+  <meta property="og:description" content="Quick Dictate, Bot-Free Meeting Copilot with Live Slide OCR &amp; Offline Diarization, and Wipa Assistant — crafted with Quiet Luminance." />
+  <meta property="og:image" content="assets/WipaLogo.png" />
+  <link rel="icon" type="image/svg+xml" href="assets/WipaLogo.svg" />
+  <link rel="apple-touch-icon" href="assets/WipaLogo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      /* Light Mode — Daylight Alabaster (Quiet Luminance) */
+      --bg-canvas: #F6F7FA;
+      --bg-surface: #FFFFFF;
+      --bg-elevated: #FFFFFF;
+      --bg-subtle: #EDF0F6;
+      --bg-glass: rgba(246, 247, 250, 0.80);
+      --border-hairline: rgba(15, 23, 42, 0.08);
+      --border-strong: rgba(15, 23, 42, 0.14);
+      --border-specular: rgba(255, 255, 255, 0.85);
+      --shadow-soft: 0 10px 30px -12px rgba(15, 23, 42, 0.08), 0 2px 8px -2px rgba(15, 23, 42, 0.04);
+      --shadow-hud: 0 24px 60px -16px rgba(15, 23, 42, 0.24), 0 4px 16px -4px rgba(15, 23, 42, 0.12);
+
+      --text-primary: #141925;
+      --text-secondary: #525C70;
+      --text-tertiary: #7D889E;
+
+      /* Signature Prism (2% visual budget) */
+      --prism-cyan: #06B6D4;
+      --prism-cobalt: #2563EB;
+      --prism-violet: #7C3AED;
+      --prism-gradient: linear-gradient(135deg, #06B6D4 0%, #2563EB 52%, #7C3AED 100%);
+
+      /* Workflow Semantic Accents */
+      --mode-dictation: #0284C7;
+      --mode-dictation-soft: rgba(2, 132, 199, 0.10);
+      --mode-meetings: #DB2777;
+      --mode-meetings-soft: rgba(219, 39, 119, 0.09);
+      --mode-agent: #B45309;
+      --mode-agent-soft: rgba(217, 119, 6, 0.10);
+      --mode-ai: #6D28D9;
+      --mode-ai-soft: rgba(109, 40, 217, 0.09);
+      --status-ready: #059669;
+      --status-ready-soft: rgba(5, 150, 105, 0.10);
+
+      --font-sans: "Inter", "IBM Plex Sans Thai", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, monospace;
+      --radius-lg: 18px;
+      --radius-md: 13px;
+      --radius-sm: 9px;
+      --max-w: 1120px;
+    }
+
+    [data-theme="dark"] {
+      --bg-canvas: #10131B;
+      --bg-surface: #181D29;
+      --bg-elevated: #202636;
+      --bg-subtle: #141824;
+      --bg-glass: rgba(16, 19, 27, 0.80);
+      --border-hairline: rgba(226, 232, 240, 0.09);
+      --border-strong: rgba(226, 232, 240, 0.16);
+      --border-specular: rgba(255, 255, 255, 0.12);
+      --shadow-soft: 0 12px 32px -12px rgba(0, 0, 0, 0.45);
+      --shadow-hud: 0 28px 64px -16px rgba(0, 0, 0, 0.65);
+
+      --text-primary: #E8ECF4;
+      --text-secondary: #9BA5B8;
+      --text-tertiary: #697388;
+
+      --mode-dictation: #38BDF8;
+      --mode-dictation-soft: rgba(56, 189, 248, 0.14);
+      --mode-meetings: #F472B6;
+      --mode-meetings-soft: rgba(244, 114, 182, 0.14);
+      --mode-agent: #FBBF24;
+      --mode-agent-soft: rgba(251, 191, 36, 0.14);
+      --mode-ai: #A78BFA;
+      --mode-ai-soft: rgba(167, 139, 250, 0.14);
+      --status-ready: #34D399;
+      --status-ready-soft: rgba(52, 211, 153, 0.14);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: var(--font-sans);
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    a { color: inherit; text-decoration: none; }
+    code, kbd, pre { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+    /* Sticky Quiet-Glass Header */
+    .nav {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: var(--bg-glass);
+      backdrop-filter: blur(20px) saturate(160%);
+      -webkit-backdrop-filter: blur(20px) saturate(160%);
+      border-bottom: 1px solid var(--border-hairline);
+    }
+    .nav-inner {
+      max-width: var(--max-w);
+      margin: 0 auto;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    .brand img {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      box-shadow: 0 3px 10px rgba(37, 99, 235, 0.20);
+    }
+    .brand-title { font-size: 16px; line-height: 1.2; }
+    .brand-sub { font-size: 11px; color: var(--text-secondary); font-weight: 500; display: block; }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      font-size: 14px;
+      color: var(--text-secondary);
+      font-weight: 500;
+    }
+    .nav-links a:hover { color: var(--text-primary); }
+
+    .nav-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      font-family: inherit;
+      transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+    }
+    .pill-btn:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    /* Layout Container */
+    .container {
+      max-width: var(--max-w);
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 72px 0 56px;
+      text-align: center;
+      position: relative;
+      overflow: hidden;
+    }
+    .hero-glow {
+      position: absolute;
+      top: -120px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 720px;
+      height: 320px;
+      background: radial-gradient(ellipse at center, rgba(37, 99, 235, 0.11) 0%, rgba(6, 182, 212, 0.06) 40%, transparent 72%);
+      pointer-events: none;
+      z-index: 0;
+    }
+    [data-theme="dark"] .hero-glow {
+      background: radial-gradient(ellipse at center, rgba(37, 99, 235, 0.18) 0%, rgba(124, 58, 237, 0.10) 45%, transparent 74%);
+    }
+    .hero-inner { position: relative; z-index: 1; }
+
+    .badge-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 14px;
+      border-radius: 999px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      box-shadow: var(--shadow-soft);
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      margin-bottom: 24px;
+    }
+    .badge-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--status-ready);
+    }
+    .badge-sep { opacity: 0.35; }
+
+    .hero h1 {
+      font-size: clamp(32px, 5vw, 52px);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.22;
+      max-width: 780px;
+      margin: 0 auto 18px;
+    }
+    .prism-text {
+      background: var(--prism-gradient);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .hero-sub {
+      font-size: clamp(15.5px, 2vw, 18px);
+      color: var(--text-secondary);
+      max-width: 660px;
+      margin: 0 auto 32px;
+      line-height: 1.7;
+    }
+
+    .cta-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 13px 22px;
+      border-radius: 12px;
+      background: var(--prism-gradient);
+      color: #FFFFFF;
+      font-weight: 600;
+      font-size: 15px;
+      box-shadow: 0 10px 24px -8px rgba(37, 99, 235, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .btn-primary:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 14px 28px -8px rgba(37, 99, 235, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+    }
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 13px 20px;
+      border-radius: 12px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      color: var(--text-primary);
+      font-weight: 600;
+      font-size: 14.5px;
+      box-shadow: var(--shadow-soft);
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+    .btn-secondary:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-1px);
+    }
+    .hero-meta {
+      font-size: 12.5px;
+      color: var(--text-tertiary);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 14px;
+      margin-bottom: 44px;
+    }
+    .hero-meta a { color: var(--text-secondary); text-decoration: underline; text-underline-offset: 3px; }
+
+    /* Interactive Liquid Glass HUD Showcase */
+    .showcase {
+      max-width: 820px;
+      margin: 0 auto;
+      text-align: left;
+    }
+    .hud-tabs {
+      display: flex;
+      justify-content: center;
+      gap: 8px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+    .hud-tab {
+      padding: 7px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: all 0.15s ease;
+    }
+    .hud-tab[aria-selected="true"] {
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow-soft);
+    }
+    .dot-sky { width: 8px; height: 8px; border-radius: 50%; background: var(--mode-dictation); }
+    .dot-pink { width: 8px; height: 8px; border-radius: 50%; background: var(--mode-meetings); }
+    .dot-amber { width: 8px; height: 8px; border-radius: 50%; background: var(--mode-agent); }
+
+    .hud-frame {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-soft);
+      overflow: hidden;
+    }
+    .hud-capsule {
+      background: rgba(17, 21, 33, 0.94);
+      color: #E8ECF4;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+      position: relative;
+    }
+    .hud-capsule::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 2px;
+      background: var(--prism-gradient);
+    }
+    .hud-status {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13.5px;
+      font-weight: 500;
+    }
+    .hud-bars {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      height: 16px;
+    }
+    .hud-bars span {
+      width: 3px;
+      border-radius: 99px;
+      background: var(--prism-cyan);
+    }
+    .hud-bars span:nth-child(1) { height: 7px; opacity: 0.7; }
+    .hud-bars span:nth-child(2) { height: 14px; background: #38BDF8; }
+    .hud-bars span:nth-child(3) { height: 10px; background: #60A5FA; }
+    .hud-bars span:nth-child(4) { height: 16px; background: #818CF8; }
+    .hud-bars span:nth-child(5) { height: 8px; opacity: 0.75; }
+
+    .hud-kbd {
+      font-size: 11.5px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #CBD5E1;
+    }
+    .hud-body {
+      padding: 22px 24px;
+      background: var(--bg-surface);
+    }
+    .hud-panel { display: none; }
+    .hud-panel.active { display: block; }
+    .hud-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-tertiary);
+      margin-bottom: 8px;
+    }
+    .hud-quote {
+      font-size: 15px;
+      line-height: 1.7;
+      color: var(--text-primary);
+      padding: 14px 16px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      margin-bottom: 12px;
+    }
+    .hud-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .chip {
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-hairline);
+    }
+    .chip-sky { background: var(--mode-dictation-soft); color: var(--mode-dictation); border-color: transparent; }
+    .chip-pink { background: var(--mode-meetings-soft); color: var(--mode-meetings); border-color: transparent; }
+    .chip-amber { background: var(--mode-agent-soft); color: var(--mode-agent); border-color: transparent; }
+    .chip-ready { background: var(--status-ready-soft); color: var(--status-ready); border-color: transparent; }
+
+    /* Sections */
+    section { padding: 56px 0; }
+    .section-head {
+      max-width: 680px;
+      margin-bottom: 32px;
+    }
+    .section-eyebrow {
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--prism-cobalt);
+      margin-bottom: 8px;
+    }
+    [data-theme="dark"] .section-eyebrow { color: #60A5FA; }
+    .section-head h2 {
+      font-size: clamp(24px, 3vw, 32px);
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      line-height: 1.3;
+      margin-bottom: 10px;
+    }
+    .section-head p {
+      font-size: 15.5px;
+      color: var(--text-secondary);
+      line-height: 1.68;
+    }
+
+    /* Feature Grid */
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      padding: 24px;
+      box-shadow: var(--shadow-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      align-self: flex-start;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .card h3 {
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      line-height: 1.35;
+    }
+    .card p {
+      font-size: 14.5px;
+      color: var(--text-secondary);
+      line-height: 1.68;
+    }
+    .card ul {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 4px;
+      font-size: 13.8px;
+      color: var(--text-secondary);
+    }
+    .card li {
+      padding-left: 16px;
+      position: relative;
+      line-height: 1.55;
+    }
+    .card li::before {
+      content: "•";
+      position: absolute;
+      left: 2px;
+      color: var(--text-tertiary);
+    }
+
+    /* Engines Strip */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .engine-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 6px;
+    }
+    .engine-tag {
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 5px 11px;
+      border-radius: 8px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      color: var(--text-primary);
+    }
+
+    /* Platform Roadmap */
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .platform-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-md);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .platform-card.available {
+      border-color: rgba(37, 99, 235, 0.35);
+      box-shadow: var(--shadow-soft);
+    }
+    .platform-name {
+      font-size: 16px;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    .platform-desc {
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.55;
+    }
+
+    /* Install Code Box */
+    .install-box {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-lg);
+      padding: 28px;
+      box-shadow: var(--shadow-soft);
+    }
+    .code-wrap {
+      position: relative;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-sm);
+      padding: 14px 16px;
+      margin: 14px 0;
+      overflow-x: auto;
+    }
+    .code-wrap pre {
+      font-size: 13px;
+      line-height: 1.65;
+      color: var(--text-primary);
+    }
+    .copy-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      padding: 5px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .copy-btn:hover { color: var(--text-primary); border-color: var(--border-strong); }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border-hairline);
+      padding: 36px 0 48px;
+      margin-top: 24px;
+      color: var(--text-secondary);
+      font-size: 13.5px;
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+    }
+    .footer-links a:hover { color: var(--text-primary); }
+
+    /* Bilingual Visibility */
+    [data-lang="en"] .lang-th { display: none !important; }
+    [data-lang="th"] .lang-en { display: none !important; }
+
+    @media (max-width: 920px) {
+      .grid-3 { grid-template-columns: 1fr; }
+      .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid-2 { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+    }
+    @media (max-width: 540px) {
+      .grid-4 { grid-template-columns: 1fr; }
+      .hero { padding: 48px 0 36px; }
+    }
+  </style>
+</head>
+<body data-lang="th">
+  <!-- Sticky Quiet-Glass Navbar -->
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="#">
+        <img src="assets/WipaLogo.png" alt="Wipa Logo" />
+        <div>
+          <span class="brand-title">Wipa • วิภา</span>
+          <span class="brand-sub">Voice Intelligence</span>
+        </div>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#features"><span class="lang-th">ความสามารถ</span><span class="lang-en">Features</span></a>
+        <a href="#engines"><span class="lang-th">โมเดล AI</span><span class="lang-en">AI Engines</span></a>
+        <a href="#platforms"><span class="lang-th">แพลตฟอร์ม</span><span class="lang-en">Platforms</span></a>
+        <a href="#install"><span class="lang-th">ติดตั้ง</span><span class="lang-en">Install</span></a>
+        <a href="https://github.com/BBM-Co-ORG/getWipa" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+
+      <div class="nav-controls">
+        <button class="pill-btn" id="langToggle" type="button" aria-label="Switch language">
+          <span class="lang-th">EN</span><span class="lang-en">ไทย</span>
+        </button>
+        <button class="pill-btn" id="themeToggle" type="button" aria-label="Toggle theme">
+          <span id="themeIcon">◐</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Hero -->
+  <main>
+    <section class="hero">
+      <div class="hero-glow" aria-hidden="true"></div>
+      <div class="container hero-inner">
+        <div class="badge-row">
+          <span class="badge-dot" aria-hidden="true"></span>
+          <span>macOS Public Preview</span>
+          <span class="badge-sep">·</span>
+          <code>v0.4.0-preview.1</code>
+          <span class="badge-sep">·</span>
+          <span>Apache-2.0</span>
+        </div>
+
+        <h1>
+          <span class="lang-th">Voice Intelligence <span class="prism-text">ล้ำสมัย แต่สบายตา</span><br />ที่คิดและทำงานไปพร้อมคุณ</span>
+          <span class="lang-en"><span class="prism-text">Quiet Luminance</span> Voice Intelligence<br />that thinks and works with you.</span>
+        </h1>
+
+        <p class="hero-sub">
+          <span class="lang-th">
+            รวม 3 เวิร์กโฟลว์เสียงในแอป Native macOS เดียว — พิมพ์เสียงทันที, บันทึกประชุมไร้บอทพร้อม Live Slide OCR &amp; Copilot, และผู้ช่วยวิภาที่สั่งงานข้ามแอปได้ รองรับไทย-อังกฤษเป็นธรรมชาติและโมเดลออฟไลน์บนเครื่อง
+          </span>
+          <span class="lang-en">
+            Three voice-driven workflows in one native macOS app — instant Quick Dictate, bot-free Meeting Copilot with Live Slide OCR &amp; offline diarization, and Wipa Assistant — built for Thai &amp; English with optional local AI models.
+          </span>
+        </p>
+
+        <div class="cta-group">
+          <a class="btn-primary" href="https://github.com/BBM-Co-ORG/getWipa/releases/download/macos-v0.4.0-preview.1/Wipa-0.4.0-preview.1-macos-arm64.dmg">
+            <span class="lang-th">ดาวน์โหลดสำหรับ macOS (.dmg)</span>
+            <span class="lang-en">Download for macOS (.dmg)</span>
+          </a>
+          <a class="btn-secondary" href="https://github.com/BBM-Co-ORG/getWipa/releases/tag/macos-v0.4.0-preview.1" target="_blank" rel="noopener">
+            <span class="lang-th">ดูไฟล์ Release &amp; .zip</span>
+            <span class="lang-en">Release Notes &amp; .zip</span>
+          </a>
+          <a class="btn-secondary" href="https://github.com/BBM-Co-ORG/getWipa" target="_blank" rel="noopener">
+            GitHub
+          </a>
+        </div>
+
+        <div class="hero-meta">
+          <span>macOS 14.0+ (Apple Silicon <code>arm64</code>)</span>
+          <span>·</span>
+          <span>6.5 MB DMG</span>
+          <span>·</span>
+          <a href="#install"><span class="lang-th">วิธีปลดล็อก Gatekeeper ครั้งแรก</span><span class="lang-en">First-launch Gatekeeper note</span></a>
+        </div>
+
+        <!-- Interactive Floating HUD & Mode Preview -->
+        <div class="showcase">
+          <div class="hud-tabs" role="tablist" aria-label="Wipa Modes">
+            <button class="hud-tab" role="tab" aria-selected="true" data-tab="dictate" type="button">
+              <span class="dot-sky"></span>
+              <span class="lang-th">พิมพ์เสียง (Right ⌥)</span><span class="lang-en">Quick Dictate (Right ⌥)</span>
+            </button>
+            <button class="hud-tab" role="tab" aria-selected="false" data-tab="meeting" type="button">
+              <span class="dot-pink"></span>
+              <span class="lang-th">ประชุมไร้บอท (⌘⇧R)</span><span class="lang-en">Meeting Copilot (⌘⇧R)</span>
+            </button>
+            <button class="hud-tab" role="tab" aria-selected="false" data-tab="assistant" type="button">
+              <span class="dot-amber"></span>
+              <span class="lang-th">ผู้ช่วยวิภา (⌥A)</span><span class="lang-en">Wipa Assistant (⌥A)</span>
+            </button>
+          </div>
+
+          <div class="hud-frame">
+            <div class="hud-capsule">
+              <div class="hud-status">
+                <div class="hud-bars" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+                <span id="hudStatusText">
+                  <span class="lang-th">พร้อมพิมพ์เสียง · โหมดเกลาคำอัตโนมัติ</span>
+                  <span class="lang-en">Ready to dictate · App-aware Smart Tone</span>
+                </span>
+              </div>
+              <kbd class="hud-kbd" id="hudShortcut">Right ⌥</kbd>
+            </div>
+
+            <div class="hud-body">
+              <div class="hud-panel active" data-panel="dictate">
+                <div class="hud-label"><span class="lang-th">App-Aware Smart Tone &amp; Voice Edit</span><span class="lang-en">App-Aware Smart Tone &amp; Voice Edit</span></div>
+                <div class="hud-quote">
+                  <span class="lang-th">“เอ่อ เดี๋ยวส่งสรุปประชุมให้ทีมพรุ่งนี้เช้า ไม่สิ เอาเป็นบ่ายสองโมงนะครับ พร้อมแนบสไลด์ด้วย” → <strong>“เดี๋ยวส่งสรุปประชุมพร้อมแนบสไลด์ให้ทีมพรุ่งนี้เวลา 14:00 น. นะครับ”</strong></span>
+                  <span class="lang-en">“Uh let’s send the meeting recap tomorrow morning, actually make it 2 PM with the slides attached” → <strong>“Let’s send the meeting recap with the slides attached tomorrow at 2:00 PM.”</strong></span>
+                </div>
+                <div class="hud-chips">
+                  <span class="chip chip-sky">Hold-to-Talk &amp; Double-Tap Lock</span>
+                  <span class="chip">Backtrack Cleanup</span>
+                  <span class="chip">Clipboard Preserved</span>
+                  <span class="chip">Voice Snippets</span>
+                </div>
+              </div>
+
+              <div class="hud-panel" data-panel="meeting">
+                <div class="hud-label"><span class="lang-th">Live Slide OCR + Rolling Block Digest + Offline Diarization</span><span class="lang-en">Live Slide OCR + Rolling Block Digest + Offline Diarization</span></div>
+                <div class="hud-quote">
+                  <span class="lang-th"><strong>[00:14:22] คุณก้อย (Speaker 1):</strong> สรุปไตรมาส 4 เราเริ่มปล่อย Wipa macOS Preview ก่อน แล้วค่อยต่อ Windows กับ Android — <em>เก็บสไลด์หน้า #7 อัตโนมัติ + อ่านข้อความด้วย OpenThai OCR แล้ว</em></span>
+                  <span class="lang-en"><strong>[00:14:22] Alex (Speaker 1):</strong> For Q4 we ship Wipa macOS Preview first, followed by Windows and Android — <em>Unique Slide #7 auto-captured &amp; indexed via Live Slide OCR.</em></span>
+                </div>
+                <div class="hud-chips">
+                  <span class="chip chip-pink">Bot-Free ScreenCaptureKit</span>
+                  <span class="chip">Voice Isolation</span>
+                  <span class="chip">Voiceprint Profiles</span>
+                  <span class="chip">1-Click Export</span>
+                </div>
+              </div>
+
+              <div class="hud-panel" data-panel="assistant">
+                <div class="hud-label"><span class="lang-th">Wipa Assistant + 18-Tool Menu Bar Toolbox</span><span class="lang-en">Wipa Assistant + 18-Tool Menu Bar Toolbox</span></div>
+                <div class="hud-quote">
+                  <span class="lang-th">“สร้างนัดรีวิวดีไซน์วันศุกร์ 10 โมงใน Calendar แล้วเพิ่ม Action Items จากประชุมเมื่อกี้ลง Task Board กลุ่ม Launch” → <strong>ดำเนินการเสร็จสิ้น (Calendar + Task Board)</strong></span>
+                  <span class="lang-en">“Schedule a design review Friday at 10 AM in Apple Calendar and add the meeting action items to the Launch task group.” → <strong>Done (Calendar + Task Board)</strong></span>
+                </div>
+                <div class="hud-chips">
+                  <span class="chip chip-amber">Apple Reminders &amp; Calendar</span>
+                  <span class="chip">3-Level Task Groups</span>
+                  <span class="chip">Shortcuts &amp; Webhooks</span>
+                  <span class="chip">18-Tool Toolbox</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features -->
+    <section id="features">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-eyebrow"><span class="lang-th">3 เวิร์กโฟลว์หลักในแอปเดียว</span><span class="lang-en">Three Core Workflows</span></div>
+          <h2><span class="lang-th">ออกแบบมาให้ใช้งานได้ทั้งวันโดยไม่ล้าตา</span><span class="lang-en">Built for all-day focus without visual fatigue</span></h2>
+          <p>
+            <span class="lang-th">Wipa ยึดหลัก Quiet Luminance (90% พื้นสีสงบ / 8% โครงสร้างบางเบา / 2% แสงปริซึมเฉพาะจุดสำคัญ) ให้คุณพูด อ่านสรุป และสั่งงานได้ลื่นไหล</span>
+            <span class="lang-en">Guided by Quiet Luminance (90% calm neutrals, 8% subtle structure, 2% prism accents), Wipa stays quiet while you read and comes alive only when listening.</span>
+          </p>
+        </div>
+
+        <div class="grid-3">
+          <article class="card">
+            <span class="card-badge chip-sky"><span class="lang-th">1. พิมพ์เสียงทันที</span><span class="lang-en">1. Quick Dictate</span></span>
+            <h3><span class="lang-th">พูดแล้ววางตรงเคอร์เซอร์ทันที</span><span class="lang-en">Speak and paste into any app</span></h3>
+            <p><span class="lang-th">ปรับโทนภาษาอัตโนมัติตามแอปที่เปิดอยู่ ทั้งแชท อีเมล โค้ด และ AI Prompt</span><span class="lang-en">Adapts tone automatically to your active macOS app — chat, email, IDE, or AI prompt.</span></p>
+            <ul>
+              <li><span class="lang-th">กดค้าง <code>Right ⌥</code> หรือแตะ 2 ทีล็อกแฮนด์ฟรี</span><span class="lang-en">Hold <code>Right ⌥</code> or double-tap for hands-free lock</span></li>
+              <li><span class="lang-th">Voice Edit Selection: คลุมข้อความแล้วสั่งแก้ด้วยเสียง</span><span class="lang-en">Voice Edit Selection: highlight text &amp; speak edits</span></li>
+              <li><span class="lang-th">Voice Snippets พร้อมตัวแปร <code>{{date}}</code> / <code>{{time}}</code></span><span class="lang-en">Voice Snippets with dynamic date/time variables</span></li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <span class="card-badge chip-pink"><span class="lang-th">2. บันทึก &amp; สรุปประชุมไร้บอท</span><span class="lang-en">2. Bot-Free Meeting Copilot</span></span>
+            <h3><span class="lang-th">อัดเสียงระบบ + เก็บสไลด์ + สรุปสด</span><span class="lang-en">System audio, slides &amp; live digests</span></h3>
+            <p><span class="lang-th">ไม่มีบอทเข้าห้องประชุม ใช้ได้แม้ใส่หูฟัง พร้อมแยกผู้พูดออฟไลน์และอ่านข้อความบนสไลด์</span><span class="lang-en">Captures Mic + System audio via ScreenCaptureKit with zero meeting bots, even on headphones.</span></p>
+            <ul>
+              <li><span class="lang-th">Live Slide OCR + Auto Unique Slide Capture</span><span class="lang-en">Live Slide OCR &amp; automatic unique slide capture</span></li>
+              <li><span class="lang-th">Offline Voiceprint Profiles &amp; Speaker Diarization</span><span class="lang-en">Offline Voiceprint Profiles &amp; speaker diarization</span></li>
+              <li><span class="lang-th">Voice Isolation, Rolling Digest และส่งออก 1 คลิก</span><span class="lang-en">Voice Isolation, Rolling Digest &amp; 1-click export</span></li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <span class="card-badge chip-amber"><span class="lang-th">3. ผู้ช่วยวิภา &amp; Toolbox</span><span class="lang-en">3. Wipa Assistant &amp; Toolbox</span></span>
+            <h3><span class="lang-th">สั่งงานข้ามแอปและจัดการงานในตัว</span><span class="lang-en">Voice automation &amp; 18-tool Menu Bar</span></h3>
+            <p><span class="lang-th">เชื่อมต่อระบบ macOS และคลังเครื่องมือด่วน 18 รายการบน Menu Bar</span><span class="lang-en">Connects native macOS apps, structured tasks, and an 18-tool quick Menu Bar Toolbox.</span></p>
+            <ul>
+              <li><span class="lang-th">Apple Reminders, Calendar, Mail, Notes, Shortcuts</span><span class="lang-en">Apple Reminders, Calendar, Mail, Notes &amp; Shortcuts</span></li>
+              <li><span class="lang-th">Task Board กลุ่มงาน 3 ระดับ + แท็ก + ตัวกรอง</span><span class="lang-en">3-level collapsible Task Groups, tags &amp; priorities</span></li>
+              <li><span class="lang-th">Screen OCR, Quick Translate, Mute Mic, Keep Awake</span><span class="lang-en">Screen OCR, Quick Translate, Mute Mic &amp; Keep Awake</span></li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- AI Engines -->
+    <section id="engines">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-eyebrow"><span class="lang-th">เลือกเครื่องยนต์ AI ได้อิสระ</span><span class="lang-en">Pluggable Local &amp; Cloud Engines</span></div>
+          <h2><span class="lang-th">รองรับทั้งออฟไลน์ 100% และ Cloud AI ชั้นนำ</span><span class="lang-en">Run 100% offline or connect your preferred AI</span></h2>
+          <p><span class="lang-th">ไฟล์เสียง โมเดล AI และ API Key เก็บแยกในเครื่องคุณที่ <code>~/Library/Application Support/Wipa/</code> เสมอ</span><span class="lang-en">Your recordings, downloaded models, and keys stay locally on your Mac in <code>~/Library/Application Support/Wipa/</code>.</span></p>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3><span class="lang-th">ถอดเสียง แยกผู้พูด &amp; อ่านสไลด์ (ASR / OCR)</span><span class="lang-en">Speech-to-Text, Diarization &amp; Slide OCR</span></h3>
+            <div class="engine-tags">
+              <span class="engine-tag">OpenThai 2.0 ASR Streaming</span>
+              <span class="engine-tag">Pyannote 3.0 + TitaNet</span>
+              <span class="engine-tag">Apple Speech On-Device</span>
+              <span class="engine-tag">OpenThai OCR / Typhoon OCR</span>
+              <span class="engine-tag">Apple Vision On-Device</span>
+              <span class="engine-tag">Gemini Multimodal</span>
+              <span class="engine-tag">OpenAI Whisper</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3><span class="lang-th">เกลาคำ สรุปประชุม &amp; ผู้ช่วย AI (LLM)</span><span class="lang-en">Polishing, Summarization &amp; Assistant (LLM)</span></h3>
+            <div class="engine-tags">
+              <span class="engine-tag">OpenThai 2.0 (Ollama / vLLM)</span>
+              <span class="engine-tag">Claude Code CLI</span>
+              <span class="engine-tag">Codex CLI</span>
+              <span class="engine-tag">Google Gemini API</span>
+              <span class="engine-tag">OpenAI API</span>
+              <span class="engine-tag">thClaws CLI</span>
+              <span class="engine-tag">Offline On-Device Mode</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Multi-platform Roadmap -->
+    <section id="platforms">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-eyebrow"><span class="lang-th">แผนรองรับทุกแพลตฟอร์ม</span><span class="lang-en">Multi-Platform Roadmap</span></div>
+          <h2><span class="lang-th">เริ่มต้นที่ macOS และกำลังขยายสู่ทุกอุปกรณ์</span><span class="lang-en">Starting on macOS, expanding across your devices</span></h2>
+        </div>
+
+        <div class="grid-4">
+          <div class="platform-card available">
+            <div>
+              <span class="chip chip-ready" style="display:inline-block;margin-bottom:10px;"><span class="lang-th">พร้อมให้ทดลองแล้ว</span><span class="lang-en">Preview Available</span></span>
+              <div class="platform-name">macOS</div>
+              <p class="platform-desc"><span class="lang-th">Apple Silicon (macOS 14+) · เวอร์ชัน <code>v0.4.0-preview.1</code></span><span class="lang-en">Apple Silicon (macOS 14+) · <code>v0.4.0-preview.1</code></span></p>
+            </div>
+            <a class="btn-secondary" style="justify-content:center;padding:9px 14px;font-size:13px;" href="https://github.com/BBM-Co-ORG/getWipa/releases/tag/macos-v0.4.0-preview.1" target="_blank" rel="noopener">
+              <span class="lang-th">ดาวน์โหลด</span><span class="lang-en">Download</span>
+            </a>
+          </div>
+
+          <div class="platform-card">
+            <div>
+              <span class="chip" style="display:inline-block;margin-bottom:10px;"><span class="lang-th">เร็วๆ นี้</span><span class="lang-en">Planned</span></span>
+              <div class="platform-name">Windows</div>
+              <p class="platform-desc"><span class="lang-th">Desktop พิมพ์เสียงและบันทึกประชุมสำหรับ Windows 11</span><span class="lang-en">Desktop voice dictation &amp; meeting intelligence for Windows 11.</span></p>
+            </div>
+          </div>
+
+          <div class="platform-card">
+            <div>
+              <span class="chip" style="display:inline-block;margin-bottom:10px;"><span class="lang-th">เร็วๆ นี้</span><span class="lang-en">Planned</span></span>
+              <div class="platform-name">Android</div>
+              <p class="platform-desc"><span class="lang-th">แอปมือถือ + คีย์บอร์ดพิมพ์เสียงไทย-อังกฤษ (Voice IME)</span><span class="lang-en">Mobile companion &amp; Thai-English Voice Keyboard IME.</span></p>
+            </div>
+          </div>
+
+          <div class="platform-card">
+            <div>
+              <span class="chip" style="display:inline-block;margin-bottom:10px;"><span class="lang-th">อยู่ในแผน</span><span class="lang-en">Exploring</span></span>
+              <div class="platform-name">iOS</div>
+              <p class="platform-desc"><span class="lang-th">บันทึกเสียงพกพาและซิงก์บันทึกการประชุมกับเดสก์ท็อป</span><span class="lang-en">On-the-go voice notes &amp; meeting sync with desktop.</span></p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Install Guide -->
+    <section id="install">
+      <div class="container">
+        <div class="install-box">
+          <div class="section-eyebrow"><span class="lang-th">เริ่มต้นใช้งาน macOS Preview</span><span class="lang-en">Quick Start · macOS Preview</span></div>
+          <h2 style="font-size:24px;margin-bottom:8px;"><span class="lang-th">ติดตั้งใน 30 วินาที</span><span class="lang-en">Install in 30 seconds</span></h2>
+          <p style="color:var(--text-secondary);font-size:14.5px;">
+            <span class="lang-th">1. ดาวน์โหลดไฟล์ <code>Wipa-0.4.0-preview.1-macos-arm64.dmg</code> แล้วลาก <strong>Wipa.app</strong> ไปที่โฟลเดอร์ <strong>Applications</strong><br />2. เนื่องจากเวอร์ชัน Preview ยังเป็น Ad-hoc Signed ให้รันคำสั่งนี้ใน Terminal ครั้งแรกเพื่อปลดล็อก Gatekeeper:</span>
+            <span class="lang-en">1. Download <code>Wipa-0.4.0-preview.1-macos-arm64.dmg</code> and drag <strong>Wipa.app</strong> into <strong>Applications</strong>.<br />2. Because this preview build is ad-hoc signed (not yet Apple-notarized), clear the quarantine attribute once in Terminal:</span>
+          </p>
+
+          <div class="code-wrap">
+            <button class="copy-btn" id="copyCmd" type="button"><span class="lang-th">คัดลอก</span><span class="lang-en">Copy</span></button>
+            <pre><code id="installCode">xattr -cr /Applications/Wipa.app
+open /Applications/Wipa.app</code></pre>
+          </div>
+
+          <p style="color:var(--text-secondary);font-size:13.5px;">
+            <span class="lang-th">อ่านคู่มือการใช้งานฉบับสมบูรณ์และคีย์ลัดทั้งหมดได้ที่ <a style="color:var(--prism-cobalt);text-decoration:underline;" href="https://github.com/BBM-Co-ORG/getWipa/blob/main/docs/USER_GUIDE_MACOS.th.md" target="_blank" rel="noopener">คู่มือ macOS ภาษาไทย</a> หรือ <a style="color:var(--prism-cobalt);text-decoration:underline;" href="https://github.com/BBM-Co-ORG/getWipa/blob/main/docs/USER_GUIDE_MACOS.md" target="_blank" rel="noopener">English User Guide</a></span>
+            <span class="lang-en">Read the full guide and keyboard shortcuts in the <a style="color:var(--prism-cobalt);text-decoration:underline;" href="https://github.com/BBM-Co-ORG/getWipa/blob/main/docs/USER_GUIDE_MACOS.md" target="_blank" rel="noopener">macOS User Guide (English)</a> or <a style="color:var(--prism-cobalt);text-decoration:underline;" href="https://github.com/BBM-Co-ORG/getWipa/blob/main/docs/USER_GUIDE_MACOS.th.md" target="_blank" rel="noopener">คู่มือภาษาไทย</a>.</span>
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>
+        <strong>Wipa (วิภา)</strong> · Copyright © 2026 <strong>BBM Co., Ltd.</strong> ·
+        <a href="https://github.com/BBM-Co-ORG/getWipa/blob/main/LICENSE" target="_blank" rel="noopener" style="text-decoration:underline;">Apache License 2.0</a>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/BBM-Co-ORG/getWipa" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/BBM-Co-ORG/getWipa/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/BBM-Co-ORG/getWipa/blob/main/macos/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+        <a href="https://github.com/BBM-Co-ORG/getWipa/blob/main/docs/USER_GUIDE_MACOS.th.md" target="_blank" rel="noopener">Docs (TH)</a>
+        <a href="https://github.com/BBM-Co-ORG/getWipa/blob/main/docs/USER_GUIDE_MACOS.md" target="_blank" rel="noopener">Docs (EN)</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const root = document.documentElement;
+      const body = document.body;
+
+      // Theme: respect saved preference or OS preference
+      const savedTheme = localStorage.getItem('wipa-theme');
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      function applyTheme(t) {
+        root.setAttribute('data-theme', t);
+        document.getElementById('themeIcon').textContent = t === 'dark' ? '☀' : '☾';
+      }
+      applyTheme(savedTheme || (prefersDark ? 'dark' : 'light'));
+
+      document.getElementById('themeToggle').addEventListener('click', () => {
+        const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        localStorage.setItem('wipa-theme', next);
+        applyTheme(next);
+      });
+
+      // Language: default Thai (or saved)
+      const savedLang = localStorage.getItem('wipa-lang') || 'th';
+      function applyLang(l) {
+        body.setAttribute('data-lang', l);
+        root.setAttribute('lang', l);
+      }
+      applyLang(savedLang);
+
+      document.getElementById('langToggle').addEventListener('click', () => {
+        const next = body.getAttribute('data-lang') === 'th' ? 'en' : 'th';
+        localStorage.setItem('wipa-lang', next);
+        applyLang(next);
+      });
+
+      // Interactive HUD Mode Switcher
+      const hudMeta = {
+        dictate: {
+          shortcut: 'Right ⌥',
+          th: 'พร้อมพิมพ์เสียง · โหมดเกลาคำอัตโนมัติ',
+          en: 'Ready to dictate · App-aware Smart Tone'
+        },
+        meeting: {
+          shortcut: '⌘⇧R · ⌥S',
+          th: 'กำลังบันทึกประชุมไร้บอท · Live Slide OCR เปิดอยู่',
+          en: 'Bot-free meeting recording · Live Slide OCR active'
+        },
+        assistant: {
+          shortcut: '⌥A',
+          th: 'ผู้ช่วยวิภาพร้อมรับคำสั่ง · เชื่อมต่อ macOS แล้ว',
+          en: 'Wipa Assistant ready · macOS integrations active'
+        }
+      };
+
+      const tabs = document.querySelectorAll('.hud-tab');
+      const panels = document.querySelectorAll('.hud-panel');
+      const statusEl = document.getElementById('hudStatusText');
+      const shortcutEl = document.getElementById('hudShortcut');
+
+      tabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          const key = tab.dataset.tab;
+          tabs.forEach((t) => t.setAttribute('aria-selected', t === tab ? 'true' : 'false'));
+          panels.forEach((p) => p.classList.toggle('active', p.dataset.panel === key));
+          shortcutEl.textContent = hudMeta[key].shortcut;
+          statusEl.innerHTML = `<span class="lang-th">${hudMeta[key].th}</span><span class="lang-en">${hudMeta[key].en}</span>`;
+        });
+      });
+
+      // Copy Gatekeeper command
+      document.getElementById('copyCmd').addEventListener('click', async () => {
+        const text = document.getElementById('installCode').textContent;
+        try {
+          await navigator.clipboard.writeText(text);
+          const btn = document.getElementById('copyCmd');
+          const orig = btn.innerHTML;
+          btn.textContent = body.getAttribute('data-lang') === 'th' ? 'คัดลอกแล้ว ✓' : 'Copied ✓';
+          setTimeout(() => { btn.innerHTML = orig; }, 1600);
+        } catch (_) {}
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Wipa Logo">
+  <defs>
+    <linearGradient id="wipaPrism" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#06B6D4"/>
+      <stop offset="52%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+    <linearGradient id="glassHighlight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+    </linearGradient>
+    <linearGradient id="ribbonFill" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#E0F2FE" stop-opacity="0.86"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#wipaPrism)"/>
+  <path d="M128 16 H384 C446 16 496 66 496 128 V170 L16 380 V128 C16 66 66 16 128 16 Z" fill="url(#glassHighlight)"/>
+  <rect x="20" y="20" width="472" height="472" rx="108" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="4"/>
+  <!-- Stylized Flowing W -->
+  <path d="M96 176 L154 336 C164 362 194 362 204 336 L248 214 C256 192 276 192 284 214 L322 336 C332 362 356 360 364 334 L388 242"
+        fill="none" stroke="url(#ribbonFill)" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Minimal i stem -->
+  <line x1="414" y1="238" x2="414" y2="338" stroke="url(#ribbonFill)" stroke-width="42" stroke-linecap="round"/>
+  <!-- 4-point Wipa Star -->
+  <path d="M414 128 L426 162 L460 174 L426 186 L414 220 L402 186 L368 174 L402 162 Z" fill="#FFFFFF"/>
+</svg>
