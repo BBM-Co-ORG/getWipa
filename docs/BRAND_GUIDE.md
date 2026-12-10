@@ -1,8 +1,41 @@
-# Wipa (วิภา) — Brand Identity & UI Design Guide
+# Wipa (วิภา) — Brand Identity, Strategy & UI Design Guide
 
-> **Core Philosophy: “Quiet Luminance” — ล้ำสมัย แต่สบายตา ไม่ล้าแม้ใช้งานต่อเนื่องทั้งวัน**
+> **Official Tagline:** *“Speak once. Ship everything.”* / *“พูดครั้งเดียว จบทั้งงาน”*  
+> **Core Visual Philosophy:** **“Quiet Luminance”** — ล้ำสมัย แต่สบายตา ไม่ล้าแม้ใช้งานต่อเนื่องทั้งวัน
 
 **Wipa (วิภา)** แปลว่า *แสงสว่าง รัศมี และความกระจ่าง* — งานออกแบบของ Wipa จึงผสานความ **ล้ำสมัยแบบ Voice Intelligence** (กระจกแก้ว Liquid Glass, แสงหักเหปริซึม และคลื่นเสียงมีชีวิต) เข้ากับความ **สงบ สบายตา และเป็นมิตรต่อสายตาในระยะยาว** เพื่อให้ผู้ใช้ทำงานกับเสียง อ่านสรุปประชุม และสั่งงาน AI ได้ตลอดทั้งวันโดยไม่รู้สึกแสบตาหรือล้าสายตา
+
+---
+
+## 0. Brand Positioning, Canonical Naming & Messaging Pillars
+
+### 0.1 Category & Positioning Statement
+- **Category:** **Privacy-First, Bilingual Voice OS** *(ชั้นควบคุมด้วยเสียงที่เข้าใจไทย-อังกฤษเป็นธรรมชาติ ทำงานเหนือทุกแอป โดยไม่ผูกมัดคลาวด์)*
+- **The Enemy (สิ่งที่ Wipa แก้ให้จบ):**
+  1. ต้องจ่ายค่าซับสคริปชันซ้ำซ้อน 3 แอป (Dictation + Meeting Bot + AI Launcher)
+  2. บอทแปลกหน้าโผล่เข้าห้องประชุม Zoom / Meet / Teams ให้เสียบรรยากาศ
+  3. เครื่องมือต่างชาติที่ฟังไทยปนอังกฤษ (Code-Switching) เพี้ยนและไม่เข้าใจบริบทงาน
+  4. ความกังวลเรื่องข้อมูลการประชุมหลุดขึ้นคลาวด์โดยเลือกโมเดลเองไม่ได้
+- **The Promise:** **One native app. Zero meeting bots. Native Thai-English brilliance. Run 100% offline or bring your own AI.**
+
+### 0.2 Canonical Product Naming & Shortcuts (ชื่อทางการที่ใช้ตรงกันทุกสื่อ)
+
+| ชื่อภาษาอังกฤษ (Canonical) | ชื่อภาษาไทย | คีย์ลัดมาตรฐาน (macOS) | บทบาทหลัก |
+| :--- | :--- | :---: | :--- |
+| **Quick Dictate** | พิมพ์เสียงทันที | `Right ⌥` *(Hold / Double-Tap)* หรือ `⌥D` | พูดแล้วเกลาคำตามแอปที่เปิดอยู่ + วางทันที (`< 0.1s` Fast Polish) |
+| **Meeting Copilot** | บันทึก & สรุปประชุมไร้บอท | `⌘⇧R` *(อัด)* · `⌥S` *(เก็บสไลด์)* · `⌘⇧H` *(ไฮไลต์)* | อัดเสียงไมค์+ระบบไร้บอท, Live Slide OCR, Offline Voiceprint Diarization, Rolling Digest |
+| **Wipa Assistant** | ผู้ช่วยวิภา | `⌥A` | สั่งงานข้ามแอป (Calendar, Reminders, Mail, Notes, Shortcuts, Webhooks, Task Board) |
+| **Wipa Toolbox** | คลังเครื่องมือด่วน | Menu Bar Popover | 18 เครื่องมือด่วนบน Menu Bar (Screen OCR, Quick Translate, Mute Mic, Keep Awake ฯลฯ) |
+
+> **Rule:** ใช้ชื่อและคีย์ลัดตามตารางนี้ให้ตรงกัน 100% ทั้งใน UI, คู่มือ, เว็บไซต์ (`getWipa`), Release Notes และสื่อการตลาด (เลิกใช้คีย์ลัดเก่า `⌥Space` / `⌥⇧Space` ในเอกสารใหม่ทั้งหมด)
+
+### 0.3 Messaging Pillars ตามกลุ่มผู้ใช้เป้าหมาย
+
+| กลุ่มผู้ใช้ (Persona) | Pain Point หลัก | Key Message ที่ใช้สื่อสาร |
+| :--- | :--- | :--- |
+| **Founders & Executives** | ประชุมติดกันทั้งวัน จดไม่ทัน และไม่อยากให้บอทโผล่เข้าห้องประชุมลูกค้า | *“ประชุมไร้บอท เก็บสไลด์อัตโนมัติ แยกผู้พูดออฟไลน์ และร่างอีเมล Follow-up ใน 1 คลิก”* |
+| **Developers & AI Power Users** | พิมพ์ Prompt ยาวๆ ช้า และเบื่อแอป AI ที่ล็อกคลาวด์/เก็บรายเดือนแพง | *“พูด Prompt เข้า Claude / Cursor ไวกว่าคีย์บอร์ด 4 เท่า ใช้ CLI/API Key ของคุณเองได้ และเปิดโอเพ่นซอร์ส Apache-2.0”* |
+| **Privacy-Conscious Teams (องค์กรไทย)** | นโยบายองค์กรห้ามส่งเสียงประชุมออกนอกประเทศ หรือต้องการโมเดลไทยเฉพาะทาง | *“รันออฟไลน์ 100% บนเครื่องด้วย OpenThai 2.0 + Voiceprint โดยข้อมูลทั้งหมดอยู่ในเครื่องคุณเท่านั้น”* |
 
 ---
 
@@ -63,7 +96,7 @@
 | `border.specular` | `rgba(255, 255, 255, 0.85)` | `rgba(255, 255, 255, 0.12)` | ขอบแสงด้านบน `1px` ของผิว Glass/HUD เพื่อความล้ำ |
 | `text.primary` | `#141925` *(Contrast ~15:1)* | `#E8ECF4` *(Contrast ~13.8:1)* | หัวข้อและเนื้อหาหลัก (นุ่มกว่าดำล้วน/ขาวล้วน) |
 | `text.secondary` | `#525C70` *(Contrast ~6.2:1)* | `#9BA5B8` *(Contrast ~6.8:1)* | คำอธิบายย่อย, เวลา, ซับไตเติล |
-| `text.tertiary` | `#7D889E` | `#697388` | Placeholder, คีย์ลัด (`⌥Space`), Metadata |
+| `text.tertiary` | `#7D889E` | `#697388` | Placeholder, คีย์ลัด (`Right ⌥`, `⌘⇧R`), Metadata |
 
 ### 3.2 แสงปริซึมประจำแบรนด์ (Signature Prism — ใช้เฉพาะ 2% ของจอ)
 
@@ -80,9 +113,9 @@
 
 | โหมด / สถานะ | Light Mode (Ink / Tint Bg) | Dark Mode (Ink / Tint Bg) | ความหมาย |
 | :--- | :--- | :--- | :--- |
-| **พิมพ์เสียง (Dictation)** | `#0284C7` / `rgba(2, 132, 199, 0.10)` | `#38BDF8` / `rgba(56, 189, 248, 0.14)` | พิมพ์ด้วยเสียง, คีย์ลัด `⌥Space` |
-| **บันทึกประชุม (Meetings)** | `#DB2777` / `rgba(219, 39, 119, 0.09)` | `#F472B6` / `rgba(244, 114, 182, 0.14)` | อัดเสียงประชุม, เก็บสไลด์, สรุป |
-| **ผู้ช่วยวิภา (AI Agent)** | `#B45309` *(ข้อความ)* / `#D97706` *(ไอคอน)* / `rgba(217, 119, 6, 0.10)` | `#FBBF24` / `rgba(251, 191, 36, 0.14)` | สั่งงาน Agent `⌥⇧Space`, Action Items *(ใช้ `#B45309` สำหรับตัวอักษร Light Mode เพื่อผ่าน WCAG AA ~5.0:1)* |
+| **พิมพ์เสียง (Quick Dictate)** | `#0284C7` / `rgba(2, 132, 199, 0.10)` | `#38BDF8` / `rgba(56, 189, 248, 0.14)` | พิมพ์ด้วยเสียง, คีย์ลัด `Right ⌥` / `⌥D` |
+| **บันทึกประชุม (Meeting Copilot)** | `#DB2777` / `rgba(219, 39, 119, 0.09)` | `#F472B6` / `rgba(244, 114, 182, 0.14)` | อัดเสียงประชุม (`⌘⇧R`), เก็บสไลด์ (`⌥S`), สรุปสด |
+| **ผู้ช่วยวิภา (Wipa Assistant)** | `#B45309` *(ข้อความ)* / `#D97706` *(ไอคอน)* / `rgba(217, 119, 6, 0.10)` | `#FBBF24` / `rgba(251, 191, 36, 0.14)` | สั่งงาน Agent (`⌥A`), Action Items *(ใช้ `#B45309` สำหรับตัวอักษร Light Mode เพื่อผ่าน WCAG AA ~5.0:1)* |
 | **AI Thinking / Dictionary** | `#6D28D9` / `rgba(109, 40, 217, 0.09)` | `#A78BFA` / `rgba(167, 139, 250, 0.14)` | กำลังเกลาคำ, วิเคราะห์, คลังคำศัพท์ |
 | **พร้อมใช้งาน (Ready)** | `#059669` | `#34D399` | สถานะเชื่อมต่อปกติ / สำเร็จ |
 | **กำลังอัด / หยุด (Record)** | `#E11D48` | `#FB7185` | จุดบันทึกเสียง (สี Rose-Crimson นุ่มกว่าแดงสด `#FF0000`) |
@@ -113,7 +146,7 @@
 ## 5. ภาษาดีไซน์ “ล้ำแบบสงบ” (Glass, Surfaces & Motion)
 
 ### 5.1 ผิววัสดุ (Liquid Glass with Restraint)
-- **Floating HUD (`⌥Space` / `⌥⇧Space`):** แคปซูลกระจกรมดำโปร่งแสง (`#111521` ที่ `84% opacity` + Backdrop Blur `24px`) ล้อมด้วยขอบแสง `1px` ที่เปลี่ยนสีนุ่มๆ ตามโหมดที่ทำงานอยู่ และขอบ Specular ด้านบนบางเฉียบ — ดูล้ำเหมือนอุปกรณ์ AI ยุคใหม่ แต่ขนาดกะทัดรัดไม่บังงาน
+- **Floating HUD (`Right ⌥` / `⌥D` / `⌥A`):** แคปซูลกระจกรมดำโปร่งแสง (`#111521` ที่ `84% opacity` + Backdrop Blur `24px`) ล้อมด้วยขอบแสง `1px` ที่เปลี่ยนสีนุ่มๆ ตามโหมดที่ทำงานอยู่ และขอบ Specular ด้านบนบางเฉียบ — ดูล้ำเหมือนอุปกรณ์ AI ยุคใหม่ แต่ขนาดกะทัดรัดไม่บังงาน
 - **Reading Cards & Lists:** พื้นทึบเรียบ (`bg.surface`) ขอบโค้ง `12–14pt` (Continuous Corner Style แบบ Apple) เส้นขอบ `1px hairline` ใช้ช่องว่าง (Whitespace) แทนเส้นตีกรอบรกๆ
 
 ### 5.2 กฎการเคลื่อนไหว (Still When Idle, Alive When Listening)
@@ -202,17 +235,47 @@
 
 ### 7.2 SwiftUI Token Reference (สำหรับแอป macOS `Wipa`)
 
-ดูไฟล์ใช้งานจริงได้ที่ [`Sources/Wipa/Theme/WipaTheme.swift`](../Sources/Wipa/Theme/WipaTheme.swift) ซึ่งประกอบด้วย `NSColor(hex:)` helper, Adaptive Light/Dark surfaces, Semantic Workflow Accents, Prism Gradient และตัวสร้างไอคอน Menu Bar `Wi` แบบ Monochrome Template
+ดูไฟล์ใช้งานจริงได้ที่ [`macos/Sources/Wipa/Theme/WipaTheme.swift`](../macos/Sources/Wipa/Theme/WipaTheme.swift) ซึ่งประกอบด้วย `NSColor(hex:)` helper, Adaptive Light/Dark surfaces, Semantic Workflow Accents, Prism Gradient และตัวสร้างไอคอน Menu Bar `Wi` แบบ Monochrome Template
 
 ---
 
-## 8. Cross-Platform Brand Asset Checklist
+## 8. Cross-Platform Brand Adaptation (macOS · Windows · Android · iOS)
+
+เพื่อให้ทุกแพลตฟอร์มใน `getWipa` รู้สึกเป็น **แบรนด์เดียวกัน 100%** แต่ยังคงความ **Native** บนแต่ละ OS ให้แยกชั้นแบรนด์ออกเป็น 2 ระดับ:
+
+- **Core Brand DNA (ห้ามเปลี่ยนข้ามแพลตฟอร์ม):** กฎสี 90/8/2, พื้น Anti-Fatigue (`#F6F7FA` / `#0D1017`–`#10131B`), แสง Prism `Cyan → Cobalt → Violet`, สีประจำ 3 โหมด (`Sky / Pink / Amber`), โลโก้ Frosted Crystal `Wi`, และกฎ *Still When Idle, Alive When Listening*
+- **Platform Native Adaptation:**
+
+| แพลตฟอร์ม | วัสดุผิว (Material) | ชุดฟอนต์หลัก | จุดยึดหลัก (Entry Point) |
+| :--- | :--- | :--- | :--- |
+| **macOS** | Liquid Glass / AppKit Vibrancy | `SF Pro` + Apple Thai (`Sukhumvit Set`) | Menu Bar + Floating HUD + Main Window |
+| **Windows 11** | Fluent Design / Mica Alt + Acrylic เฉพาะ HUD | `Segoe UI Variable` + `IBM Plex Sans Thai` | System Tray + Floating Pill + Desktop Window |
+| **Android** | Material 3 Surface Tones + Subtle Prism Accent | `Inter` + `IBM Plex Sans Thai` | Voice Keyboard IME + Floating Overlay + App |
+| **iOS** | Native iOS Glass / Dynamic Island / Live Activity | `SF Pro` + Apple Thai | Action Button / Lock Screen Widget + Companion App |
+
+---
+
+## 9. Marketing Visual, Social Preview & Demo Guidelines
+
+- **GitHub Social Preview (`1280×640`) & OG Image (`1200×630`):**
+  - พื้นหลัง Deep Obsidian Slate (`#0D1017`) พร้อมรัศมีแสง Prism อ่อนด้านบน (ไม่เกิน 2% visual weight)
+  - วางโลโก้ `WipaLogo.png` + `Wipa • วิภา` + Tagline *“Speak once. Ship everything.”* และป้าย `macOS Preview · Open Source Apache-2.0`
+- **Product Screenshots & Product Hunt Gallery:**
+  - ใช้พื้นหลังเรียบสม่ำเสมอ โชว์หน้าต่างแอปจริงพร้อมเงา Soft Elevation และขอบ `1px` specular — ห้ามวางข้อความโฆษณาซ้อนทับลงบนเนื้อหา Transcript
+- **Demo Video / GIF (กฎ 3 วินาที):**
+  - ทุกคลิปเดโมต้องเห็น **"Before → After"** ภายใน 3 วินาทีแรก (เช่น พูดคำดิบที่มีคำฟุ่มเฟือย → ปล่อยมือ → ข้อความภาษาไทย-อังกฤษที่เกลาเรียบร้อยวางลงแอปทันที พร้อมเวลา latency)
+
+---
+
+## 10. Cross-Platform Brand Asset Checklist
 
 | Asset | ไฟล์ / ขนาด | สถานะ | การใช้งาน |
 | :--- | :--- | :---: | :--- |
 | **macOS App Icon** | `Assets/macos/AppIcon.icns`, `Assets/AppIcon.png` (`1024×1024`) | ✅ | macOS Dock, Finder, Spotlight |
-| **In-App Mark (Raster)** | `Sources/Wipa/Resources/WipaLogo.png` (`1024×1024`) | ✅ | Sidebar Header, Popover, About |
+| **In-App Mark (Raster)** | `macos/Sources/Wipa/Resources/WipaLogo.png` (`1024×1024`) | ✅ | Sidebar Header, Popover, About |
 | **Vector Brand Logo** | `Assets/WipaLogo.svg` | ✅ | Web App, Docs, Marketing |
 | **Monochrome Mark** | `Assets/WipaMark-Mono.svg` + Native `WipaBrandAssets.menuBarIcon` | ✅ | macOS Menu Bar Template, Favicon, ลายน้ำขาวดำ |
-| **Windows Icon** | `AppIcon.ico` (`16–256px` multi-size) | ⏳ เฟส Tauri/Windows | Taskbar & Explorer บน Windows |
-| **GitHub Social Preview** | `1280×640` OG Banner (พื้น `#10131B` + โลโก้ + `Wipa • วิภา`) | ⏳ ก่อนเปิด `wipa-public` | แสดงบนลิงก์ GitHub / Social Share |
+| **GitHub Pages Homepage** | `site/index.html` → `https://bbm-co-org.github.io/getWipa/` | ✅ | หน้าเว็บหลักแบบสองภาษา (ไทย/อังกฤษ) |
+| **Windows Icon** | `AppIcon.ico` (`16–256px` multi-size) | ⏳ เฟส Windows | Taskbar & Explorer บน Windows |
+| **Android Adaptive Icon** | Foreground + Monochrome + Background layers | ⏳ เฟส Android | Launcher & Voice IME |
+| **GitHub Social Preview** | `1280×640` OG Banner (พื้น `#0D1017` + โลโก้ + Tagline) | ⏳ แนะนำอัปโหลดใน Repo Settings | แสดงบนลิงก์ GitHub / Social Share |
