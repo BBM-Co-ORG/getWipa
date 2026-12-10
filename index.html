@@ -755,6 +755,56 @@
     .yes { color: var(--emerald); font-weight: 700; }
     .no { color: var(--text-tertiary); }
 
+    /* Credits & Open Shoulders Story */
+    .credits-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .credit-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--r-lg);
+      padding: 24px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .credit-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .credit-item {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 13px;
+      border-radius: 10px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+    .credit-item:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+    .credit-name { font-size: 13.8px; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 2px; }
+    .credit-role { font-size: 12.5px; color: var(--text-secondary); line-height: 1.5; display: block; }
+    .credit-ext { font-size: 12px; color: var(--sky); font-weight: 600; white-space: nowrap; flex-shrink: 0; }
+    .credit-note {
+      margin-top: 18px;
+      padding: 16px 20px;
+      border-radius: var(--r-md);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.65;
+    }
+    @media (max-width: 960px) {
+      .credits-grid { grid-template-columns: 1fr; }
+    }
+
     /* Platform Roadmap */
     .platform-grid {
       display: grid;
@@ -876,6 +926,7 @@
         <a href="#demo"><span class="lang-th">ลองดูการทำงาน</span><span class="lang-en">Interactive Demo</span></a>
         <a href="#bento"><span class="lang-th">ความสามารถ</span><span class="lang-en">Features</span></a>
         <a href="#compare"><span class="lang-th">ทำไมต้อง Wipa</span><span class="lang-en">Why Wipa</span></a>
+        <a href="#credits"><span class="lang-th">เบื้องหลัง &amp; เครดิต</span><span class="lang-en">Open Credits</span></a>
         <a href="#platforms"><span class="lang-th">แพลตฟอร์ม</span><span class="lang-en">Platforms</span></a>
         <a href="#install"><span class="lang-th">ติดตั้ง</span><span class="lang-en">Install</span></a>
       </nav>
@@ -1261,6 +1312,151 @@
               </tr>
             </tbody>
           </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- BUILT ON OPEN SHOULDERS — ARCHITECTURE STORY & CREDITS -->
+    <section class="block" id="credits">
+      <div class="container">
+        <div class="sec-head">
+          <span class="eyebrow"><span class="lang-th">เบื้องหลังสถาปัตยกรรม &amp; กิตติกรรมประกาศ</span><span class="lang-en">Built on Open Shoulders</span></span>
+          <h2><span class="lang-th">Wipa ไม่ได้เกิดจากเราคนเดียว — แต่เกิดจากการต่อยอดพลัง Open-Source AI ไทยและระดับโลก</span><span class="lang-en">Standing on the shoulders of Thai &amp; global open-source giants</span></h2>
+          <p>
+            <span class="lang-th">เราสร้างตัวแอป Wipa เป็น <strong>Native Swift ล้วน (0 external Swift packages)</strong> เพื่อความเบาและเร็วระดับระบบ แล้วเปิดสถาปัตยกรรมแบบ Modular เพื่อเชื่อมโยงโมเดล ไลบรารี และ API ที่ยอดเยี่ยมจากชุมชนนักวิจัยทั่วโลก — โดยไฟล์โมเดลทั้งหมดผู้ใช้ดาวน์โหลดแยกไว้นอกแอปเองที่ <code>~/Library/Application Support/Wipa/Models/</code></span>
+            <span class="lang-en">Wipa itself is a <strong>zero-dependency native Swift app</strong> designed as a clean orchestration layer over the world’s best open speech, OCR, and AI projects. All external model weights stay outside <code>Wipa.app</code> in <code>~/Library/Application Support/Wipa/Models/</code> and are credited back to their creators.</span>
+          </p>
+        </div>
+
+        <div class="credits-grid">
+          <!-- Layer 1: Thai Open AI & OCR -->
+          <div class="credit-card">
+            <div>
+              <span class="b-pill" style="background:var(--pink-soft);color:var(--pink);margin-bottom:10px;"><span class="lang-th">1. พลัง AI ภาษาไทย (Thai Open AI)</span><span class="lang-en">1. Thai Open AI &amp; OCR</span></span>
+              <h3 style="font-size:18px;"><span class="lang-th">หัวใจที่ทำให้ Wipa เข้าใจไทย-อังกฤษอย่างแท้จริง</span><span class="lang-en">Why Wipa understands real Thai-English speech</span></h3>
+            </div>
+            <div class="credit-list">
+              <a class="credit-item" href="https://huggingface.co/iapp" target="_blank" rel="noopener">
+                <div>
+                  <span class="credit-name">OpenThai 2.0 / OpenThaiGPT &amp; OpenThai OCR (iApp Technology)</span>
+                  <span class="credit-role"><span class="lang-th">โมเดล ASR ไทย, OpenThai OCR (<code>iapp/openthai2.0-ocr-markdown</code>) และ OpenThai 2.0 LLM</span><span class="lang-en">Thai ASR foundation, OpenThai OCR Markdown, and OpenThai 2.0 LLM</span></span>
+                </div>
+                <span class="credit-ext">Hugging Face ↗</span>
+              </a>
+              <a class="credit-item" href="https://huggingface.co/ohmeet-com/openthai2.0-asr-streaming-sherpa-onnx-560ms-int8" target="_blank" rel="noopener">
+                <div>
+                  <span class="credit-name">ohmeet-com · OpenThai 2.0 Streaming Sherpa-ONNX (INT8)</span>
+                  <span class="credit-role"><span class="lang-th">แพ็กเกจ ONNX 560ms INT8 สำหรับถอดเสียงไทยแบบสตรีมมิงความหน่วงต่ำบน CPU</span><span class="lang-en">560ms INT8 Sherpa-ONNX streaming model for low-latency local Thai ASR</span></span>
+                </div>
+                <span class="credit-ext">Model Card ↗</span>
+              </a>
+              <a class="credit-item" href="https://opentyphoon.ai" target="_blank" rel="noopener">
+                <div>
+                  <span class="credit-name">Typhoon OCR (SCB 10X)</span>
+                  <span class="credit-role"><span class="lang-th">ทางเลือก Vision OCR (<code>scb10x/typhoon-ocr</code>) สำหรับอ่านข้อความและตารางบนสไลด์ไทย-อังกฤษ</span><span class="lang-en">Pluggable Thai-English Vision OCR for complex slides and tables</span></span>
+                </div>
+                <span class="credit-ext">opentyphoon.ai ↗</span>
+              </a>
+            </div>
+          </div>
+
+          <!-- Layer 2: Offline Speech & Voiceprint -->
+          <div class="credit-card">
+            <div>
+              <span class="b-pill" style="background:var(--sky-soft);color:var(--sky);margin-bottom:10px;"><span class="lang-th">2. เอ็นจินเสียงและ Voiceprint ออฟไลน์</span><span class="lang-en">2. Offline Speech &amp; Diarization</span></span>
+              <h3 style="font-size:18px;"><span class="lang-th">แยกผู้พูดและสตรีมเสียงบนเครื่อง โดยไม่ต้องพึ่งคลาวด์</span><span class="lang-en">Local streaming ASR &amp; speaker recognition on CPU</span></h3>
+            </div>
+            <div class="credit-list">
+              <a class="credit-item" href="https://github.com/k2-fsa/sherpa-onnx" target="_blank" rel="noopener">
+                <div>
+                  <span class="credit-name">k2-fsa / sherpa-onnx (Apache-2.0)</span>
+                  <span class="credit-role"><span class="lang-th">รันไทม์ ONNX น้ำหนักเบาที่เป็นแกนหลักของระบบสตรีมเสียงและแยกผู้พูดออฟไลน์</span><span class="lang-en">Lightweight ONNX inference engine powering real-time ASR &amp; diarization</span></span>
+                </div>
+                <span class="credit-ext">GitHub ↗</span>
+              </a>
+              <a class="credit-item" href="https://github.com/pyannote/pyannote-audio" target="_blank" rel="noopener">
+                <div>
+                  <span class="credit-name">pyannote.audio 3.0 (MIT)</span>
+                  <span class="credit-role"><span class="lang-th">โมเดล Speaker Segmentation ตรวจจับช่วงเวลาที่ผู้พูดแต่ละคนสลับกันพูด</span><span class="lang-en">Speaker segmentation 3.0 detecting who spoke when</span></span>
+                </div>
+                <span class="credit-ext">GitHub ↗</span>
+              </a>
+              <a class="credit-item" href="https://github.com/NVIDIA/NeMo" target="_blank" rel="noopener">
+                <div>
+                  <span class="credit-name">NVIDIA NeMo TitaNet (Apache-2.0)</span>
+                  <span class="credit-role"><span class="lang-th">โมเดลสร้าง Voice Embedding (<code>nemo_en_titanet_small</code>) เบื้องหลังฟีเจอร์ Voiceprint Profiles</span><span class="lang-en">Compact speaker embedding model powering cross-meeting Voiceprint Profiles</span></span>
+                </div>
+                <span class="credit-ext">GitHub ↗</span>
+              </a>
+            </div>
+          </div>
+
+          <!-- Layer 3: Local Sidecar & Native OS -->
+          <div class="credit-card">
+            <div>
+              <span class="b-pill" style="background:var(--emerald-soft);color:var(--emerald);margin-bottom:10px;"><span class="lang-th">3. Native OS &amp; Local Sidecar Stack</span><span class="lang-en">3. Native OS &amp; Local Runtimes</span></span>
+              <h3 style="font-size:18px;"><span class="lang-th">รากฐานความเร็วระดับ Native และ Local Runtime</span><span class="lang-en">Zero-bloat native frameworks &amp; local model serving</span></h3>
+            </div>
+            <div class="credit-list">
+              <a class="credit-item" href="https://developer.apple.com/documentation/" target="_blank" rel="noopener">
+                <div>
+                  <span class="credit-name">Apple macOS Frameworks</span>
+                  <span class="credit-role"><span class="lang-th"><code>SwiftUI</code>, <code>ScreenCaptureKit</code> (อัดเสียงระบบไร้บอท), <code>AVFoundation</code>, <code>Speech</code> และ <code>Vision</code></span><span class="lang-en"><code>SwiftUI</code>, <code>ScreenCaptureKit</code> (bot-free audio), <code>AVFoundation</code>, <code>Speech</code> &amp; <code>Vision</code></span></span>
+                </div>
+                <span class="credit-ext">Apple Dev ↗</span>
+              </a>
+              <a class="credit-item" href="https://github.com/fastapi/fastapi" target="_blank" rel="noopener">
+                <div>
+                  <span class="credit-name">FastAPI · Uvicorn · NumPy · Hugging Face Hub · uv</span>
+                  <span class="credit-role"><span class="lang-th">ไลบรารี Python สำหรับ Local ASR Sidecar (<code>/v1/live</code>, <code>/v1/transcribe_diarized</code>)</span><span class="lang-en">Python sidecar libraries powering local WebSocket &amp; async diarization APIs</span></span>
+                </div>
+                <span class="credit-ext">FastAPI ↗</span>
+              </a>
+              <a class="credit-item" href="https://ollama.com" target="_blank" rel="noopener">
+                <div>
+                  <span class="credit-name">Ollama · llama.cpp · vLLM</span>
+                  <span class="credit-role"><span class="lang-th">รองรับการรัน LLM และ Vision OCR ในเครื่องผ่าน OpenAI-compatible endpoint</span><span class="lang-en">Local OpenAI-compatible runtimes for offline LLM &amp; Vision OCR</span></span>
+                </div>
+                <span class="credit-ext">ollama.com ↗</span>
+              </a>
+            </div>
+          </div>
+
+          <!-- Layer 4: Optional BYO Cloud & CLI -->
+          <div class="credit-card">
+            <div>
+              <span class="b-pill" style="background:var(--amber-soft);color:var(--amber);margin-bottom:10px;"><span class="lang-th">4. ทางเลือกเชื่อมต่อ AI (BYO API &amp; CLI)</span><span class="lang-en">4. Optional BYO Cloud &amp; CLI</span></span>
+              <h3 style="font-size:18px;"><span class="lang-th">ใช้โมเดลหรือ CLI ที่คุณมีอยู่แล้วได้ทันที ไม่มี Lock-in</span><span class="lang-en">Plug in the cloud APIs or developer CLIs you already use</span></h3>
+            </div>
+            <div class="credit-list">
+              <a class="credit-item" href="https://ai.google.dev" target="_blank" rel="noopener">
+                <div>
+                  <span class="credit-name">Google Gemini API</span>
+                  <span class="credit-role"><span class="lang-th">รองรับ Gemini Multimodal Audio ASR, เกลาคำ และสรุปประชุมยาวพร้อมค้นหาโมเดลอัตโนมัติ</span><span class="lang-en">Multimodal Audio ASR, polishing, and long-meeting summarization with live model discovery</span></span>
+                </div>
+                <span class="credit-ext">ai.google.dev ↗</span>
+              </a>
+              <a class="credit-item" href="https://openai.com" target="_blank" rel="noopener">
+                <div>
+                  <span class="credit-name">OpenAI API · Whisper · Codex CLI</span>
+                  <span class="credit-role"><span class="lang-th">รองรับ OpenAI Whisper, GPT models และรันผ่าน <code>codex exec</code> ด้วยสิทธิ์ CLI บนเครื่อง</span><span class="lang-en">Whisper ASR, GPT models, and local <code>codex exec</code> CLI integration</span></span>
+                </div>
+                <span class="credit-ext">openai.com ↗</span>
+              </a>
+              <a class="credit-item" href="https://www.anthropic.com" target="_blank" rel="noopener">
+                <div>
+                  <span class="credit-name">Anthropic Claude Code CLI</span>
+                  <span class="credit-role"><span class="lang-th">เชื่อมต่อ <code>claude -p</code> เพื่อเกลาคำและสรุปประชุมโดยใช้สิทธิ์ Claude Code บนเครื่องคุณ</span><span class="lang-en">Local <code>claude -p</code> integration reusing your existing Claude Code auth</span></span>
+                </div>
+                <span class="credit-ext">anthropic.com ↗</span>
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <div class="credit-note">
+          <span class="lang-th"><strong>ความโปร่งใสและลิขสิทธิ์:</strong> โค้ดของ Wipa เผยแพร่ภายใต้สัญญาอนุญาต <strong>Apache-2.0</strong> โดย <strong>BBM Co., Ltd.</strong> — เครื่องหมายการค้า โมเดล ไลบรารี และ API ของบุคคลที่สามทั้งหมดยังคงเป็นลิขสิทธิ์และอยู่ภายใต้สัญญาอนุญาตของเจ้าของต้นทางแต่ละราย ดูรายการอ้างอิงฉบับเต็มได้ที่ <a href="https://github.com/BBM-Co-ORG/getWipa/blob/main/NOTICE" target="_blank" rel="noopener" style="color:var(--sky);text-decoration:underline;">ไฟล์ NOTICE</a></span>
+          <span class="lang-en"><strong>Transparency &amp; Attribution:</strong> Wipa’s source code is licensed under <strong>Apache-2.0</strong> by <strong>BBM Co., Ltd.</strong> All third-party trademarks, models, libraries, and APIs belong to their respective owners and remain governed by their own licenses. See the full attribution list in <a href="https://github.com/BBM-Co-ORG/getWipa/blob/main/NOTICE" target="_blank" rel="noopener" style="color:var(--sky);text-decoration:underline;">NOTICE</a>.</span>
         </div>
       </div>
     </section>
