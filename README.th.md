@@ -83,6 +83,25 @@ open build/Wipa.app
 
 ---
 
+## เบื้องหลังสถาปัตยกรรมและกิตติกรรมประกาศ (Built on Open Shoulders)
+
+Wipa เกิดจากความเชื่อว่า **เครื่องมือเสียงที่ดีไม่ควรบังคับให้เราเลือกระหว่างความเร็วแบบ Native, ความเข้าใจภาษาไทย-อังกฤษ หรือความเป็นส่วนตัว** เราจึงไม่ได้สร้างโมเดล AI ทุกตัวขึ้นเองตั้งแต่ศูนย์ แต่เลือกออกแบบ Wipa เป็น **แอป Native Swift ที่ไม่มีไลบรารี Swift ภายนอกเลย (0 external Swift packages)** เพื่อทำหน้าที่เป็นตัวประสานพลังของระบบนิเวศ Open-Source AI ของไทยและระดับโลกเข้าด้วยกัน โดยไฟล์โมเดลทั้งหมดจะถูกดาวน์โหลดแยกไว้นอกแอปที่ `~/Library/Application Support/Wipa/Models/`
+
+เราขอขอบคุณและให้เครดิตเจ้าของโครงการ ชุมชน และผู้พัฒนาทุกทีมที่ทำให้ Wipa เกิดขึ้นได้จริง:
+
+| ชั้นสถาปัตยกรรม | โครงการ / ผู้พัฒนา | บทบาทใน Wipa |
+| :--- | :--- | :--- |
+| **Native OS** | [Apple macOS Frameworks](https://developer.apple.com/documentation/) (`SwiftUI`, `ScreenCaptureKit`, `AVFoundation`, `Speech`, `Vision`) | ตัวแอป Swift ล้วน, อัดเสียงระบบไร้บอท, ถอดเสียงและ OCR ออฟไลน์บนเครื่อง |
+| **Thai Open AI** | [OpenThaiGPT / iApp](https://huggingface.co/iapp) · [ohmeet-com Sherpa-ONNX](https://huggingface.co/ohmeet-com/openthai2.0-asr-streaming-sherpa-onnx-560ms-int8) | ถอดเสียงไทย-อังกฤษแบบสด (`OpenThai 2.0 ASR Streaming`), `OpenThai OCR` และ `OpenThai 2.0 LLM` |
+| **Thai Slide OCR** | [Typhoon OCR โดย SCB 10X](https://opentyphoon.ai) (`scb10x/typhoon-ocr`) | อ่านข้อความและตารางบนสไลด์ไทย-อังกฤษอย่างแม่นยำ |
+| **Offline Speech & Voiceprint** | [k2-fsa / sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) · [pyannote.audio 3.0](https://github.com/pyannote/pyannote-audio) · [NVIDIA NeMo TitaNet](https://github.com/NVIDIA/NeMo) | เอ็นจิน ONNX ออฟไลน์, แยกช่วงผู้พูด และระบบจดจำลายเสียง (Voiceprint) ข้ามการประชุม |
+| **Local Sidecar & Runtimes** | [FastAPI](https://github.com/fastapi/fastapi) · [Uvicorn](https://github.com/encode/uvicorn) · [NumPy](https://numpy.org) · [Hugging Face Hub](https://github.com/huggingface/huggingface_hub) · [Ollama](https://ollama.com) · [llama.cpp](https://github.com/ggml-org/llama.cpp) · [vLLM](https://github.com/vllm-project/vllm) | เซิร์ฟเวอร์ ASR/Diarization ในเครื่อง และรันไทม์สำหรับโมเดลภาษา/OCR ออฟไลน์ |
+| **Optional BYO Cloud & CLI** | [Google Gemini API](https://ai.google.dev) · [OpenAI API & Codex CLI](https://openai.com) · [Anthropic Claude Code CLI](https://www.anthropic.com) | ทางเลือกเชื่อมต่อ API หรือ CLI ที่ผู้ใช้มีอยู่แล้ว (ไม่บังคับ และคีย์อยู่ในเครื่องคุณเท่านั้น) |
+
+> **หมายเหตุลิขสิทธิ์:** โค้ดของ Wipa เผยแพร่ภายใต้ [Apache-2.0](LICENSE) ส่วนโมเดล ไลบรารี และ API ของบุคคลที่สามทั้งหมดยังคงเป็นลิขสิทธิ์และอยู่ภายใต้เงื่อนไขของเจ้าของต้นทางแต่ละราย ดูรายการอ้างอิงฉบับเต็มใน [NOTICE](NOTICE)
+
+---
+
 ## สัญญาอนุญาต (License)
 
 Copyright © 2026 **BBM Co., Ltd.**  

@@ -84,6 +84,25 @@ All external model weights are stored outside the repository and outside `Wipa.a
 
 ---
 
+## Built on Open Shoulders — Architecture Story & Credits
+
+Wipa was born from a simple belief: **great voice tools shouldn't force you to choose between native speed, Thai-English fluency, and privacy.** Rather than reinventing every AI model from scratch or locking users into a single cloud, Wipa is engineered as a **zero-dependency native Swift macOS app** that orchestrates the best of Thailand's and the world's open-source speech, OCR, and AI ecosystems — while keeping all downloaded model weights strictly external in `~/Library/Application Support/Wipa/Models/`.
+
+We proudly recognize and link back to the teams and communities whose work makes Wipa possible:
+
+| Layer | Project / Provider | Role in Wipa |
+| :--- | :--- | :--- |
+| **Native OS** | [Apple macOS Frameworks](https://developer.apple.com/documentation/) (`SwiftUI`, `ScreenCaptureKit`, `AVFoundation`, `Speech`, `Vision`) | Zero-dependency native Swift app, bot-free system audio capture, on-device Speech & Vision OCR fallback |
+| **Thai Open AI** | [OpenThaiGPT / iApp](https://huggingface.co/iapp) · [ohmeet-com Sherpa-ONNX Packaging](https://huggingface.co/ohmeet-com/openthai2.0-asr-streaming-sherpa-onnx-560ms-int8) | Real-time Thai-English streaming ASR (`OpenThai 2.0`), local `OpenThai OCR`, and `OpenThai 2.0` LLM |
+| **Thai Slide OCR** | [Typhoon OCR by SCB 10X](https://opentyphoon.ai) (`scb10x/typhoon-ocr`) | High-accuracy pluggable Vision OCR for Thai-English slides and tables |
+| **Offline Speech & Voiceprint** | [k2-fsa / sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) · [pyannote.audio 3.0](https://github.com/pyannote/pyannote-audio) · [NVIDIA NeMo TitaNet](https://github.com/NVIDIA/NeMo) | Fast CPU/ONNX speech streaming, speaker segmentation, and offline cross-meeting Voiceprint Profiles |
+| **Local Sidecar & Runtimes** | [FastAPI](https://github.com/fastapi/fastapi) · [Uvicorn](https://github.com/encode/uvicorn) · [NumPy](https://numpy.org) · [Hugging Face Hub](https://github.com/huggingface/huggingface_hub) · [Ollama](https://ollama.com) · [llama.cpp](https://github.com/ggml-org/llama.cpp) · [vLLM](https://github.com/vllm-project/vllm) | Isolated local WebSocket/HTTP ASR sidecar and OpenAI-compatible local LLM/OCR runtimes |
+| **Optional BYO Cloud & CLI** | [Google Gemini API](https://ai.google.dev) · [OpenAI API & Codex CLI](https://openai.com) · [Anthropic Claude Code CLI](https://www.anthropic.com) | User-configured cloud APIs and local developer CLIs (never required; keys stay on your Mac) |
+
+> **Attribution & License Note:** Wipa's own source code is licensed under [Apache-2.0](LICENSE). All third-party models, libraries, and APIs remain the property of their respective authors and are governed by their own licenses. See [NOTICE](NOTICE) for full attributions.
+
+---
+
 ## License
 
 Copyright © 2026 **BBM Co., Ltd.**  
