@@ -12,7 +12,7 @@ Tracked feature enhancements for future releases of **Wipa • วิภา** (m
 - **Behavior:** After recording finishes, AI synthesizes the user's manual notes as the structural spine and enriches each point with verbatim details, decisions, and figures from the transcript and OCR'd slides.
 
 ### 2. Automatic Meeting Detection & Silence Guard
-- **Status:** Backlog (`P1`)
+- **Status:** Implemented (`Unreleased` / post-`v0.4.0-preview.1`)
 - **Goal:** Prevent forgetting to start or stop recordings.
 - **Behavior:**
   - **Auto-Detect:** Detect active conferencing calls (Zoom, Google Meet, Microsoft Teams, Slack Huddle) and surface a lightweight non-intrusive prompt: *"ตรวจพบการประชุม เริ่มอัดเสียงเลยไหม?"*

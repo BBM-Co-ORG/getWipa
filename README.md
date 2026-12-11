@@ -19,6 +19,7 @@
 
 ### 2. Bot-Free Voice Notes & Meetings (`⌘⇧R`)
 - **3 Bot-Free Audio Modes:** **Mic + System**, **System Only** (via Apple `ScreenCaptureKit` — works even with headphones), and **Mic Only**.
+- **Auto Meeting Detection & Silence Guard:** Automatically detects active calls (Zoom, Google Meet, Microsoft Teams, Slack Huddle, FaceTime, Discord) via `CoreAudio` mic-in-use + window matching to prompt recording, and alerts gently on the Mini-Bar after sustained silence (`3 / 5 / 10 min`) so recordings never bloat.
 - **Floating Meeting Mini-Bar:** Auto-collapses the main window into a draggable Liquid Glass floating bar with expand/collapse toggle, Pause/Resume, Highlight (`⌘⇧H`), Cancel with confirmation, and Stop & Summarize.
 - **3-Mode Slide Capture (`⌥S`) & Pluggable Slide OCR:** Capture **Full Screen (auto-hiding Wipa)**, **Selected Window**, or **Drag-to-Crop Region** with an instant thumbnail toast. Automatically extracts slide text/tables/figures via **OpenThai OCR / Typhoon OCR** (Ollama/vLLM) or offline **Apple Vision On-Device**, feeding slide content into summaries, search, and **Ask Wipa**.
 - **Local Speaker Diarization, 1-Click Rename & Click-to-Seek:** Offline voiceprint diarization (Pyannote 3.0 + TitaNet) separates `Speaker 1, 2, 3...`, 1-click batch speaker rename updates the whole transcript and summary, and clicking any timestamp jumps audio playback immediately.

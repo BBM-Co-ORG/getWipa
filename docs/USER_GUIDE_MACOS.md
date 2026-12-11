@@ -88,6 +88,10 @@ open build/Wipa.app
 | **System Only** | Lectures, YouTube videos, podcasts, or clean system audio without microphone room noise |
 | **Mic Only** | In-person meetings or voice memos |
 
+### Auto Meeting Detection & Silence Guard
+- **Auto Meeting Detection:** Uses `CoreAudio` mic-in-use detection paired with active conferencing app/browser window matching (Zoom, Google Meet, Microsoft Teams, Slack Huddle, FaceTime, Discord, Webex, LINE) to pop a lightweight non-activating Liquid Glass toast (*"Meeting detected — Start bot-free recording now?"*) with **Record**, **Dismiss**, and **Ignore App** actions.
+- **Silence Guard:** Monitors live audio levels while recording; if sustained silence reaches your configured threshold (**3 / 5 / 10 minutes** in **Settings (`⌘,`) > Permissions & Hotkeys**), an amber banner appears on the Floating Meeting Mini-Bar offering **Stop & Summarize** or **Keep Recording** (auto-dismisses immediately if speech resumes).
+
 ### Floating Meeting Mini-Bar & Live Meeting Copilot
 - When recording starts (or press **`⌘⇧R`**), the main Wipa window auto-collapses into a compact draggable Liquid Glass bar at the top of the screen:
   - **`⏸ / ▶`** Pause / Resume

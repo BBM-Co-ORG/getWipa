@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Added
+- **Auto Meeting Detection & Silence Guard:**
+  - Dual-signal meeting detection using `CoreAudio` (`kAudioDevicePropertyDeviceIsRunningSomewhere`) + active conferencing app / browser window matching (Zoom, Google Meet, Microsoft Teams, Slack Huddle, FaceTime, Discord, Webex, LINE) with a non-activating Liquid Glass toast prompt, 4-second debounce, session cooldown, and per-app ignore list.
+  - Configurable **Silence Guard** (`3 / 5 / 10 min`) that monitors live audio RMS during active recordings and surfaces an inline amber prompt on the Floating Meeting Mini-Bar to stop & summarize or snooze.
+
 ## [0.4.0-preview.1] - 2026-12-10
 
 ### Added
