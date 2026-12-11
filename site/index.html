@@ -873,6 +873,168 @@
     }
     .copy-btn:hover { color: var(--text-primary); border-color: var(--border-strong); }
 
+    /* Real App Screenshots Gallery */
+    section[id] { scroll-margin-top: 88px; }
+    .nav-links { gap: 16px; }
+    .nav-links a, .nav-dl, .brand-name { white-space: nowrap; }
+    .shot-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.85fr) minmax(0, 0.95fr);
+      gap: 20px;
+      align-items: stretch;
+    }
+    .shot-card {
+      background: var(--bg-glass);
+      border: 1px solid var(--border-glass);
+      border-radius: 22px;
+      padding: 18px;
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .shot-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .shot-tab-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .shot-tab {
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 7px 13px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+    .shot-tab:hover {
+      color: var(--text-primary);
+      border-color: var(--border-glass);
+    }
+    .shot-tab[aria-selected="true"] {
+      color: var(--text-primary);
+      background: var(--sky-soft);
+      border-color: rgba(56, 189, 248, 0.45);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.18) inset;
+    }
+    .shot-frame {
+      position: relative;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--border-glass);
+      background: #0b101e;
+      cursor: zoom-in;
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .shot-frame img {
+      width: 100%;
+      height: auto;
+      display: block;
+      transition: transform 0.25s ease;
+    }
+    .shot-frame:hover img {
+      transform: scale(1.012);
+    }
+    .shot-zoom-hint {
+      position: absolute;
+      right: 12px;
+      bottom: 12px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #f8fafc;
+      background: rgba(11, 16, 30, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      padding: 5px 10px;
+      border-radius: 999px;
+      backdrop-filter: blur(10px);
+      pointer-events: none;
+    }
+    .shot-caption {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+    .shot-caption strong {
+      color: var(--text-primary);
+      font-weight: 650;
+    }
+    .shot-panel { display: none; }
+    .shot-panel.active { display: block; }
+
+    /* Lightbox Modal */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 999;
+      background: rgba(5, 8, 18, 0.86);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 28px;
+      cursor: zoom-out;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox-inner {
+      position: relative;
+      max-width: min(1240px, 94vw);
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      cursor: default;
+    }
+    .lightbox-inner img {
+      max-width: 100%;
+      max-height: 82vh;
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.65);
+      display: block;
+    }
+    .lightbox-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      color: #e2e8f0;
+      font-size: 13.5px;
+      gap: 16px;
+    }
+    .lightbox-close {
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(255, 255, 255, 0.1);
+      color: #f8fafc;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 6px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .lightbox-close:hover { background: rgba(255, 255, 255, 0.2); }
+
     /* Footer */
     footer {
       border-top: 1px solid var(--border-hairline);
@@ -895,7 +1057,7 @@
     @media (max-width: 960px) {
       .nav-links { display: none; }
       .metrics-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .split-demo, .meeting-grid, .assistant-grid, .final-grid { grid-template-columns: 1fr; }
+      .split-demo, .meeting-grid, .assistant-grid, .final-grid, .shot-grid { grid-template-columns: 1fr; }
       .span-7, .span-5, .span-4, .span-6, .span-8 { grid-column: span 12; }
       .platform-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
@@ -924,6 +1086,7 @@
 
       <nav class="nav-links" aria-label="Primary">
         <a href="#demo"><span class="lang-th">ลองดูการทำงาน</span><span class="lang-en">Interactive Demo</span></a>
+        <a href="#screenshots"><span class="lang-th">ภาพแอปจริง</span><span class="lang-en">Screenshots</span></a>
         <a href="#bento"><span class="lang-th">ความสามารถ</span><span class="lang-en">Features</span></a>
         <a href="#compare"><span class="lang-th">ทำไมต้อง Wipa</span><span class="lang-en">Why Wipa</span></a>
         <a href="#credits"><span class="lang-th">เบื้องหลัง &amp; เครดิต</span><span class="lang-en">Open Credits</span></a>
@@ -1174,6 +1337,98 @@
                     </div>
                   </div>
                 </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- REAL APP SCREENSHOTS -->
+    <section class="block" id="screenshots">
+      <div class="container">
+        <div class="sec-head">
+          <span class="eyebrow"><span class="lang-th">หน้าจอจริงบน macOS</span><span class="lang-en">Real Native macOS App</span></span>
+          <h2><span class="lang-th">หน้าตาจริงของ Wipa — เนทีฟ SwiftUI 100% ไม่ใช่เว็บห่อหุ้ม</span><span class="lang-en">See the real Wipa macOS app — 100% native SwiftUI</span></h2>
+          <p><span class="lang-th">ทุกหน้าจอเรนเดอร์จริงจาก Wipa for macOS v0.4.0-preview.1 คลิกที่ภาพเพื่อขยายดูเต็มจอ</span><span class="lang-en">Captured directly from Wipa for macOS v0.4.0-preview.1. Click any screenshot to inspect full resolution.</span></p>
+        </div>
+
+        <div class="shot-grid">
+          <!-- Main App 3-Tab Showcase -->
+          <div class="shot-card">
+            <div class="shot-tabs">
+              <div class="shot-tab-group" role="tablist" aria-label="Wipa App Screenshots">
+                <button class="shot-tab" role="tab" aria-selected="true" data-shot="dictate" type="button">
+                  <span class="lang-th">พิมพ์เสียงทันที</span><span class="lang-en">Quick Dictate</span>
+                </button>
+                <button class="shot-tab" role="tab" aria-selected="false" data-shot="meetings" type="button">
+                  <span class="lang-th">บันทึก &amp; สรุปประชุม</span><span class="lang-en">Voice Notes &amp; Meetings</span>
+                </button>
+                <button class="shot-tab" role="tab" aria-selected="false" data-shot="assistant" type="button">
+                  <span class="lang-th">ผู้ช่วยวิภา &amp; Task Board</span><span class="lang-en">Assistant &amp; Task Board</span>
+                </button>
+              </div>
+              <code style="font-size:12px;color:var(--text-tertiary);">2400 × 1520 · Retina</code>
+            </div>
+
+            <div class="shot-panel active" data-shot-panel="dictate">
+              <div class="shot-frame" data-lightbox-src="assets/screenshots/wipa-dictate.png" data-lightbox-th="Quick Dictate — พิมพ์เสียงอัตโนมัติพร้อม Smart Tone ตามแอป (LINE / Cursor / Mail) และความเร็ว Fast Polish 0.08 วิ" data-lightbox-en="Quick Dictate — App-aware Smart Tone (LINE / Cursor / Mail) with 0.08s Fast Polish and clipboard preservation">
+                <img src="assets/screenshots/wipa-dictate.png" alt="Wipa macOS Quick Dictate screenshot" loading="lazy" />
+                <span class="shot-zoom-hint"><span class="lang-th">คลิกเพื่อขยาย ↗</span><span class="lang-en">Click to zoom ↗</span></span>
+              </div>
+              <div class="shot-caption" style="margin-top:12px;">
+                <div>
+                  <strong><span class="lang-th">Quick Dictate:</span><span class="lang-en">Quick Dictate:</span></strong>
+                  <span class="lang-th"> ปรับโทนอัตโนมัติตามแอปที่เปิดอยู่ (LINE, Cursor, Mail) พร้อมป้ายความเร็วและประวัติการพิมพ์เสียง</span>
+                  <span class="lang-en"> Automatically adapts tone per app (LINE, Cursor, Mail) with latency badges and instant voice history.</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="shot-panel" data-shot-panel="meetings">
+              <div class="shot-frame" data-lightbox-src="assets/screenshots/wipa-meetings.png" data-lightbox-th="Voice Notes & Meetings — บันทึกเสียงประชุมไร้บอท (ไมค์+ในเครื่อง) พร้อมสรุปภาพรวม ประเด็นสำคัญ ข้อสรุป และรายการที่ต้องทำ" data-lightbox-en="Voice Notes & Meetings — Bot-free Mic + System recording with overview, key points, decisions, slides, Mind Map, and Ask Wipa">
+                <img src="assets/screenshots/wipa-meetings.png" alt="Wipa macOS Voice Notes and Meetings screenshot" loading="lazy" />
+                <span class="shot-zoom-hint"><span class="lang-th">คลิกเพื่อขยาย ↗</span><span class="lang-en">Click to zoom ↗</span></span>
+              </div>
+              <div class="shot-caption" style="margin-top:12px;">
+                <div>
+                  <strong><span class="lang-th">Voice Notes &amp; Meetings:</span><span class="lang-en">Voice Notes &amp; Meetings:</span></strong>
+                  <span class="lang-th"> อัดประชุมไร้บอท 3 โหมด พร้อมสรุปผล ถอดเทป สไลด์ OCR, Mind Map และ Ask Wipa ในหน้าเดียว</span>
+                  <span class="lang-en"> 3 bot-free audio modes with structured summaries, diarized transcript, Slide OCR, Mind Map, and Ask Wipa.</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="shot-panel" data-shot-panel="assistant">
+              <div class="shot-frame" data-lightbox-src="assets/screenshots/wipa-assistant.png" data-lightbox-th="Wipa Assistant & Task Board — สั่งงานข้ามแอป macOS (Calendar, Mail, Reminders) คู่กับบอร์ดงานแบบกลุ่มย่อย 3 ระดับและแท็ก" data-lightbox-en="Wipa Assistant & Task Board — Native macOS action execution (Calendar, Mail, Reminders) paired with 3-level task groups and tags">
+                <img src="assets/screenshots/wipa-assistant.png" alt="Wipa macOS Assistant and Task Board screenshot" loading="lazy" />
+                <span class="shot-zoom-hint"><span class="lang-th">คลิกเพื่อขยาย ↗</span><span class="lang-en">Click to zoom ↗</span></span>
+              </div>
+              <div class="shot-caption" style="margin-top:12px;">
+                <div>
+                  <strong><span class="lang-th">Wipa Assistant &amp; Task Board:</span><span class="lang-en">Wipa Assistant &amp; Task Board:</span></strong>
+                  <span class="lang-th"> สั่งงาน macOS จริงด้วยเสียง (Calendar, Mail, Reminders) พร้อมจัดหมวดงาน 3 ระดับและติดแท็ก</span>
+                  <span class="lang-en"> Voice-driven macOS actions (Calendar, Mail, Reminders) alongside 3-level collapsible task groups and tags.</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Menu Bar 18-Tool Toolbox Card -->
+          <div class="shot-card">
+            <div class="shot-tabs">
+              <span class="b-pill" style="background:var(--amber-soft);color:var(--amber);">Menu Bar · 18 Tools</span>
+              <code style="font-size:12px;color:var(--text-tertiary);">Wipa Toolbox</code>
+            </div>
+            <div class="shot-frame" data-lightbox-src="assets/screenshots/wipa-toolbox.png" data-lightbox-th="Wipa Toolbox — 18 เครื่องมือด่วนบน macOS Menu Bar ทั้งพิมพ์เสียง, อ่านข้อความจอ (Screen OCR), แปลด่วน, ปิดไมค์ และกันจอหลับ" data-lightbox-en="Wipa Toolbox — 18 instant macOS Menu Bar utilities including Quick Dictate, Screen OCR, Quick Translate, Mute Mic, and Keep Awake">
+              <img src="assets/screenshots/wipa-toolbox.png" alt="Wipa macOS 18-Tool Menu Bar Toolbox screenshot" loading="lazy" />
+              <span class="shot-zoom-hint"><span class="lang-th">คลิกเพื่อขยาย ↗</span><span class="lang-en">Click to zoom ↗</span></span>
+            </div>
+            <div class="shot-caption">
+              <div>
+                <strong><span class="lang-th">Wipa Toolbox:</span><span class="lang-en">Wipa Toolbox:</span></strong>
+                <span class="lang-th"> เรียกใช้ Screen OCR, แปลด่วน, ปิด/เปิดไมค์ และกันจอหลับได้ทันทีจากแถบเมนู macOS</span>
+                <span class="lang-en"> Instant access to Screen OCR, Quick Translate, Mute Mic, and Keep Awake right from your Menu Bar.</span>
               </div>
             </div>
           </div>
@@ -1573,6 +1828,17 @@ open /Applications/Wipa.app</code></pre>
     </div>
   </footer>
 
+  <!-- Screenshot Lightbox -->
+  <div class="lightbox" id="shotLightbox" role="dialog" aria-modal="true" aria-label="Screenshot Preview">
+    <div class="lightbox-inner">
+      <img id="lightboxImg" src="" alt="Wipa Screenshot Preview" />
+      <div class="lightbox-bar">
+        <span id="lightboxCaption"></span>
+        <button class="lightbox-close" id="lightboxClose" type="button">Esc · ✕</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     (function () {
       const root = document.documentElement;
@@ -1674,6 +1940,39 @@ open /Applications/Wipa.app</code></pre>
           document.getElementById('stageStatus').innerHTML =
             `<span class="lang-th">${stageMeta[key].th}</span><span class="lang-en">${stageMeta[key].en}</span>`;
         });
+      });
+
+      // Real App Screenshot Tabs & Lightbox
+      const shotBtns = document.querySelectorAll('.shot-tab');
+      const shotPanels = document.querySelectorAll('.shot-panel');
+      shotBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.shot;
+          shotBtns.forEach((b) => b.setAttribute('aria-selected', b === btn ? 'true' : 'false'));
+          shotPanels.forEach((p) => p.classList.toggle('active', p.dataset.shotPanel === key));
+        });
+      });
+
+      const lightbox = document.getElementById('shotLightbox');
+      const lightboxImg = document.getElementById('lightboxImg');
+      const lightboxCaption = document.getElementById('lightboxCaption');
+      function closeLightbox() {
+        lightbox.classList.remove('open');
+        lightboxImg.src = '';
+      }
+      document.querySelectorAll('.shot-frame[data-lightbox-src]').forEach((frame) => {
+        frame.addEventListener('click', () => {
+          lightboxImg.src = frame.dataset.lightboxSrc;
+          lightboxCaption.textContent = currentLang === 'th' ? frame.dataset.lightboxTh : frame.dataset.lightboxEn;
+          lightbox.classList.add('open');
+        });
+      });
+      document.getElementById('lightboxClose').addEventListener('click', closeLightbox);
+      lightbox.addEventListener('click', (e) => {
+        if (e.target === lightbox) closeLightbox();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && lightbox.classList.contains('open')) closeLightbox();
       });
 
       // Copy Gatekeeper command
