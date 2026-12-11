@@ -2,7 +2,7 @@
 
 # Wipa — Complete User Guide (English)
 
-**Wipa** is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, and a macOS Voice Assistant — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
+**Wipa** (`v0.4.0-preview.1`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and an 18-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
 
 ---
 
@@ -10,31 +10,41 @@
 1. [Installation & macOS Permissions](#1-installation--macos-permissions)
 2. [Quick Dictate](#2-quick-dictate)
 3. [Bot-Free Voice Notes & Meetings](#3-bot-free-voice-notes--meetings)
-4. [Wipa Assistant](#4-wipa-assistant)
-5. [External Local AI Models (OpenThai ASR, Diarization & Slide OCR)](#5-external-local-ai-models-openthai-asr-diarization--slide-ocr)
-6. [Keyboard Shortcuts Reference](#6-keyboard-shortcuts-reference)
-7. [Troubleshooting](#7-troubleshooting)
+4. [Wipa Assistant & Task Board](#4-wipa-assistant--task-board)
+5. [Wipa Toolbox (18-Tool Menu Bar UI)](#5-wipa-toolbox-18-tool-menu-bar-ui)
+6. [Settings, Library & External Local AI Models](#6-settings-library--external-local-ai-models)
+7. [Keyboard Shortcuts Reference](#7-keyboard-shortcuts-reference)
+8. [Troubleshooting](#8-troubleshooting)
 
 ---
 
 ## 1. Installation & macOS Permissions
 
-### Build & Launch (macOS 14+)
+### Option A: Install Preview Release (macOS 14+, Apple Silicon)
+1. Download the latest `.dmg` or `.zip` from **[GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases)**.
+2. Open the `.dmg` and drag **Wipa.app** into **Applications** (or unzip `Wipa-*.zip` and move `Wipa.app` to `/Applications`).
+3. Because preview builds are ad-hoc signed (not yet Apple-notarized), clear the quarantine flag once before first launch:
+   ```bash
+   xattr -cr /Applications/Wipa.app
+   open /Applications/Wipa.app
+   ```
+
+### Option B: Build & Launch from Source
 ```bash
 ./scripts/build-macos.sh
 open build/Wipa.app
 ```
 
-### Recommended macOS Permissions (`Settings ⌘,` > Permissions)
+### Recommended macOS Permissions (`Settings ⌘,` > Permissions & Hotkeys)
 | Permission | Purpose |
 |---|---|
 | **Microphone** | Quick Dictate, meeting recording, and voice commands |
 | **Accessibility** | Auto-Paste (`⌘V`), clipboard preservation, App-Aware Smart Tone, Voice Edit Selection, and Hold-to-Talk |
-| **Screen & System Audio Recording** | Bot-free system audio capture (`ScreenCaptureKit`) and slide screenshots |
+| **Screen & System Audio Recording** | Bot-free system audio capture (`ScreenCaptureKit`), slide screenshots, and Screen OCR |
 | **Apple Speech Recognition** | Offline transcription in On-Device mode |
 
 ### Switching App & Menu Language (English / Thai)
-- Change language live in **Settings (`⌘,`) > App & Menu Language** or via the top Menu Bar **`View > Language`**.
+- Change language live in **Settings (`⌘,`) > General > App & Menu Language** or via the top Menu Bar **`View > Language`**.
 - Supports **System Default**, **English**, and **ภาษาไทย (Thai)**.
 - If you switch to a different language than the one macOS launched with, click **Restart Now** in Settings so all native macOS system submenus (`Edit / Window / About`) switch 100%.
 
@@ -46,7 +56,7 @@ open build/Wipa.app
 1. **Hold-to-Talk (Recommended):**
    - Press and hold **Right `⌥ Option`**, speak naturally, and **release to polish & paste immediately**.
    - **Hands-Free Lock (Double-Tap):** Double-tap **Right `⌥`** to lock recording for longer thoughts; tap once again to finish and paste.
-   - Change the Hold-to-Talk key to `Fn / Globe`, Right `⌘`, or Right `⌃` in **Settings (`⌘,`)**.
+   - Change the Hold-to-Talk key to `Fn / Globe`, Right `⌘`, or Right `⌃` in **Settings (`⌘,`) > Permissions & Hotkeys**.
 2. **Toggle Hotkey:**
    - Press **`⌥D`** to start listening and press **`⌥D`** again to finish and paste.
 3. **Instant Cancel:** Press **`Esc`** (or click **`✕`** on the Floating HUD) to discard without pasting.
@@ -63,8 +73,8 @@ open build/Wipa.app
 - **Voice Auto-Submit (`"send it"` / `"ส่งเลย"`):** End a spoken message with *"send it"*, *"submit now"*, or *"ส่งเลย"* to strip the cue, paste the message, and press `Enter` automatically (toggleable in Quick Dictate).
 - **Fast Polish Mode (`Fast ⚡`):** Short clean utterances polish locally in **`< 0.1s`**, while longer or complex sentences use fast model routing.
 - **Preserve Clipboard:** Automatically snapshots and restores your previous clipboard contents after Auto-Paste (`⌘V`).
-- **Personal Dictionary & Voice Snippets (`⌘4`):**
-  - Teach Wipa custom names, acronyms, and project terminology.
+- **Library — Dictionary, Voice Snippets & Voiceprints (`⌘4`):**
+  - Open **Settings > Library** (`⌘4`) to manage custom names, acronyms, and project terminology.
   - Create multi-line **Voice Snippets** with dynamic variables (`{{date}}`, `{{time}}`, `{{weekday}}`, `{{iso_date}}`). Exact trigger phrases expand instantaneously in `< 0.05s`.
 
 ---
@@ -78,27 +88,30 @@ open build/Wipa.app
 | **System Only** | Lectures, YouTube videos, podcasts, or clean system audio without microphone room noise |
 | **Mic Only** | In-person meetings or voice memos |
 
-### Floating Meeting Mini-Bar
+### Floating Meeting Mini-Bar & Live Meeting Copilot
 - When recording starts (or press **`⌘⇧R`**), the main Wipa window auto-collapses into a compact draggable Liquid Glass bar at the top of the screen:
   - **`⏸ / ▶`** Pause / Resume
   - **`★`** Bookmark Highlight (`⌘⇧H`)
   - **`📷 Slide ▾`** Capture Slide (`⌥S`) + Mode/Window picker
+  - **Expandable Live Caption Drawer:** Toggle live captions directly from the mini-bar, or expand the main window for the full-pane live transcript with **Oldest / Newest** sort toggle.
   - **`✕`** Cancel & discard recording (always asks confirmation first)
   - **`■ Stop`** Stop recording, restore main window, and generate summary
   - **`⤢ / ⤡`** Toggle show/hide main Wipa window
+- **Live Slide OCR & Rolling Block Digest Copilot:** While the meeting is in progress, Wipa runs local-first VAD live transcription with diarization alignment, extracts text from captured slides in real time, and generates rolling block digest summaries so you can catch up mid-call.
 
-### 3-Mode Slide Capture & Pluggable Slide OCR
-- Press **`⌥S`** from any app (or click the arrow next to `Slide`):
+### Automatic Unique Slide Capture, 3-Mode Capture & Pluggable Slide OCR
+- **Automatic Unique Slide Capture:** Automatically detects and captures unique slides during screen sharing with dynamic PiP/timer masking and time-synced replay.
+- **Manual 3-Mode Capture (`⌥S`):** Press **`⌥S`** from any app (or click the arrow next to `Slide`):
   1. **Full Screen (Hide Wipa)** — instant 1-click capture with Wipa's windows hidden automatically
   2. **Selected Window** — target a specific app window (e.g., Chrome, Zoom, Keynote)
   3. **Drag to Crop Region** — interactive crosshair selection (muted shutter sound, `Esc` to cancel)
 - Each capture pops a **Live Thumbnail Preview Toast** right beneath the mini-bar with quick Preview and Undo/Delete buttons.
 - Captured slides are automatically OCR'd (or re-processed anytime via **Slide OCR** in the Slides tab) using **OpenThai OCR / Typhoon OCR** or offline **Apple Vision On-Device**, feeding slide text and numbers into the meeting summary, search bar, and **Ask Wipa**.
 
-### Post-Meeting Intelligence
-- **Offline Voiceprint Speaker Diarization:** Separates `Speaker 1, 2, 3...` locally using Pyannote 3.0 + TitaNet.
+### Post-Meeting Intelligence & Audio Playback Tools
+- **Offline Speaker Diarization & Voiceprint Profiles:** Separates `Speaker 1, 2, 3...` locally using Pyannote 3.0 + TitaNet, and recognizes recurring teammates automatically across meetings using **Offline Voiceprint Profiles** (`⌘4` > Voiceprints).
 - **1-Click Speaker Rename:** Click any speaker badge (`Speaker 1 ✎`) to rename across the entire transcript and summary at once.
-- **Click-to-Seek Audio:** Click any **`▶ 00:45`** timestamp badge in the transcript or on a slide card to jump playback directly to that moment.
+- **Audio & Transcript Tools:** Includes **Voice Isolation**, **Audio Track Switcher** (Mic / System / Mix), **Re-transcribe**, **Translate**, **Click-to-Seek** timestamps (`▶ 00:45`) synced with playback and slides, and **Chunked Map-Reduce Summarization** for long multi-hour meetings.
 - **1-Click Export (`Export ▾` or `⌘⇧E`):**
   - Copy clean summary for **LINE / Slack**
   - Copy or export full **Markdown** (`.md` + slide PNGs copied into `assets/`) to `~/Documents/WipaNotes`
@@ -107,32 +120,58 @@ open build/Wipa.app
 
 ---
 
-## 4. Wipa Assistant
+## 4. Wipa Assistant & Task Board
 
 Press **`⌥A`** globally or open **Wipa Assistant (`⌘3`)** to run macOS actions by voice or text:
-- Create tasks on the Wipa Task Board
-- Add **Apple Reminders**
-- Schedule **Apple Calendar** events
-- Draft emails in **Apple Mail**
-- Save Markdown notes to `~/Documents/WipaNotes`
-- Run **macOS Shortcuts** or call **Webhooks** (n8n, Make, or custom APIs)
+- **Wipa Task Board & Task Group Manager:** Organize tasks in **3-level collapsible task groups**, attach tags, set priorities, search/filter/sort, and run quick cleanup actions.
+- **macOS & Cloud Actions:**
+  - Open macOS apps natively (`open_app`)
+  - Add **Apple Reminders** & schedule **Apple Calendar** events
+  - Draft emails in **Apple Mail**
+  - Save Markdown notes to `~/Documents/WipaNotes`
+  - Run **macOS Shortcuts** or call **Webhooks** (n8n, Make, or custom APIs)
+  - Supports local CLI providers including Claude Code CLI, Codex CLI, and `thClaws` CLI (with session persistence and bot routing), plus `--run-assistant` launch support.
 
 ---
 
-## 5. External Local AI Models (OpenThai ASR, Diarization & Slide OCR)
+## 5. Wipa Toolbox (18-Tool Menu Bar UI)
 
-All model weights live externally in `~/Library/Application Support/Wipa/Models/` to keep `Wipa.app` small and easy to update.
+Click the **Wipa icon in the macOS Menu Bar** to open the **Wipa Toolbox** — 18 quick-access tools organized into 6 categories with pinning, recent history, grid/list toggle, and readiness-aware guards:
 
-### 5.1 OpenThai 2.0 Streaming ASR + Offline Speaker Diarization
+| Category | Tools |
+|---|---|
+| **Voice** | Quick Dictate, AI Prompt Dictate, Voice Edit Selection, Copy Last Dictation |
+| **Meetings** | Record Meeting (Mic + System), Record System Audio, Record Voice Memo, Import Audio |
+| **Capture & OCR** | **Screen OCR** (drag-to-copy text from any screen), Capture Slide (Full / Window / Area) |
+| **Assistant** | Voice Assistant, **Quick Translate** |
+| **Export** | Copy Summary for Chat, Draft Follow-Up Email |
+| **System** | **Mute Microphone**, **Keep Awake** (prevent display sleep) |
+
+---
+
+## 6. Settings, Library & External Local AI Models
+
+Open **Settings (`⌘,`)** to access 6 sticky tabs:
+1. **General:** Language, Appearance, Liquid Glass finish, and Readiness overview.
+2. **AI & Models:** Sub-tabs for **LLM**, **ASR**, and **Slide OCR** with a safe **Draft → Test → Save / Revert** flow and **Live Model Discovery** for Gemini API, OpenAI API, Claude CLI, and Codex CLI.
+3. **Library (`⌘4`):** Consolidated hub for **Personal Dictionary**, **Voice Snippets**, and **Voiceprint Profiles**.
+4. **Permissions & Hotkeys:** macOS permission checks and global shortcut customization.
+5. **Integrations:** Workspace notes folder, macOS Shortcuts, and Webhook endpoints.
+6. **Diagnostics:** Quick access to diagnostic logs (`wipa.log`) and sidecar health.
+
+All external model weights live outside `Wipa.app` in `~/Library/Application Support/Wipa/Models/`.
+
+### 6.1 OpenThai 2.0 Streaming ASR + Offline Speaker Diarization
 ```bash
 ./scripts/setup-openthai-asr.sh
 ./scripts/run-openthai-asr.sh
 ```
-- Verify health at `http://127.0.0.1:18081/health` (`"ready": true`, `"diarization_ready": true`).
+- **Auto-Managed Sidecar Lifecycle:** Enable **Auto-start Local ASR** in Settings so `Wipa.app` automatically starts the OpenThai ASR sidecar on launch and shuts it down cleanly on quit.
+- Verify health manually at `http://127.0.0.1:18081/health` (`"ready": true`, `"diarization_ready": true`).
 - Provides live WebSocket `/v1/live`, batch `/v1/transcribe`, and diarized `/v1/transcribe_diarized`.
 
-### 5.2 Slide OCR (OpenThai OCR / Typhoon OCR / Apple Vision)
-Configure in **Settings (`⌘,`) > Slide OCR Engine**:
+### 6.2 Slide OCR (OpenThai OCR / Typhoon OCR / Apple Vision)
+Configure in **Settings (`⌘,`) > AI & Models > Slide OCR**:
 - **Auto (Recommended):** Uses OpenThai OCR / Typhoon OCR when your local Ollama / `llama-server` / vLLM endpoint is running, and seamlessly falls back to **Apple Vision On-Device** when offline.
 - Compatible OpenAI-style Vision OCR models:
   - `iapp/openthai2.0-ocr-markdown` / `iapp/openthai2.1-ocr-markdown`
@@ -140,7 +179,7 @@ Configure in **Settings (`⌘,`) > Slide OCR Engine**:
 
 ---
 
-## 6. Keyboard Shortcuts Reference
+## 7. Keyboard Shortcuts Reference
 
 | Shortcut | Action |
 |---|---|
@@ -150,7 +189,7 @@ Configure in **Settings (`⌘,`) > Slide OCR Engine**:
 | **`⌥A`** | Trigger Wipa Assistant voice command |
 | **`⌥S`** | Capture slide snapshot during active meeting (works globally) |
 | **`Esc`** | Cancel active dictation or voice command without pasting |
-| **`⌘1` – `⌘5`** | Switch tabs: Dictate / Meetings / Assistant / Dictionary / Settings |
+| **`⌘1` – `⌘5`** | Switch views: Quick Dictate / Voice Notes / Assistant / Library (Dictionary, Snippets, Voiceprints) / Settings |
 | **`⌘,`** | Open Settings |
 | **`⌘⇧R`** | Start Meeting Recording (Mic + System Audio) |
 | **`⌘⇧H`** | Add highlight bookmark while recording |
@@ -160,11 +199,13 @@ Configure in **Settings (`⌘,`) > Slide OCR Engine**:
 
 ---
 
-## 7. Troubleshooting
+## 8. Troubleshooting
 
-1. **Auto-Paste (`⌘V`) or Hold-to-Talk stops working after rebuilding `Wipa.app`:**
-   - Ad-hoc builds change the app's code signature hash. Open **System Settings > Privacy & Security > Accessibility**, remove (`-`) the old `Wipa` entry, and add (`+`) the newly built `build/Wipa.app`.
-2. **System audio or slide capture fails:**
+1. **macOS says *"Wipa.app is damaged and can't be opened"* on a preview build:**
+   - Preview builds are ad-hoc signed (not yet notarized). Run `xattr -cr /Applications/Wipa.app` once in Terminal, then open Wipa normally.
+2. **Auto-Paste (`⌘V`) or Hold-to-Talk stops working after updating or rebuilding `Wipa.app`:**
+   - Ad-hoc builds change the app's code signature hash. Open **System Settings > Privacy & Security > Accessibility**, remove (`-`) the old `Wipa` entry, and add (`+`) the new `Wipa.app`.
+3. **System audio, Screen OCR, or slide capture fails:**
    - Grant permission to `Wipa` in **System Settings > Privacy & Security > Screen & System Audio Recording** and relaunch Wipa.
-3. **Inspecting Diagnostic Logs:**
-   - Open **`Help > Open Diagnostic Log (wipa.log)`** or check `~/Library/Logs/Wipa/wipa.log` in Settings.
+4. **Inspecting Diagnostic Logs:**
+   - Open **`Help > Open Diagnostic Log (wipa.log)`** or **Settings (`⌘,`) > Diagnostics** (`~/Library/Logs/Wipa/wipa.log`).
