@@ -8,7 +8,7 @@
 
 ---
 
-## Key Capabilities (v0.4.0-preview.1)
+## Key Capabilities (v0.4.0-preview.2)
 
 ### 1. Quick Dictate (`Right ⌥` Hold-to-Talk / `⌥D`)
 - **Hold-to-Talk & Hands-Free Lock:** Hold **Right `⌥`** (configurable to `Fn`, Right `⌘`, or Right `⌃`) to speak and release to polish & paste instantly — or double-tap to lock hands-free recording. Press `Esc` anytime to cancel.
@@ -21,8 +21,8 @@
 - **3 Bot-Free Audio Modes:** **Mic + System**, **System Only** (via Apple `ScreenCaptureKit` — works even with headphones), and **Mic Only**.
 - **Auto Meeting Detection & Silence Guard:** Automatically detects active calls (Zoom, Google Meet, Microsoft Teams, Slack Huddle, FaceTime, Discord) via `CoreAudio` mic-in-use + window matching to prompt recording, and alerts gently on the Mini-Bar after sustained silence (`3 / 5 / 10 min`) so recordings never bloat.
 - **Floating Meeting Mini-Bar:** Auto-collapses the main window into a draggable Liquid Glass floating bar with expand/collapse toggle, Pause/Resume, Highlight (`⌘⇧H`), Cancel with confirmation, and Stop & Summarize.
-- **3-Mode Slide Capture (`⌥S`) & Pluggable Slide OCR:** Capture **Full Screen (auto-hiding Wipa)**, **Selected Window**, or **Drag-to-Crop Region** with an instant thumbnail toast. Automatically extracts slide text/tables/figures via **OpenThai OCR / Typhoon OCR** (Ollama/vLLM) or offline **Apple Vision On-Device**, feeding slide content into summaries, search, and **Ask Wipa**.
-- **Local Speaker Diarization, 1-Click Rename & Click-to-Seek:** Offline voiceprint diarization (Pyannote 3.0 + TitaNet) separates `Speaker 1, 2, 3...`, 1-click batch speaker rename updates the whole transcript and summary, and clicking any timestamp jumps audio playback immediately.
+- **3-Mode Slide Capture (`⌥S`), Floating Window Picker & Pluggable Slide OCR:** Capture **Full Screen (auto-hiding Wipa)**, **Selected Window** (with an anchored Floating Window Picker on the Mini-Bar), or **Drag-to-Crop Region** with an instant thumbnail toast and perceptual-hash (`dHash`) deduplication. Automatically extracts slide text/tables/figures via **OpenThai OCR / Typhoon OCR**, **Gemini Vision**, **Claude Vision**, or offline **Apple Vision On-Device**, feeding slide content into summaries, search, and **Ask Wipa**.
+- **Local Speaker Diarization, Non-Blocking Reprocess & Click-to-Seek:** Offline voiceprint diarization (Pyannote 3.0 + TitaNet) separates `Speaker 1, 2, 3...`, 1-click batch speaker rename updates the whole transcript and summary, non-blocking background reprocessing lets you browse existing notes while live progress runs on a top banner, and clicking any timestamp jumps audio playback immediately.
 - **1-Click Export (`⌘⇧E`):** Copy formatted summaries for LINE/Slack, export Markdown with embedded slide PNG assets to `~/Documents/WipaNotes`, or draft a follow-up email with slide attachments in Apple Mail.
 
 ### 3. Wipa Assistant (`⌥A`)
@@ -32,8 +32,8 @@
 
 ## Supported Speech, OCR & AI Engines
 - **Speech-to-Text & Diarization (ASR):** OpenThai 2.0 ASR Streaming (WebSocket `/v1/live` + offline Pyannote/TitaNet `/v1/transcribe_diarized`), Apple Speech On-Device (automatic chunking for long audio), Gemini Multimodal, OpenAI Whisper.
-- **Slide OCR:** OpenThai OCR (`iapp/openthai2.0-ocr-markdown`, `2.1`), Typhoon OCR (`scb10x/typhoon-ocr-7b`, `1.5-2b`) via Ollama / llama.cpp / vLLM, and offline Apple Vision On-Device.
-- **LLM Polishing & Intelligence:** Claude Code CLI (`claude -p`), Codex CLI (`codex exec`), OpenThai 2.0 (Ollama / vLLM), Google Gemini API, OpenAI API, and offline On-Device mode.
+- **Slide OCR:** OpenThai OCR (`iapp/openthai2.0-ocr-markdown`, `2.1`), Typhoon OCR (`scb10x/typhoon-ocr-7b`, `1.5-2b`) via Ollama / llama.cpp / vLLM, **Gemini Vision**, **Claude Vision**, and offline **Apple Vision On-Device**.
+- **LLM Polishing & Per-Task Routing:** Route **Quick Text**, **Meeting Summary**, and **Wipa Assistant** independently across **Antigravity CLI (`agy`)**, **Claude Code CLI (`claude -p`)**, **Codex CLI (`codex exec`)**, **OpenThai 2.0 (Ollama / vLLM)**, **Google Gemini API**, **Anthropic Claude API**, **OpenAI API**, **OpenAI/Anthropic-Compatible APIs**, and offline **On-Device** mode.
 
 ---
 
@@ -41,7 +41,7 @@
 
 | Platform | Status | Download |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon, macOS 14+) | **Preview Available (`v0.4.0-preview.1`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
+| **macOS** (Apple Silicon, macOS 14+) | **Preview Available (`v0.4.0-preview.2`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
 | **Windows / Android / iOS** | Planned | Coming soon |
 
 ### Installing macOS Preview

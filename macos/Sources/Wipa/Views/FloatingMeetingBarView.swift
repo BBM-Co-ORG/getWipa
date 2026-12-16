@@ -10,6 +10,7 @@ final class FloatingMeetingBarController: ObservableObject {
     @Published var isCaptionExpanded: Bool = false
 
     private var panel: NSPanel?
+    var currentPanel: NSPanel? { panel }
     private weak var hiddenMainWindow: NSWindow?
     private var panelStateCancellable: AnyCancellable?
     private var windowObservers: [NSObjectProtocol] = []
@@ -20,6 +21,7 @@ final class FloatingMeetingBarController: ObservableObject {
     private let captionHeight: CGFloat = 126
     private let expandedCaptionHeight: CGFloat = 246
     private let confirmHeight: CGFloat = 152
+    private let silenceGuardHeight: CGFloat = 132
     private let previewHeight: CGFloat = 176
 
     private init() {}
@@ -31,14 +33,17 @@ final class FloatingMeetingBarController: ObservableObject {
             LiveMeetingTranscriptionService.shared.$latestCaption,
             $isCaptionExpanded
         )
+        .combineLatest(WipaCoordinator.shared.$isShowingSilenceGuardPrompt)
         .receive(on: RunLoop.main)
-        .sink { [weak self] preview, confirmingCancel, caption, expanded in
+        .sink { [weak self] combined, showingSilenceGuard in
+            let (preview, confirmingCancel, caption, expanded) = combined
             let showCaption = WipaStore.shared.settings.showLiveCaptionOnMiniBar
                 && WipaStore.shared.settings.meetingLiveMode != .postOnly
                 && !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             self?.updatePanelHeight(
                 showingPreview: preview != nil,
                 confirmingCancel: confirmingCancel,
+                showingSilenceGuard: showingSilenceGuard,
                 showingCaption: showCaption,
                 captionExpanded: expanded
             )
@@ -112,6 +117,7 @@ final class FloatingMeetingBarController: ObservableObject {
     }
 
     func hide(restoreMainWindow shouldRestore: Bool) {
+        SlidePickerPanelController.shared.hide()
         panel?.orderOut(nil)
         if shouldRestore {
             restoreMainWindow()
@@ -119,6 +125,9 @@ final class FloatingMeetingBarController: ObservableObject {
     }
 
     func setTemporarilyHidden(_ hidden: Bool) {
+        if hidden {
+            SlidePickerPanelController.shared.hide()
+        }
         guard let panel, panel.isVisible else { return }
         panel.alphaValue = hidden ? 0.0 : 1.0
         panel.ignoresMouseEvents = hidden
@@ -197,11 +206,13 @@ final class FloatingMeetingBarController: ObservableObject {
         }
     }
 
-    private func updatePanelHeight(showingPreview: Bool, confirmingCancel: Bool, showingCaption: Bool = false, captionExpanded: Bool = false) {
+    private func updatePanelHeight(showingPreview: Bool, confirmingCancel: Bool, showingSilenceGuard: Bool = false, showingCaption: Bool = false, captionExpanded: Bool = false) {
         guard let panel else { return }
         let targetHeight: CGFloat = confirmingCancel
             ? confirmHeight
-            : (showingPreview ? previewHeight : (showingCaption ? (captionExpanded ? expandedCaptionHeight : captionHeight) : compactHeight))
+            : (showingSilenceGuard
+                ? silenceGuardHeight
+                : (showingPreview ? previewHeight : (showingCaption ? (captionExpanded ? expandedCaptionHeight : captionHeight) : compactHeight)))
         guard abs(panel.frame.height - targetHeight) > 1 else { return }
         let oldFrame = panel.frame
         let newOriginY = oldFrame.maxY - targetHeight
@@ -221,6 +232,7 @@ struct FloatingMeetingBarView: View {
     @ObservedObject var autoSlide = AutoSlideCaptureService.shared
     @ObservedObject var liveASR = LiveMeetingTranscriptionService.shared
     @ObservedObject var barController = FloatingMeetingBarController.shared
+    @ObservedObject var slidePicker = SlidePickerPanelController.shared
     @AppStorage("wipa.liveTranscriptNewestFirst") private var liveTranscriptNewestFirst: Bool = false
 
     var body: some View {
@@ -228,6 +240,9 @@ struct FloatingMeetingBarView: View {
             compactBar
             if coordinator.isConfirmingCancelMeeting {
                 cancelConfirmationCard
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            } else if coordinator.isShowingSilenceGuardPrompt {
+                silenceGuardBanner
                     .transition(.move(edge: .top).combined(with: .opacity))
             } else if let preview = systemCapture.latestSlidePreview {
                 slidePreviewToast(preview)
@@ -244,6 +259,70 @@ struct FloatingMeetingBarView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.horizontal, 4)
         .padding(.top, 2)
+    }
+
+    private var silenceGuardBanner: some View {
+        let mins = max(1, coordinator.continuousSilenceSeconds / 60)
+        return HStack(spacing: 10) {
+            Image(systemName: "waveform.slash")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color(nsColor: NSColor(hex: 0xFBBF24)))
+                .frame(width: 26, height: 26)
+                .background(Color(nsColor: NSColor(hex: 0xFBBF24, alpha: 0.16)))
+                .clipShape(Circle())
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.t("เงียบต่อเนื่องมา \(mins) นาทีแล้ว", "Silent for \(mins) min"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: NSColor(hex: 0xFEF3C7)))
+                Text(L10n.t("ประชุมจบแล้วหรือยัง? หยุดอัดและสรุปเลยไหม", "Meeting ended? Stop and summarize now?"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(nsColor: NSColor(hex: 0xCBD5E1)))
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                coordinator.snoozeSilenceGuard()
+            } label: {
+                Text(L10n.t("อัดต่อ", "Keep Recording"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: NSColor(hex: 0xE2E8F0)))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5.5)
+                    .background(Color.white.opacity(0.1))
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                Task {
+                    await coordinator.finishMeetingRecording(
+                        title: coordinator.draftMeetingTitle,
+                        template: coordinator.draftMeetingTemplate
+                    )
+                }
+            } label: {
+                Text(L10n.t("หยุด & สรุปเลย", "Stop & Summarize"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5.5)
+                    .background(Color(nsColor: NSColor(hex: 0xF59E0B)))
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(nsColor: NSColor(hex: 0x0F172A, alpha: 0.94)))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color(nsColor: NSColor(hex: 0xF59E0B, alpha: 0.45)), lineWidth: 1.0)
+        )
     }
 
     private func liveCaptionBanner(_ text: String) -> some View {
@@ -464,110 +543,18 @@ struct FloatingMeetingBarView: View {
                     .fill(Color.white.opacity(0.22))
                     .frame(width: 1, height: 16)
 
-                Menu {
-                    Section(L10n.t("เก็บสไลด์อัตโนมัติ (เฉพาะหน้าไม่ซ้ำ)", "Auto-Capture Unique Slides")) {
-                        Button {
-                            coordinator.toggleAutoSlideCaptureDuringMeeting()
-                        } label: {
-                            if store.settings.autoCaptureSlidesEnabled {
-                                Label(L10n.t("เปิดเก็บสไลด์อัตโนมัติ", "Auto Slide Enabled"), systemImage: "checkmark.circle.fill")
-                            } else {
-                                Label(L10n.t("เปิดเก็บสไลด์อัตโนมัติ", "Enable Auto Slide"), systemImage: "sparkles")
-                            }
-                        }
-
-                        Menu(L10n.t("ความไวตรวจจับ: \(store.settings.autoSlideSensitivity.shortName)", "Sensitivity: \(store.settings.autoSlideSensitivity.shortName)")) {
-                            ForEach(AutoSlideSensitivity.allCases) { sens in
-                                Button {
-                                    store.settings.autoSlideSensitivity = sens
-                                } label: {
-                                    if store.settings.autoSlideSensitivity == sens {
-                                        Label(sens.displayName, systemImage: "checkmark")
-                                    } else {
-                                        Text(sens.displayName)
-                                    }
-                                }
-                            }
-                        }
-
-                        Menu(L10n.t("เช็คทุก: \(String(format: "%.1f", store.settings.autoSlideIntervalSeconds)) วิ", "Sample Every: \(String(format: "%.1f", store.settings.autoSlideIntervalSeconds))s")) {
-                            ForEach([1.5, 2.0, 3.0], id: \.self) { sec in
-                                Button {
-                                    store.settings.autoSlideIntervalSeconds = sec
-                                } label: {
-                                    let label = L10n.t("ทุก \(String(format: "%.1f", sec)) วินาที", "Every \(String(format: "%.1f", sec))s")
-                                    if abs(store.settings.autoSlideIntervalSeconds - sec) < 0.05 {
-                                        Label(label, systemImage: "checkmark")
-                                    } else {
-                                        Text(label)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Divider()
-
-                    Section(L10n.t("วิธีเก็บสไลด์ (คีย์ลัด \(store.settings.slideCaptureHotkey.symbolLabel))", "Slide Capture Mode (\(store.settings.slideCaptureHotkey.symbolLabel))")) {
-                        ForEach(SlideCaptureMode.allCases) { mode in
-                            Button {
-                                store.settings.slideCaptureMode = mode
-                                if mode == .selectedWindow {
-                                    Task { await systemCapture.refreshAvailableWindows() }
-                                }
-                            } label: {
-                                if store.settings.slideCaptureMode == mode {
-                                    Label(mode.displayName, systemImage: "checkmark")
-                                } else {
-                                    Label(mode.displayName, systemImage: mode.icon)
-                                }
-                            }
-                        }
-                    }
-
-                    Divider()
-
-                    Menu(L10n.t("เลือกหน้าต่างเป้าหมาย", "Target Window") + (systemCapture.selectedWindowLabel.isEmpty ? "" : ": \(systemCapture.selectedWindowLabel)")) {
-                        Button(L10n.t("รีเฟรชรายการหน้าต่าง", "Refresh Windows")) {
-                            Task { await systemCapture.refreshAvailableWindows() }
-                        }
-                        Divider()
-                        if systemCapture.availableWindows.isEmpty {
-                            Text(L10n.t("ไม่พบหน้าต่างอื่น (กดรีเฟรช)", "No windows found (click Refresh)"))
-                        } else {
-                            ForEach(systemCapture.availableWindows) { win in
-                                Button {
-                                    systemCapture.selectWindow(win)
-                                    store.settings.slideCaptureMode = .selectedWindow
-                                } label: {
-                                    if systemCapture.selectedWindowID == win.id {
-                                        Label(win.displayLabel, systemImage: "checkmark")
-                                    } else {
-                                        Text(win.displayLabel)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Divider()
-
-                    Button {
-                        Task { await coordinator.captureMeetingSlide(overrideMode: .cropRegion) }
-                    } label: {
-                        Label(L10n.t("ลากครอบสไลด์ทันที", "Crop Region Now"), systemImage: "crop")
-                    }
+                Button {
+                    SlidePickerPanelController.shared.toggle(relativeTo: barController.currentPanel)
                 } label: {
-                    Image(systemName: "chevron.down")
+                    Image(systemName: slidePicker.isVisible ? "chevron.up" : "chevron.down")
                         .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.9))
-                        .frame(width: 22, height: 28)
+                        .foregroundStyle(.white.opacity(0.95))
+                        .frame(width: 24, height: 28)
+                        .background(slidePicker.isVisible ? Color.white.opacity(0.16) : Color.clear)
                         .contentShape(Rectangle())
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help(L10n.t("เลือกโหมดเก็บสไลด์ (ทั้งจอ / หน้าต่าง / ลากครอบ)", "Choose slide capture mode"))
+                .buttonStyle(.plain)
+                .help(L10n.t("เลือกโหมดเก็บสไลด์และหน้าต่างเป้าหมาย", "Choose slide capture mode & target window"))
             }
             .background(
                 LinearGradient(

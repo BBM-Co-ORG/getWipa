@@ -645,22 +645,42 @@ struct SettingsView: View {
     @State private var fetchedOpenAIModels: [String] = []
     @State private var isFetchingOpenAIModels: Bool = false
     @State private var openAIModelsNote: String = ""
+    @State private var fetchedClaudeAPIModels: [String] = []
+    @State private var isFetchingClaudeAPIModels: Bool = false
+    @State private var claudeAPIModelsNote: String = ""
+    @State private var fetchedOpenAICompatModels: [String] = []
+    @State private var isFetchingOpenAICompatModels: Bool = false
+    @State private var openAICompatModelsNote: String = ""
+    @State private var fetchedAnthropicCompatModels: [String] = []
+    @State private var isFetchingAnthropicCompatModels: Bool = false
+    @State private var anthropicCompatModelsNote: String = ""
+    @State private var isFetchingOCRModels: Bool = false
+    @State private var editingConnectionProvider: AIProvider = .agyCLI
 
     private var aiDraftSignature: String {
         [
             draft.provider.rawValue,
+            editingConnectionProvider.rawValue,
             draft.openThaiLLMBaseURL, draft.openThaiLLMModel, draft.openThaiLLMAPIKey,
             draft.claudeCLIPath, draft.claudeCLIModel,
             draft.codexCLIPath, draft.codexCLIModel,
+            draft.agyCLIPath, draft.agyCLIModel,
             draft.thClawsCLIPath, draft.thClawsCLIModel, draft.thClawsWorkspacePath,
             draft.geminiAPIKey, draft.geminiModel,
-            draft.openAIAPIKey, draft.openAIModel
+            draft.claudeAPIKey, draft.claudeAPIModel,
+            draft.openAIAPIKey, draft.openAIModel,
+            draft.openAICompatBaseURL, draft.openAICompatAPIKey, draft.openAICompatModel,
+            draft.anthropicCompatBaseURL, draft.anthropicCompatAPIKey, draft.anthropicCompatModel,
+            "\(draft.quickTextRoute.useDefault):\(draft.quickTextRoute.provider.rawValue):\(draft.quickTextRoute.modelOverride)",
+            "\(draft.meetingSummaryRoute.useDefault):\(draft.meetingSummaryRoute.provider.rawValue):\(draft.meetingSummaryRoute.modelOverride)",
+            "\(draft.agentRoute.useDefault):\(draft.agentRoute.provider.rawValue):\(draft.agentRoute.modelOverride)"
         ].joined(separator: "|")
     }
 
     private var asrDraftSignature: String {
         [
             draft.asrEngine.rawValue,
+            draft.language.rawValue,
             draft.openThaiASRBaseURL,
             draft.openThaiASRLatency.rawValue,
             "\(draft.autoStartLocalASR)",
@@ -678,28 +698,50 @@ struct SettingsView: View {
         ].joined(separator: "|")
     }
 
-    private var hasUnsavedAI: Bool {
+    private var hasUnsavedConnections: Bool {
         let s = store.settings
-        return draft.provider != s.provider
-            || draft.openThaiLLMBaseURL != s.openThaiLLMBaseURL
+        return draft.openThaiLLMBaseURL != s.openThaiLLMBaseURL
             || draft.openThaiLLMModel != s.openThaiLLMModel
             || draft.openThaiLLMAPIKey != s.openThaiLLMAPIKey
             || draft.claudeCLIPath != s.claudeCLIPath
             || draft.claudeCLIModel != s.claudeCLIModel
             || draft.codexCLIPath != s.codexCLIPath
             || draft.codexCLIModel != s.codexCLIModel
+            || draft.agyCLIPath != s.agyCLIPath
+            || draft.agyCLIModel != s.agyCLIModel
             || draft.thClawsCLIPath != s.thClawsCLIPath
             || draft.thClawsCLIModel != s.thClawsCLIModel
             || draft.thClawsWorkspacePath != s.thClawsWorkspacePath
             || draft.geminiAPIKey != s.geminiAPIKey
             || draft.geminiModel != s.geminiModel
+            || draft.claudeAPIKey != s.claudeAPIKey
+            || draft.claudeAPIModel != s.claudeAPIModel
             || draft.openAIAPIKey != s.openAIAPIKey
             || draft.openAIModel != s.openAIModel
+            || draft.openAICompatBaseURL != s.openAICompatBaseURL
+            || draft.openAICompatAPIKey != s.openAICompatAPIKey
+            || draft.openAICompatModel != s.openAICompatModel
+            || draft.anthropicCompatBaseURL != s.anthropicCompatBaseURL
+            || draft.anthropicCompatAPIKey != s.anthropicCompatAPIKey
+            || draft.anthropicCompatModel != s.anthropicCompatModel
+    }
+
+    private var hasUnsavedRouting: Bool {
+        let s = store.settings
+        return draft.provider != s.provider
+            || draft.quickTextRoute != s.quickTextRoute
+            || draft.meetingSummaryRoute != s.meetingSummaryRoute
+            || draft.agentRoute != s.agentRoute
+    }
+
+    private var hasUnsavedAI: Bool {
+        hasUnsavedConnections || hasUnsavedRouting
     }
 
     private var hasUnsavedASR: Bool {
         let s = store.settings
         return draft.asrEngine != s.asrEngine
+            || draft.language != s.language
             || draft.openThaiASRBaseURL != s.openThaiASRBaseURL
             || draft.openThaiASRLatency != s.openThaiASRLatency
             || draft.autoStartLocalASR != s.autoStartLocalASR
@@ -786,6 +828,7 @@ struct SettingsView: View {
         }
         .onAppear {
             draft = store.settings
+            editingConnectionProvider = store.settings.provider.isRealLLM ? store.settings.provider : .agyCLI
             localCLI.refreshInstalledCLIs(settings: store.settings)
             WipaReadinessService.shared.refreshAllChecks()
             if !store.settings.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && fetchedGeminiModels.isEmpty {
@@ -1025,7 +1068,10 @@ struct SettingsView: View {
 
             switch store.selectedSettingsAISubTab {
             case .llm:
-                aiProviderCard
+                VStack(alignment: .leading, spacing: 14) {
+                    aiProviderCard
+                    taskRoutingCard
+                }
             case .asr:
                 asrEngineCard
             case .ocr:
@@ -1034,19 +1080,53 @@ struct SettingsView: View {
         }
     }
 
+    private func knownModels(for provider: AIProvider) -> [String] {
+        switch provider {
+        case .onDevice: return []
+        case .agyCLI: return localCLI.availableAgyModels
+        case .claudeCLI: return localCLI.availableClaudeModels
+        case .codexCLI: return localCLI.availableCodexModels
+        case .thClawsCLI: return localCLI.availableThClawsModels
+        case .gemini:
+            return fetchedGeminiModels.isEmpty
+                ? ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-flash-latest"]
+                : fetchedGeminiModels
+        case .claudeAPI:
+            return fetchedClaudeAPIModels.isEmpty
+                ? ["claude-sonnet-4-5", "claude-haiku-4-5", "claude-opus-4-5", "claude-3-7-sonnet-latest", "claude-3-5-haiku-latest"]
+                : fetchedClaudeAPIModels
+        case .openAI:
+            return fetchedOpenAIModels.isEmpty
+                ? ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4o"]
+                : fetchedOpenAIModels
+        case .openAICompatible: return fetchedOpenAICompatModels
+        case .anthropicCompatible: return fetchedAnthropicCompatModels
+        case .openThai: return openThai.availableLLMModels
+        }
+    }
+
+    private func isConnectionReady(_ provider: AIProvider) -> Bool {
+        var temp = draft
+        temp.provider = provider
+        return AIService.shared.configurationIssue(settings: temp) == nil
+    }
+
     private var aiProviderCard: some View {
         settingsCard(
-            title: L10n.t("ตัวประมวลผล AI — เกลาคำ / สรุปประชุม / ผู้ช่วยวิภา", "AI Provider — Polishing / Summaries / Assistant"),
-            icon: "sparkles",
-            hasUnsavedChanges: hasUnsavedAI
+            title: L10n.t("1. การเชื่อมต่อ LLM (Connections — CLI / API Key / Endpoint)", "1. LLM Connections (CLI / API Keys / Custom Endpoints)"),
+            icon: "network",
+            hasUnsavedChanges: hasUnsavedConnections
         ) {
-            Picker(L10n.t("โหมด AI (LLM)", "AI Mode (LLM)"), selection: $draft.provider) {
-                ForEach(AIProvider.allCases) { provider in
-                    Text(provider.displayName).tag(provider)
+            Picker(L10n.t("ตั้งค่าการเชื่อมต่อ", "Configure Connection"), selection: $editingConnectionProvider) {
+                ForEach(AIProvider.llmProviders) { provider in
+                    HStack {
+                        Text(isConnectionReady(provider) ? "● \(provider.displayName)" : "○ \(provider.displayName)")
+                    }
+                    .tag(provider)
                 }
             }
 
-            if draft.provider == .openThai {
+            if editingConnectionProvider == .openThai {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Circle()
@@ -1093,7 +1173,7 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-            } else if draft.provider == .claudeCLI {
+            } else if editingConnectionProvider == .claudeCLI {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         let resolved = localCLI.resolveExecutable(name: "claude", customPath: draft.claudeCLIPath)
@@ -1139,7 +1219,7 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-            } else if draft.provider == .codexCLI {
+            } else if editingConnectionProvider == .codexCLI {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         let resolved = localCLI.resolveExecutable(name: "codex", customPath: draft.codexCLIPath)
@@ -1180,7 +1260,48 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-            } else if draft.provider == .thClawsCLI {
+            } else if editingConnectionProvider == .agyCLI {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        let resolved = localCLI.resolveExecutable(name: "agy", customPath: draft.agyCLIPath)
+                        Circle()
+                            .fill(resolved != nil ? Color.green : Color.orange)
+                            .frame(width: 8, height: 8)
+                        Text(resolved != nil
+                             ? L10n.t("พบ Antigravity CLI: \(localCLI.agyVersion.isEmpty ? resolved! : localCLI.agyVersion)", "Found Antigravity CLI: \(localCLI.agyVersion.isEmpty ? resolved! : localCLI.agyVersion)")
+                             : L10n.t("ยังไม่พบคำสั่ง agy บนเครื่อง", "agy command not found on this Mac"))
+                            .font(.caption.bold())
+                        Spacer()
+                        Button {
+                            localCLI.refreshInstalledCLIs(settings: draft)
+                        } label: {
+                            Label(L10n.t("รีเฟรชรายการโมเดล", "Refresh Models"), systemImage: "arrow.clockwise")
+                                .font(.caption2)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                    TextField(L10n.t("พาธคำสั่ง agy (เว้นว่างเพื่อค้นหาอัตโนมัติ)", "Path to agy binary (blank = auto-detect)"), text: $draft.agyCLIPath)
+                        .textFieldStyle(.roundedBorder)
+                    HStack {
+                        TextField(L10n.t("รุ่นโมเดล (เว้นว่างใช้ค่าเริ่มต้นของ agy หรือเลือกจากรายการ)", "Model override (blank = agy default, or pick available model)"), text: $draft.agyCLIModel)
+                            .textFieldStyle(.roundedBorder)
+                        Menu(localCLI.availableAgyModels.isEmpty ? L10n.t("เลือกโมเดล", "Pick Model") : L10n.t("เลือกโมเดล (\(localCLI.availableAgyModels.count))", "Pick Model (\(localCLI.availableAgyModels.count))")) {
+                            Button(L10n.t("ค่าเริ่มต้นของ CLI (เว้นว่าง)", "CLI Default (blank)")) { draft.agyCLIModel = "" }
+                            if !localCLI.availableAgyModels.isEmpty {
+                                Divider()
+                                ForEach(localCLI.availableAgyModels, id: \.self) { m in
+                                    Button(m) { draft.agyCLIModel = m }
+                                }
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                    Text(L10n.t("ใช้ Antigravity CLI (`agy -p`) ด้วยสิทธิ์บัญชี Google (AI Pro / AI Ultra) สำหรับเกลาคำ สรุปการประชุม แปลภาษา และวางแผนงาน โดยจับคู่กับ Apple Speech หรือ OpenThai ASR สำหรับถอดเสียง", "Uses Antigravity CLI (`agy -p`) with your local Google account (AI Pro / Ultra) for polishing, meeting summaries, translation, and planning, paired with Apple Speech or OpenThai ASR for speech-to-text."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else if editingConnectionProvider == .thClawsCLI {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         let resolved = localCLI.resolveExecutable(name: "thclaws", customPath: draft.thClawsCLIPath)
@@ -1224,7 +1345,7 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-            } else if draft.provider == .gemini {
+            } else if editingConnectionProvider == .gemini {
                 VStack(alignment: .leading, spacing: 8) {
                     SecureField("Gemini API Key (AIza...)", text: $draft.geminiAPIKey)
                         .textFieldStyle(.roundedBorder)
@@ -1265,7 +1386,7 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-            } else if draft.provider == .openAI {
+            } else if editingConnectionProvider == .openAI {
                 VStack(alignment: .leading, spacing: 8) {
                     SecureField("OpenAI API Key (sk-...)", text: $draft.openAIAPIKey)
                         .textFieldStyle(.roundedBorder)
@@ -1303,10 +1424,124 @@ struct SettingsView: View {
                             .foregroundStyle(fetchedOpenAIModels.isEmpty ? Color.red : WipaTheme.statusReady)
                     }
                 }
-            } else {
-                Text(L10n.t("โหมด On-Device ใช้ Apple Speech Recognition บนเครื่อง Mac โดยตรง ไม่ต้องใช้ API Key และสามารถอัปเกรดเป็น OpenThai 2.0 / Claude CLI / Gemini / OpenAI ได้ทุกเมื่อ", "On-Device mode uses Apple Speech locally with no API key required. Switch to OpenThai 2.0, Claude CLI, Gemini, or OpenAI anytime."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            } else if editingConnectionProvider == .claudeAPI {
+                VStack(alignment: .leading, spacing: 8) {
+                    SecureField("Anthropic Claude API Key (sk-ant-...)", text: $draft.claudeAPIKey)
+                        .textFieldStyle(.roundedBorder)
+                    HStack {
+                        TextField(L10n.t("Model (เช่น claude-sonnet-4-5, claude-haiku-4-5)", "Model (e.g. claude-sonnet-4-5, claude-haiku-4-5)"), text: $draft.claudeAPIModel)
+                            .textFieldStyle(.roundedBorder)
+                        Menu(fetchedClaudeAPIModels.isEmpty ? L10n.t("รุ่นแนะนำ", "Presets") : L10n.t("เลือกโมเดล (\(fetchedClaudeAPIModels.count))", "Pick Model (\(fetchedClaudeAPIModels.count))")) {
+                            if !fetchedClaudeAPIModels.isEmpty {
+                                ForEach(fetchedClaudeAPIModels, id: \.self) { m in
+                                    Button(m) { draft.claudeAPIModel = m }
+                                }
+                                Divider()
+                            }
+                            Button("claude-sonnet-4-5") { draft.claudeAPIModel = "claude-sonnet-4-5" }
+                            Button("claude-haiku-4-5") { draft.claudeAPIModel = "claude-haiku-4-5" }
+                            Button("claude-opus-4-5") { draft.claudeAPIModel = "claude-opus-4-5" }
+                            Button("claude-3-7-sonnet-latest") { draft.claudeAPIModel = "claude-3-7-sonnet-latest" }
+                            Button("claude-3-5-haiku-latest") { draft.claudeAPIModel = "claude-3-5-haiku-latest" }
+                        }
+                        .controlSize(.small)
+                        Button {
+                            fetchClaudeAPIModelList()
+                        } label: {
+                            if isFetchingClaudeAPIModels {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Label(L10n.t("ดึงจาก API", "Fetch"), systemImage: "arrow.clockwise")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isFetchingClaudeAPIModels || draft.claudeAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    if !claudeAPIModelsNote.isEmpty {
+                        Text(claudeAPIModelsNote)
+                            .font(.caption2)
+                            .foregroundStyle(fetchedClaudeAPIModels.isEmpty ? Color.red : WipaTheme.statusReady)
+                    }
+                }
+            } else if editingConnectionProvider == .openAICompatible {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField(L10n.t("Base URL (เช่น https://openrouter.ai/api/v1, https://api.deepseek.com/v1)", "Base URL (e.g. https://openrouter.ai/api/v1, https://api.deepseek.com/v1)"), text: $draft.openAICompatBaseURL)
+                        .textFieldStyle(.roundedBorder)
+                    SecureField(L10n.t("API Key (เว้นว่างได้หาก Endpoint ไม่ต้องใช้)", "API Key (optional if endpoint needs none)"), text: $draft.openAICompatAPIKey)
+                        .textFieldStyle(.roundedBorder)
+                    HStack {
+                        TextField(L10n.t("Model ID (เช่น deepseek-chat, qwen-plus)", "Model ID (e.g. deepseek-chat, qwen-plus)"), text: $draft.openAICompatModel)
+                            .textFieldStyle(.roundedBorder)
+                        if !fetchedOpenAICompatModels.isEmpty {
+                            Menu(L10n.t("เลือกโมเดล (\(fetchedOpenAICompatModels.count))", "Pick Model (\(fetchedOpenAICompatModels.count))")) {
+                                ForEach(fetchedOpenAICompatModels, id: \.self) { m in
+                                    Button(m) { draft.openAICompatModel = m }
+                                }
+                            }
+                            .controlSize(.small)
+                        }
+                        Button {
+                            fetchOpenAICompatModelList()
+                        } label: {
+                            if isFetchingOpenAICompatModels {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Label(L10n.t("ดึงจาก Server", "Fetch"), systemImage: "arrow.clockwise")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isFetchingOpenAICompatModels || draft.openAICompatBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    if !openAICompatModelsNote.isEmpty {
+                        Text(openAICompatModelsNote)
+                            .font(.caption2)
+                            .foregroundStyle(fetchedOpenAICompatModels.isEmpty ? Color.red : WipaTheme.statusReady)
+                    }
+                    Text(L10n.t("รองรับทุกบริการที่ใช้ OpenAI Chat Completions API (/v1/chat/completions) เช่น OpenRouter, DeepSeek, Groq, Together, LiteLLM, DashScope", "Works with any OpenAI Chat Completions API (/v1/chat/completions) such as OpenRouter, DeepSeek, Groq, Together, LiteLLM, or DashScope."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else if editingConnectionProvider == .anthropicCompatible {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField(L10n.t("Base URL (เช่น https://api.z.ai/api/anthropic หรือ Proxy ขององค์กร)", "Base URL (e.g. https://api.z.ai/api/anthropic or custom proxy)"), text: $draft.anthropicCompatBaseURL)
+                        .textFieldStyle(.roundedBorder)
+                    SecureField(L10n.t("API Key (ส่งผ่าน Header x-api-key)", "API Key (sent via x-api-key header)"), text: $draft.anthropicCompatAPIKey)
+                        .textFieldStyle(.roundedBorder)
+                    HStack {
+                        TextField(L10n.t("Model ID", "Model ID"), text: $draft.anthropicCompatModel)
+                            .textFieldStyle(.roundedBorder)
+                        if !fetchedAnthropicCompatModels.isEmpty {
+                            Menu(L10n.t("เลือกโมเดล (\(fetchedAnthropicCompatModels.count))", "Pick Model (\(fetchedAnthropicCompatModels.count))")) {
+                                ForEach(fetchedAnthropicCompatModels, id: \.self) { m in
+                                    Button(m) { draft.anthropicCompatModel = m }
+                                }
+                            }
+                            .controlSize(.small)
+                        }
+                        Button {
+                            fetchAnthropicCompatModelList()
+                        } label: {
+                            if isFetchingAnthropicCompatModels {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Label(L10n.t("ดึงจาก Server", "Fetch"), systemImage: "arrow.clockwise")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isFetchingAnthropicCompatModels || draft.anthropicCompatBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    if !anthropicCompatModelsNote.isEmpty {
+                        Text(anthropicCompatModelsNote)
+                            .font(.caption2)
+                            .foregroundStyle(fetchedAnthropicCompatModels.isEmpty ? Color.red : WipaTheme.statusReady)
+                    }
+                    Text(L10n.t("รองรับทุกบริการที่ใช้ Anthropic Messages API (/v1/messages) พร้อม Header x-api-key และ anthropic-version", "Works with any Anthropic Messages API (/v1/messages) endpoint using x-api-key and anthropic-version headers."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             if let result = aiTestResult {
@@ -1314,19 +1549,163 @@ struct SettingsView: View {
             }
 
             engineActionBar(
-                testTitle: L10n.t("ทดสอบการเชื่อมต่อ & โมเดล", "Test Connection & Model"),
+                testTitle: L10n.t("ทดสอบ \(editingConnectionProvider.shortName)", "Test \(editingConnectionProvider.shortName)"),
                 isTesting: isTestingAI,
-                hasUnsavedChanges: hasUnsavedAI,
+                hasUnsavedChanges: hasUnsavedConnections,
                 onTest: { runAITest() },
-                onRevert: { revertAI() },
-                onSave: { saveAI() }
+                onRevert: { revertConnections() },
+                onSave: { saveConnections() }
             )
+        }
+    }
+
+    private var taskRoutingCard: some View {
+        settingsCard(
+            title: L10n.t("2. เลือก LLM & โมเดลแยกตามงาน (Task Routing)", "2. Task Routing — Pick Provider & Model per Task"),
+            icon: "arrow.triangle.branch",
+            hasUnsavedChanges: hasUnsavedRouting
+        ) {
+            VStack(alignment: .leading, spacing: 6) {
+                Picker(L10n.t("LLM หลัก (Default)", "Default LLM"), selection: $draft.provider) {
+                    ForEach(AIProvider.allCases) { provider in
+                        Text(provider.displayName).tag(provider)
+                    }
+                }
+                Text(L10n.t("ใช้สำหรับงานที่เปิด \"ใช้ค่า Default\" (การถอดเสียง ASR แยกตั้งค่าอิสระในแท็บ ASR — Apple Speech ไม่ใช่ LLM)", "Used by tasks set to \"Use Default\". Speech-to-text (ASR) is configured separately in the ASR tab — Apple Speech is not an LLM."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                let anyUsingDefault = draft.quickTextRoute.useDefault || draft.meetingSummaryRoute.useDefault || draft.agentRoute.useDefault
+                if draft.provider == .onDevice && anyUsingDefault {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text(L10n.t(
+                            "Default LLM ถูกตั้งเป็น Off — งานที่เปิด \"ใช้ค่า Default\" จะใช้งานฟีเจอร์ AI ไม่ได้ (เช่น Voice Edit, แปลภาษา, Ask Wipa และผู้ช่วยวิภาจะถูกปิดเป็นสีเทา) กรุณาเลือก LLM Provider ด้านบนหรือกำหนดแยกแต่ละงาน",
+                            "Default LLM is Off — tasks using \"Use Default\" will have AI features disabled (Voice Edit, Translate, Ask Wipa, and Wipa Assistant will be greyed out). Pick an LLM Provider above or override each task."
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(8)
+                    .background(Color.orange.opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                } else if draft.provider.isRealLLM && anyUsingDefault,
+                          let issue = AIService.shared.configurationIssue(settings: draft) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text(issue)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(8)
+                    .background(Color.orange.opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+            }
+
+            Divider()
+
+            taskRouteRow(task: .quickText, route: $draft.quickTextRoute)
+            Divider()
+            taskRouteRow(task: .meetingSummary, route: $draft.meetingSummaryRoute)
+            Divider()
+            taskRouteRow(task: .agent, route: $draft.agentRoute)
+
+            if hasUnsavedRouting {
+                Divider()
+                HStack {
+                    Spacer()
+                    Button(L10n.t("ยกเลิก", "Revert")) { revertRouting() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    Button(L10n.t("บันทึก Task Routing", "Save Task Routing")) { saveRouting() }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func taskRouteRow(task: AITaskType, route: Binding<TaskAIRoute>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(task.title)
+                        .font(.callout.weight(.semibold))
+                    Text(task.subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Toggle(L10n.t("ใช้ค่า Default", "Use Default"), isOn: route.useDefault)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+            }
+
+            if !route.wrappedValue.useDefault {
+                HStack(spacing: 8) {
+                    Picker(L10n.t("Provider", "Provider"), selection: route.provider) {
+                        ForEach(task.allowedProviders) { p in
+                            Text(p.shortName).tag(p)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 175)
+
+                    if route.wrappedValue.provider.isRealLLM {
+                        let defaultM = draft.defaultModel(for: route.wrappedValue.provider)
+                        TextField(
+                            defaultM.isEmpty
+                                ? L10n.t("รุ่นโมเดล (เว้นว่าง = ค่าหลักของ Provider)", "Model override (blank = provider default)")
+                                : L10n.t("เว้นว่าง = \(defaultM)", "Blank = \(defaultM)"),
+                            text: route.modelOverride
+                        )
+                        .textFieldStyle(.roundedBorder)
+
+                        let suggestions = knownModels(for: route.wrappedValue.provider)
+                        if !suggestions.isEmpty {
+                            Menu(L10n.t("เลือก", "Pick")) {
+                                Button(L10n.t("ใช้ค่าหลักของ Provider (เว้นว่าง)", "Provider Default (blank)")) {
+                                    route.wrappedValue.modelOverride = ""
+                                }
+                                Divider()
+                                ForEach(suggestions, id: \.self) { m in
+                                    Button(m) { route.wrappedValue.modelOverride = m }
+                                }
+                            }
+                            .controlSize(.small)
+                        }
+                    } else {
+                        Text(L10n.t("ทำงานแบบพื้นฐานบนเครื่อง (ไม่ส่งเข้า LLM)", "Basic local processing only (no LLM call)"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                if route.wrappedValue.provider.isRealLLM {
+                    var checkSettings = draft
+                    let _ = { checkSettings.provider = route.wrappedValue.provider }()
+                    if let routeIssue = AIService.shared.configurationIssue(settings: checkSettings) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .foregroundStyle(.orange)
+                                .font(.caption)
+                            Text(routeIssue)
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                }
+            }
         }
     }
 
     private var asrEngineCard: some View {
         settingsCard(
-            title: L10n.t("เครื่องยนต์ถอดเสียง (ASR) — รองรับ OpenThai 2.0 ASR Streaming", "Speech-to-Text Engine (ASR) — OpenThai 2.0 Streaming"),
+            title: L10n.t("เครื่องยนต์ถอดเสียง (ASR) — แยกอิสระจาก LLM", "Speech-to-Text Engine (ASR) — Independent from LLM"),
             icon: "waveform",
             hasUnsavedChanges: hasUnsavedASR
         ) {
@@ -1336,139 +1715,270 @@ struct SettingsView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Circle()
-                        .fill(openThai.serverReachable ? Color.green : Color.orange)
-                        .frame(width: 8, height: 8)
-                    Text(openThai.serverReachable
-                         ? L10n.t("OpenThai 2.0 ASR Streaming พร้อมใช้งาน (WebSocket /v1/live & /v1/transcribe)", "OpenThai 2.0 ASR Streaming ready (WebSocket /v1/live & /v1/transcribe)")
-                         : L10n.t("ยังไม่ได้เปิด OpenThai ASR Server (หรือชี้ไปที่ Server ภายนอก)", "OpenThai ASR Server not running (or pointing to remote server)"))
-                        .font(.caption.bold())
-                    Spacer()
+            Picker(L10n.t("ภาษาของเสียงหลัก (Audio Language)", "Default Audio Language"), selection: $draft.language) {
+                ForEach(SpeechLanguage.allCases) { lang in
+                    Text(lang.displayName).tag(lang)
                 }
+            }
 
-                TextField(L10n.t("OpenThai ASR Server URL (Local: http://127.0.0.1:18081 หรือ Remote Server)", "OpenThai ASR Server URL (Local: http://127.0.0.1:18081 or remote)"), text: $draft.openThaiASRBaseURL)
-                    .textFieldStyle(.roundedBorder)
-
-                Picker(L10n.t("ระดับความหน่วง (Latency Profile)", "Latency Profile"), selection: $draft.openThaiASRLatency) {
-                    ForEach(OpenThaiLatencyProfile.allCases) { p in
-                        Text(p.displayName).tag(p)
-                    }
-                }
-
-                Toggle(L10n.t("เปิด Local ASR อัตโนมัติเมื่อเปิด Wipa (และปิดให้อัตโนมัติเมื่อออกจากแอป)", "Auto-start Local ASR when Wipa launches (stops cleanly on Quit)"), isOn: $draft.autoStartLocalASR)
-                    .font(.caption.bold())
-
-                Divider()
-
-                Toggle(L10n.t("แยกผู้พูดอัตโนมัติด้วยโทนเสียง (Local Speaker Diarization — Pyannote + TitaNet)", "Offline Voiceprint Speaker Diarization (Pyannote 3.0 + TitaNet)"), isOn: $draft.enableSpeakerDiarization)
-                    .font(.caption.bold())
-
-                HStack {
-                    Circle()
-                        .fill(openThai.diarizationReady ? WipaTheme.statusReady : WipaTheme.agentIcon)
-                        .frame(width: 7, height: 7)
-                    Text(openThai.diarizationReady
-                         ? L10n.t("Speaker Diarization พร้อมใช้งาน (แยก Speaker 1, 2, 3... จากโทนเสียงจริงออฟไลน์)", "Speaker Diarization ready (offline voiceprint separation)")
-                         : L10n.t("ยังไม่พบโมเดล Diarization (รัน scripts/setup-openthai-asr.sh)", "Diarization models not installed (run scripts/setup-openthai-asr.sh)"))
-                        .font(.caption2)
-                        .foregroundStyle(WipaTheme.textSecondary)
-                    Spacer()
-                    Picker(L10n.t("จำนวนผู้พูด", "Speakers"), selection: $draft.diarizationExpectedSpeakers) {
-                        Text(L10n.t("อัตโนมัติ", "Auto")).tag(0)
-                        Text(L10n.t("2 คน", "2 speakers")).tag(2)
-                        Text(L10n.t("3 คน", "3 speakers")).tag(3)
-                        Text(L10n.t("4 คน", "4 speakers")).tag(4)
-                        Text(L10n.t("5 คน", "5 speakers")).tag(5)
-                    }
-                    .frame(width: 155)
-                    .disabled(!draft.enableSpeakerDiarization)
-                }
-
-                Divider()
-
-                HStack(spacing: 10) {
-                    Image(systemName: "person.wave.2.fill")
-                        .font(.caption)
-                        .foregroundStyle(WipaTheme.aiInk)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.t("จำเสียงผู้พูดข้ามประชุม (Voiceprint Profiles)", "Cross-Meeting Speaker Recognition (Voiceprint Profiles)"))
-                            .font(.caption.bold())
-                        Text(
-                            store.settings.enableVoiceprintMatching
-                                ? L10n.t("เปิดใช้งานอยู่ • จำเสียงแล้ว \(openThai.voiceprints.count) คน (Threshold \(Int((store.settings.voiceprintMatchThreshold * 100).rounded()))%)", "Enabled • \(openThai.voiceprints.count) profile(s) saved (Threshold \(Int((store.settings.voiceprintMatchThreshold * 100).rounded()))%)")
-                                : L10n.t("ปิดใช้งานอยู่ • จัดการเสียงและตั้งค่าได้ที่แท็บ คลังข้อมูล (Library)", "Disabled • Manage profiles and threshold in Library")
-                        )
-                        .font(.caption2)
-                        .foregroundStyle(WipaTheme.textSecondary)
-                    }
-                    Spacer()
-                    Button {
-                        store.openSettings(tab: .library, librarySubTab: .voiceprints)
-                    } label: {
-                        Label(L10n.t("จัดการใน คลังข้อมูล", "Manage in Library"), systemImage: "books.vertical.fill")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-                .task {
-                    _ = await openThai.fetchVoiceprints(baseURL: draft.openThaiASRBaseURL)
-                }
-
-                Divider()
-
-                Toggle(L10n.t("แยกเฉพาะเสียงพูดก่อนถอดเสียง (Apple Voice Isolation — ตัดเพลง/เสียงรบกวน)", "Isolate Speech Before Transcription (Apple Voice Isolation — strip music/noise)"), isOn: $draft.voiceIsolationForMeetings)
-                    .font(.caption.bold())
-
-                Toggle(L10n.t("เก็บไฟล์เสียงไว้หลังสรุป (เพื่อเปิดฟังประกอบภาพ / ถอดเสียงใหม่)", "Keep Audio Files After Summary (for playback & re-transcription)"), isOn: $draft.saveMeetingAudio)
-                    .font(.caption.bold())
-
-                HStack(spacing: 10) {
-                    Label(
-                        openThai.isLocalASRModelDownloaded
-                            ? L10n.t("พบไฟล์โมเดลภายนอกแล้ว (~650MB)", "External ASR models installed (~650MB)")
-                            : L10n.t("ยังไม่ได้ดาวน์โหลดโมเดลลงเครื่อง (รัน scripts/setup-openthai-asr.sh)", "Models not downloaded yet (run scripts/setup-openthai-asr.sh)"),
-                        systemImage: openThai.isLocalASRModelDownloaded ? "checkmark.circle.fill" : "arrow.down.circle"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(openThai.isLocalASRModelDownloaded ? .green : .secondary)
-
-                    Spacer()
-
-                    Button(openThai.isLocalServerManaged ? L10n.t("หยุด Local ASR", "Stop Local ASR") : L10n.t("เปิด Local ASR", "Start Local ASR")) {
-                        if openThai.isLocalServerManaged {
-                            openThai.stopLocalSidecar()
-                        } else {
-                            openThai.startLocalSidecarIfAvailable(baseURL: draft.openThaiASRBaseURL)
-                            Task {
-                                await openThai.waitUntilSidecarReady(baseURL: draft.openThaiASRBaseURL)
-                                runASRTest()
-                            }
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Button(L10n.t("เปิดโฟลเดอร์โมเดล", "Open Models Folder")) {
-                        NSWorkspace.shared.open(openThai.externalModelsDirectory)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-
-                if !openThai.statusNote.isEmpty {
-                    Text(openThai.statusNote)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-
-                Text(L10n.t("ไฟล์โมเดล OpenThai 2.0 ASR (INT8 ~650MB) ถูกแยกเก็บไว้ที่ ~/Library/Application Support/Wipa/Models/ ไม่ได้ฝังใน Wipa.app ทำให้ตัวแอปยังเบา และสลับไปใช้ Remote Server ได้ทันทีแค่เปลี่ยน URL", "External model weights live in ~/Library/Application Support/Wipa/Models/ (never bundled inside Wipa.app), keeping the app lightweight."))
+            if draft.asrEngine == .appleSpeech && draft.language == .auto {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(L10n.t(
+                        "ข้อควรระวัง: Apple Speech ในโหมด Auto จะใช้ภาษาไทย (th-TH) เสมอ หากประชุมเป็นภาษาอังกฤษกรุณาเปลี่ยนภาษาของเสียงเป็น English (en-US)",
+                        "Note: Apple Speech maps Auto to Thai (th-TH). For English meetings, set Audio Language to English (en-US)."
+                    ))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                }
+                .padding(8)
+                .background(Color.orange.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else if draft.asrEngine == .openThaiStreaming && draft.language == .english {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundStyle(.orange)
+                    Text(L10n.t(
+                        "หมายเหตุ: OpenThai 2.0 ASR โฟกัสภาษาไทย — เมื่อตั้งภาษาของเสียงเป็น English (en-US) ระบบจะสลับไปใช้ Apple Speech (en-US) ให้อัตโนมัติตอนถอดเสียงประชุม",
+                        "Note: OpenThai 2.0 ASR is Thai-focused — with Audio Language set to English (en-US), Wipa automatically uses Apple Speech (en-US) for meetings."
+                    ))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                .padding(8)
+                .background(Color.orange.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            if draft.asrEngine == .openThaiStreaming || draft.asrEngine == .auto {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Circle()
+                            .fill(openThai.serverReachable ? Color.green : Color.orange)
+                            .frame(width: 8, height: 8)
+                        Text(openThai.serverReachable
+                             ? L10n.t("OpenThai 2.0 ASR Streaming พร้อมใช้งาน (WebSocket /v1/live & /v1/transcribe)", "OpenThai 2.0 ASR Streaming ready (WebSocket /v1/live & /v1/transcribe)")
+                             : L10n.t("ยังไม่ได้เปิด OpenThai ASR Server (หรือชี้ไปที่ Server ภายนอก)", "OpenThai ASR Server not running (or pointing to remote server)"))
+                            .font(.caption.bold())
+                        Spacer()
+                    }
+
+                    TextField(L10n.t("OpenThai ASR Server URL (Local: http://127.0.0.1:18081 หรือ Remote Server)", "OpenThai ASR Server URL (Local: http://127.0.0.1:18081 or remote)"), text: $draft.openThaiASRBaseURL)
+                        .textFieldStyle(.roundedBorder)
+
+                    Picker(L10n.t("ระดับความหน่วง (Latency Profile)", "Latency Profile"), selection: $draft.openThaiASRLatency) {
+                        ForEach(OpenThaiLatencyProfile.allCases) { p in
+                            Text(p.displayName).tag(p)
+                        }
+                    }
+
+                    Toggle(L10n.t("เปิด Local ASR อัตโนมัติเมื่อเปิด Wipa (และปิดให้อัตโนมัติเมื่อออกจากแอป)", "Auto-start Local ASR when Wipa launches (stops cleanly on Quit)"), isOn: $draft.autoStartLocalASR)
+                        .font(.caption.bold())
+
+                    Divider()
+
+                    Toggle(L10n.t("แยกผู้พูดอัตโนมัติด้วยโทนเสียง (Local Speaker Diarization — Pyannote + TitaNet)", "Offline Voiceprint Speaker Diarization (Pyannote 3.0 + TitaNet)"), isOn: $draft.enableSpeakerDiarization)
+                        .font(.caption.bold())
+
+                    HStack {
+                        Circle()
+                            .fill(openThai.diarizationReady ? WipaTheme.statusReady : WipaTheme.agentIcon)
+                            .frame(width: 7, height: 7)
+                        Text(openThai.diarizationReady
+                             ? L10n.t("Speaker Diarization พร้อมใช้งาน (แยก Speaker 1, 2, 3... จากโทนเสียงจริงออฟไลน์)", "Speaker Diarization ready (offline voiceprint separation)")
+                             : L10n.t("ยังไม่พบโมเดล Diarization (รัน scripts/setup-openthai-asr.sh)", "Diarization models not installed (run scripts/setup-openthai-asr.sh)"))
+                            .font(.caption2)
+                            .foregroundStyle(WipaTheme.textSecondary)
+                        Spacer()
+                        Picker(L10n.t("จำนวนผู้พูด", "Speakers"), selection: $draft.diarizationExpectedSpeakers) {
+                            Text(L10n.t("อัตโนมัติ", "Auto")).tag(0)
+                            Text(L10n.t("2 คน", "2 speakers")).tag(2)
+                            Text(L10n.t("3 คน", "3 speakers")).tag(3)
+                            Text(L10n.t("4 คน", "4 speakers")).tag(4)
+                            Text(L10n.t("5 คน", "5 speakers")).tag(5)
+                        }
+                        .frame(width: 155)
+                        .disabled(!draft.enableSpeakerDiarization)
+                    }
+
+                    Divider()
+
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.wave.2.fill")
+                            .font(.caption)
+                            .foregroundStyle(WipaTheme.aiInk)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.t("จำเสียงผู้พูดข้ามประชุม (Voiceprint Profiles)", "Cross-Meeting Speaker Recognition (Voiceprint Profiles)"))
+                                .font(.caption.bold())
+                            Text(
+                                store.settings.enableVoiceprintMatching
+                                    ? L10n.t("เปิดใช้งานอยู่ • จำเสียงแล้ว \(openThai.voiceprints.count) คน (Threshold \(Int((store.settings.voiceprintMatchThreshold * 100).rounded()))%)", "Enabled • \(openThai.voiceprints.count) profile(s) saved (Threshold \(Int((store.settings.voiceprintMatchThreshold * 100).rounded()))%)")
+                                    : L10n.t("ปิดใช้งานอยู่ • จัดการเสียงและตั้งค่าได้ที่แท็บ คลังข้อมูล (Library)", "Disabled • Manage profiles and threshold in Library")
+                            )
+                            .font(.caption2)
+                            .foregroundStyle(WipaTheme.textSecondary)
+                        }
+                        Spacer()
+                        Button {
+                            store.openSettings(tab: .library, librarySubTab: .voiceprints)
+                        } label: {
+                            Label(L10n.t("จัดการใน คลังข้อมูล", "Manage in Library"), systemImage: "books.vertical.fill")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .task {
+                        _ = await openThai.fetchVoiceprints(baseURL: draft.openThaiASRBaseURL)
+                    }
+
+                    Divider()
+
+                    HStack(spacing: 10) {
+                        Label(
+                            openThai.isLocalASRModelDownloaded
+                                ? L10n.t("พบไฟล์โมเดลภายนอกแล้ว (~650MB)", "External ASR models installed (~650MB)")
+                                : L10n.t("ยังไม่ได้ดาวน์โหลดโมเดลลงเครื่อง (รัน scripts/setup-openthai-asr.sh)", "Models not downloaded yet (run scripts/setup-openthai-asr.sh)"),
+                            systemImage: openThai.isLocalASRModelDownloaded ? "checkmark.circle.fill" : "arrow.down.circle"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(openThai.isLocalASRModelDownloaded ? .green : .secondary)
+
+                        Spacer()
+
+                        Button(openThai.isLocalServerManaged ? L10n.t("หยุด Local ASR", "Stop Local ASR") : L10n.t("เปิด Local ASR", "Start Local ASR")) {
+                            if openThai.isLocalServerManaged {
+                                openThai.stopLocalSidecar()
+                            } else {
+                                openThai.startLocalSidecarIfAvailable(baseURL: draft.openThaiASRBaseURL)
+                                Task {
+                                    await openThai.waitUntilSidecarReady(baseURL: draft.openThaiASRBaseURL)
+                                    runASRTest()
+                                }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button(L10n.t("เปิดโฟลเดอร์โมเดล", "Open Models Folder")) {
+                            NSWorkspace.shared.open(openThai.externalModelsDirectory)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
+                    if !openThai.statusNote.isEmpty {
+                        Text(openThai.statusNote)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Text(L10n.t("ไฟล์โมเดล OpenThai 2.0 ASR (INT8 ~650MB) ถูกแยกเก็บไว้ที่ ~/Library/Application Support/Wipa/Models/ ไม่ได้ฝังใน Wipa.app", "External model weights live in ~/Library/Application Support/Wipa/Models/ (never bundled inside Wipa.app)."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(12)
+                .background(Color.secondary.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            } else if draft.asrEngine == .appleSpeech {
+                let speechAuthorized = SpeechService.shared.authorizationStatus == .authorized
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(speechAuthorized ? Color.green : Color.orange)
+                        .frame(width: 8, height: 8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(speechAuthorized
+                             ? L10n.t("Apple Speech On-Device พร้อมใช้งาน (ออฟไลน์ 100%)", "Apple Speech On-Device Ready (100% Offline)")
+                             : L10n.t("ยังไม่ได้อนุญาตสิทธิ์ Apple Speech Recognition", "Apple Speech Recognition permission required"))
+                            .font(.caption.bold())
+                        Text(L10n.t("แบ่งไฟล์เสียงยาวเป็นช่วงละ 45 วินาทีอัตโนมัติ รองรับการประชุมยาว 1–2 ชม. โดยไม่ติดลิมิตขนาดไฟล์", "Automatically slices long recordings into 45s chunks — handles 1–2+ hour meetings without file-size limits."))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !speechAuthorized {
+                        Button(L10n.t("ตั้งค่าสิทธิ์", "Permissions")) {
+                            store.openSettings(tab: .permissionsHotkeys)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                .padding(12)
+                .background(Color.secondary.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            } else if draft.asrEngine == .geminiAudio {
+                let hasGeminiKey = !draft.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(hasGeminiKey ? Color.green : Color.orange)
+                        .frame(width: 8, height: 8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(hasGeminiKey
+                             ? L10n.t("Gemini Audio API พร้อมใช้งาน (ใช้ Gemini API Key จากแท็บ LLM)", "Gemini Audio API Ready (uses Gemini API Key from LLM tab)")
+                             : L10n.t("ยังไม่ได้ใส่ Gemini API Key", "Gemini API Key missing"))
+                            .font(.caption.bold())
+                        Text(L10n.t("เหมาะกับเสียงไทยปนอังกฤษหรือมีเสียงเพลงประกอบ • จำกัดขนาดไฟล์ไม่เกิน ~15 MB (~15–20 นาที)", "Great for mixed Thai/English or audio with music • Limited to files under ~15 MB (~15–20 min)."))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !hasGeminiKey {
+                        Button(L10n.t("ใส่ Gemini Key", "Set Gemini Key")) {
+                            editingConnectionProvider = .gemini
+                            store.selectedSettingsAISubTab = .llm
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                .padding(12)
+                .background(Color.secondary.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            } else if draft.asrEngine == .openAIWhisper {
+                let hasOpenAIKey = !draft.openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(hasOpenAIKey ? Color.green : Color.orange)
+                        .frame(width: 8, height: 8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(hasOpenAIKey
+                             ? L10n.t("OpenAI Whisper API พร้อมใช้งาน (ใช้ OpenAI API Key จากแท็บ LLM)", "OpenAI Whisper API Ready (uses OpenAI API Key from LLM tab)")
+                             : L10n.t("ยังไม่ได้ใส่ OpenAI API Key", "OpenAI API Key missing"))
+                            .font(.caption.bold())
+                        Text(L10n.t("รองรับหลายภาษาแม่นยำ • จำกัดขนาดไฟล์ไม่เกิน 25 MB", "Accurate multilingual transcription • Limited to files under 25 MB."))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !hasOpenAIKey {
+                        Button(L10n.t("ใส่ OpenAI Key", "Set OpenAI Key")) {
+                            editingConnectionProvider = .openAI
+                            store.selectedSettingsAISubTab = .llm
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                .padding(12)
+                .background(Color.secondary.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+
+            // Shared Audio Pre-processing & Storage (applies to ALL ASR engines)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L10n.t("การจัดการเสียงประชุม (ใช้ได้กับทุกเครื่องยนต์ถอดเสียง)", "Meeting Audio Pre-processing & Storage (applies to all ASR engines)"))
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+
+                Toggle(L10n.t("แยกเฉพาะเสียงพูดก่อนถอดเสียง (Apple Voice Isolation — ตัดเพลง/เสียงรบกวน)", "Isolate Speech Before Transcription (Apple Voice Isolation — strip music/noise)"), isOn: $draft.voiceIsolationForMeetings)
+                    .font(.caption)
+
+                Toggle(L10n.t("เก็บไฟล์เสียงไว้หลังสรุป (เพื่อเปิดฟังประกอบภาพ / ถอดเสียงใหม่)", "Keep Audio Files After Summary (for playback & re-transcription)"), isOn: $draft.saveMeetingAudio)
+                    .font(.caption)
             }
             .padding(12)
-            .background(Color.secondary.opacity(0.06))
+            .background(Color.secondary.opacity(0.04))
             .clipShape(RoundedRectangle(cornerRadius: 10))
 
             if let result = asrTestResult {
@@ -1507,7 +2017,23 @@ struct SettingsView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
-            if draft.slideOCREngine != .appleVision {
+            if (draft.slideOCREngine == .openThaiOCR || draft.slideOCREngine == .auto) && draft.slideOCRTiming == .whileRecording {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundStyle(.orange)
+                    Text(L10n.t(
+                        "คำแนะนำ: หากใช้ Local Vision LLM (Ollama/vLLM) พร้อม Local ASR ระหว่างอัดประชุมอาจใช้ RAM/GPU สูง — หากเครื่องเริ่มหน่วงแนะนำเปลี่ยนจังหวะเป็น \"หลังหยุดอัด\" หรือใช้ Apple Vision / Cloud Vision",
+                        "Tip: Running a local Vision LLM (Ollama/vLLM) alongside Local ASR during recording can use heavy RAM/GPU — switch timing to \"After Recording\" or use Apple/Cloud Vision if your Mac slows down."
+                    ))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+                .padding(8)
+                .background(Color.orange.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            if draft.slideOCREngine == .openThaiOCR || draft.slideOCREngine == .auto {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Circle()
@@ -1527,7 +2053,7 @@ struct SettingsView: View {
                     HStack {
                         TextField(L10n.t("ชื่อโมเดล OCR (เช่น iapp/openthai2.0-ocr-markdown)", "OCR Model (e.g. iapp/openthai2.0-ocr-markdown)"), text: $draft.openThaiOCRModel)
                             .textFieldStyle(.roundedBorder)
-                        Menu(L10n.t("เลือกโมเดลแนะนำ", "Presets")) {
+                        Menu(slideOCR.availableOCRModels.isEmpty ? L10n.t("รุ่นแนะนำ", "Presets") : L10n.t("เลือกโมเดล (\(slideOCR.availableOCRModels.count))", "Pick (\(slideOCR.availableOCRModels.count))")) {
                             Button("iapp/openthai2.0-ocr-markdown (OpenThai OCR 2.0)") {
                                 draft.openThaiOCRModel = "iapp/openthai2.0-ocr-markdown"
                             }
@@ -1548,10 +2074,85 @@ struct SettingsView: View {
                             }
                         }
                         .controlSize(.small)
+
+                        Button {
+                            guard !isFetchingOCRModels else { return }
+                            isFetchingOCRModels = true
+                            let snapshot = draft
+                            Task {
+                                _ = await slideOCR.checkServer(settings: snapshot)
+                                isFetchingOCRModels = false
+                            }
+                        } label: {
+                            if isFetchingOCRModels {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Label(L10n.t("ดึงจาก Server", "Fetch"), systemImage: "arrow.clockwise")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isFetchingOCRModels || draft.openThaiOCRBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
 
                     SecureField(L10n.t("API Key (เว้นว่างได้สำหรับ Local Ollama / llama-server)", "API Key (optional for Local Ollama / llama-server)"), text: $draft.openThaiOCRAPIKey)
                         .textFieldStyle(.roundedBorder)
+                }
+                .padding(12)
+                .background(Color.secondary.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            } else if draft.slideOCREngine == .geminiVision {
+                let hasGeminiKey = !draft.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(hasGeminiKey ? Color.green : Color.orange)
+                        .frame(width: 8, height: 8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(hasGeminiKey
+                             ? L10n.t("Gemini Vision OCR พร้อมใช้งาน (โมเดล: \(draft.geminiModel.isEmpty ? "gemini-2.5-flash" : draft.geminiModel))", "Gemini Vision OCR Ready (model: \(draft.geminiModel.isEmpty ? "gemini-2.5-flash" : draft.geminiModel))")
+                             : L10n.t("ยังไม่ได้ใส่ Gemini API Key", "Gemini API Key missing"))
+                            .font(.caption.bold())
+                        Text(L10n.t("อ่านข้อความ ตาราง กราฟ และภาษาไทย-อังกฤษบนสไลด์เป็น Markdown โดยใช้ Gemini API Key จากแท็บ LLM Connections", "Extracts slide text, tables, and charts to clean Markdown using your Gemini API Key from LLM Connections."))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !hasGeminiKey {
+                        Button(L10n.t("ใส่ Gemini Key", "Set Gemini Key")) {
+                            editingConnectionProvider = .gemini
+                            store.selectedSettingsAISubTab = .llm
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                .padding(12)
+                .background(Color.secondary.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            } else if draft.slideOCREngine == .claudeVision {
+                let hasClaudeKey = !draft.claudeAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(hasClaudeKey ? Color.green : Color.orange)
+                        .frame(width: 8, height: 8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(hasClaudeKey
+                             ? L10n.t("Claude Vision OCR พร้อมใช้งาน (โมเดล: \(draft.claudeAPIModel.isEmpty ? "claude-sonnet-4-5" : draft.claudeAPIModel))", "Claude Vision OCR Ready (model: \(draft.claudeAPIModel.isEmpty ? "claude-sonnet-4-5" : draft.claudeAPIModel))")
+                             : L10n.t("ยังไม่ได้ใส่ Claude API Key", "Claude API Key missing"))
+                            .font(.caption.bold())
+                        Text(L10n.t("อ่านข้อความ ตาราง กราฟ และภาษาไทย-อังกฤษบนสไลด์เป็น Markdown โดยใช้ Anthropic Claude API Key จากแท็บ LLM Connections", "Extracts slide text, tables, and charts to clean Markdown using your Anthropic Claude API Key from LLM Connections."))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !hasClaudeKey {
+                        Button(L10n.t("ใส่ Claude Key", "Set Claude Key")) {
+                            editingConnectionProvider = .claudeAPI
+                            store.selectedSettingsAISubTab = .llm
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
                 }
                 .padding(12)
                 .background(Color.secondary.opacity(0.06))
@@ -1705,6 +2306,39 @@ struct SettingsView: View {
                 Toggle(L10n.t("ย่อหน้าต่าง Wipa เป็นแถบลอยอัตโนมัติเมื่อเริ่มอัดเสียงประชุม (มองเห็นสไลด์เต็มจอ)", "Auto-minimize Wipa into Floating Mini-Bar when recording meetings"), isOn: $store.settings.autoMinimizeOnMeetingRecord)
                     .font(.caption)
 
+                Toggle(L10n.t("ตรวจจับการประชุมอัตโนมัติ (Zoom / Meet / Teams / Slack Huddle) แล้วถามก่อนเริ่มอัด", "Auto-detect active meetings (Zoom / Meet / Teams / Slack Huddle) and prompt to record"), isOn: $store.settings.enableAutoMeetingDetection)
+                    .font(.caption)
+
+                if !store.settings.ignoredMeetingApps.isEmpty {
+                    HStack(spacing: 8) {
+                        Text(L10n.t("แอปที่ปิดการแจ้งเตือน: \(store.settings.ignoredMeetingApps.count) รายการ", "Ignored meeting apps: \(store.settings.ignoredMeetingApps.count)"))
+                            .font(.caption2)
+                            .foregroundStyle(WipaTheme.textSecondary)
+                        Button(L10n.t("รีเซ็ต", "Reset")) {
+                            store.settings.ignoredMeetingApps = []
+                        }
+                        .font(.caption2.bold())
+                        .buttonStyle(.borderless)
+                    }
+                    .padding(.leading, 20)
+                }
+
+                HStack(spacing: 10) {
+                    Toggle(L10n.t("เตือนเมื่อเงียบต่อเนื่องขณะอัดประชุม (Silence Guard)", "Prompt when silent during recording (Silence Guard)"), isOn: $store.settings.enableSilenceGuard)
+                        .font(.caption)
+                    Spacer(minLength: 8)
+                    if store.settings.enableSilenceGuard {
+                        Picker("", selection: $store.settings.silenceGuardMinutes) {
+                            Text(L10n.t("3 นาที", "3 min")).tag(3)
+                            Text(L10n.t("5 นาที", "5 min")).tag(5)
+                            Text(L10n.t("10 นาที", "10 min")).tag(10)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(width: 92)
+                    }
+                }
+
                 Divider()
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -1844,7 +2478,8 @@ struct SettingsView: View {
 
     private func runAITest() {
         guard !isTestingAI else { return }
-        let snapshot = draft
+        var snapshot = draft
+        snapshot.provider = editingConnectionProvider
         let sig = aiDraftSignature
         isTestingAI = true
         Task {
@@ -1854,6 +2489,12 @@ struct SettingsView: View {
                 fetchGeminiModelList()
             } else if snapshot.provider == .openAI && result.success {
                 fetchOpenAIModelList()
+            } else if snapshot.provider == .claudeAPI && result.success {
+                fetchClaudeAPIModelList()
+            } else if snapshot.provider == .openAICompatible && result.success {
+                fetchOpenAICompatModelList()
+            } else if snapshot.provider == .anthropicCompatible && result.success {
+                fetchAnthropicCompatModelList()
             }
             aiTestResult = result
             aiTestedSignature = sig
@@ -1893,9 +2534,58 @@ struct SettingsView: View {
         }
     }
 
-    private func saveAI() {
+    private func fetchClaudeAPIModelList() {
+        guard !isFetchingClaudeAPIModels else { return }
+        let key = draft.claudeAPIKey
+        isFetchingClaudeAPIModels = true
+        Task {
+            let res = await AIService.shared.fetchAnthropicModels(baseURL: "https://api.anthropic.com", apiKey: key)
+            isFetchingClaudeAPIModels = false
+            if res.ok {
+                fetchedClaudeAPIModels = res.models
+                claudeAPIModelsNote = L10n.t("ดึงรายการโมเดลจาก Claude API แล้ว (\(res.models.count) รุ่น)", "Fetched \(res.models.count) models from Claude API")
+            } else {
+                claudeAPIModelsNote = res.error ?? L10n.t("ดึงรายการโมเดลไม่สำเร็จ", "Failed to fetch Claude models")
+            }
+        }
+    }
+
+    private func fetchOpenAICompatModelList() {
+        guard !isFetchingOpenAICompatModels else { return }
+        let baseURL = draft.openAICompatBaseURL
+        let key = draft.openAICompatAPIKey
+        isFetchingOpenAICompatModels = true
+        Task {
+            let (ok, models) = await openThai.fetchOpenAICompatibleModels(baseURL: baseURL, apiKey: key)
+            isFetchingOpenAICompatModels = false
+            if ok && !models.isEmpty {
+                fetchedOpenAICompatModels = models
+                openAICompatModelsNote = L10n.t("ดึงรายการโมเดลแล้ว (\(models.count) รุ่น)", "Fetched \(models.count) models")
+            } else {
+                openAICompatModelsNote = L10n.t("ไม่สามารถดึงรายการโมเดลจาก Server ได้ (สามารถพิมพ์ชื่อโมเดลเองได้)", "Could not fetch model list (you can still type the model ID manually)")
+            }
+        }
+    }
+
+    private func fetchAnthropicCompatModelList() {
+        guard !isFetchingAnthropicCompatModels else { return }
+        let baseURL = draft.anthropicCompatBaseURL
+        let key = draft.anthropicCompatAPIKey
+        isFetchingAnthropicCompatModels = true
+        Task {
+            let res = await AIService.shared.fetchAnthropicModels(baseURL: baseURL, apiKey: key)
+            isFetchingAnthropicCompatModels = false
+            if res.ok && !res.models.isEmpty {
+                fetchedAnthropicCompatModels = res.models
+                anthropicCompatModelsNote = L10n.t("ดึงรายการโมเดลแล้ว (\(res.models.count) รุ่น)", "Fetched \(res.models.count) models")
+            } else {
+                anthropicCompatModelsNote = res.error ?? L10n.t("ไม่สามารถดึงรายการโมเดลได้ (สามารถพิมพ์ชื่อโมเดลเองได้)", "Could not fetch model list (you can still type the model ID manually)")
+            }
+        }
+    }
+
+    private func saveConnections() {
         var s = store.settings
-        s.provider = draft.provider
         s.openThaiLLMBaseURL = draft.openThaiLLMBaseURL
         s.openThaiLLMModel = draft.openThaiLLMModel
         s.openThaiLLMAPIKey = draft.openThaiLLMAPIKey
@@ -1903,22 +2593,31 @@ struct SettingsView: View {
         s.claudeCLIModel = draft.claudeCLIModel
         s.codexCLIPath = draft.codexCLIPath
         s.codexCLIModel = draft.codexCLIModel
+        s.agyCLIPath = draft.agyCLIPath
+        s.agyCLIModel = draft.agyCLIModel
         s.thClawsCLIPath = draft.thClawsCLIPath
         s.thClawsCLIModel = draft.thClawsCLIModel
         s.thClawsWorkspacePath = draft.thClawsWorkspacePath
         s.geminiAPIKey = draft.geminiAPIKey
         s.geminiModel = draft.geminiModel
+        s.claudeAPIKey = draft.claudeAPIKey
+        s.claudeAPIModel = draft.claudeAPIModel
         s.openAIAPIKey = draft.openAIAPIKey
         s.openAIModel = draft.openAIModel
+        s.openAICompatBaseURL = draft.openAICompatBaseURL
+        s.openAICompatAPIKey = draft.openAICompatAPIKey
+        s.openAICompatModel = draft.openAICompatModel
+        s.anthropicCompatBaseURL = draft.anthropicCompatBaseURL
+        s.anthropicCompatAPIKey = draft.anthropicCompatAPIKey
+        s.anthropicCompatModel = draft.anthropicCompatModel
         store.settings = s
         localCLI.refreshInstalledCLIs(settings: s)
         WipaSoundService.shared.playSuccess()
-        store.lastStatusBanner = L10n.t("บันทึกการตั้งค่า AI Provider (\(s.provider.shortName)) แล้ว", "Saved AI Provider (\(s.provider.shortName))")
+        store.lastStatusBanner = L10n.t("บันทึกการตั้งค่าการเชื่อมต่อ LLM แล้ว", "Saved LLM Connections")
     }
 
-    private func revertAI() {
+    private func revertConnections() {
         let s = store.settings
-        draft.provider = s.provider
         draft.openThaiLLMBaseURL = s.openThaiLLMBaseURL
         draft.openThaiLLMModel = s.openThaiLLMModel
         draft.openThaiLLMAPIKey = s.openThaiLLMAPIKey
@@ -1926,14 +2625,43 @@ struct SettingsView: View {
         draft.claudeCLIModel = s.claudeCLIModel
         draft.codexCLIPath = s.codexCLIPath
         draft.codexCLIModel = s.codexCLIModel
+        draft.agyCLIPath = s.agyCLIPath
+        draft.agyCLIModel = s.agyCLIModel
         draft.thClawsCLIPath = s.thClawsCLIPath
         draft.thClawsCLIModel = s.thClawsCLIModel
         draft.thClawsWorkspacePath = s.thClawsWorkspacePath
         draft.geminiAPIKey = s.geminiAPIKey
         draft.geminiModel = s.geminiModel
+        draft.claudeAPIKey = s.claudeAPIKey
+        draft.claudeAPIModel = s.claudeAPIModel
         draft.openAIAPIKey = s.openAIAPIKey
         draft.openAIModel = s.openAIModel
+        draft.openAICompatBaseURL = s.openAICompatBaseURL
+        draft.openAICompatAPIKey = s.openAICompatAPIKey
+        draft.openAICompatModel = s.openAICompatModel
+        draft.anthropicCompatBaseURL = s.anthropicCompatBaseURL
+        draft.anthropicCompatAPIKey = s.anthropicCompatAPIKey
+        draft.anthropicCompatModel = s.anthropicCompatModel
         aiTestResult = nil
+    }
+
+    private func saveRouting() {
+        var s = store.settings
+        s.provider = draft.provider
+        s.quickTextRoute = draft.quickTextRoute
+        s.meetingSummaryRoute = draft.meetingSummaryRoute
+        s.agentRoute = draft.agentRoute
+        store.settings = s
+        WipaSoundService.shared.playSuccess()
+        store.lastStatusBanner = L10n.t("บันทึกการตั้งค่า Task Routing (\(s.provider.shortName)) แล้ว", "Saved Task Routing (\(s.provider.shortName))")
+    }
+
+    private func revertRouting() {
+        let s = store.settings
+        draft.provider = s.provider
+        draft.quickTextRoute = s.quickTextRoute
+        draft.meetingSummaryRoute = s.meetingSummaryRoute
+        draft.agentRoute = s.agentRoute
     }
 
     private func runASRTest() {
@@ -1952,6 +2680,7 @@ struct SettingsView: View {
     private func saveASR() {
         var s = store.settings
         s.asrEngine = draft.asrEngine
+        s.language = draft.language
         s.openThaiASRBaseURL = draft.openThaiASRBaseURL
         s.openThaiASRLatency = draft.openThaiASRLatency
         s.autoStartLocalASR = draft.autoStartLocalASR
@@ -1967,6 +2696,7 @@ struct SettingsView: View {
     private func revertASR() {
         let s = store.settings
         draft.asrEngine = s.asrEngine
+        draft.language = s.language
         draft.openThaiASRBaseURL = s.openThaiASRBaseURL
         draft.openThaiASRLatency = s.openThaiASRLatency
         draft.autoStartLocalASR = s.autoStartLocalASR

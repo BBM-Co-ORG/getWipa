@@ -93,6 +93,32 @@ final class OpenThaiStreamingService: ObservableObject {
                 )
             }
 
+        case .geminiAudio:
+            let hasKey = !settings.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return EngineTestResult(
+                success: hasKey,
+                title: hasKey
+                    ? L10n.t("Gemini Audio API พร้อมใช้งาน", "Gemini Audio API Ready")
+                    : L10n.t("ยังไม่ได้ใส่ Gemini API Key", "Gemini API Key Required"),
+                detail: hasKey
+                    ? L10n.t("ใช้ Gemini API Key ที่ตั้งค่าไว้ — เหมาะกับไทยปนอังกฤษและไฟล์ไม่เกิน ~15 MB", "Uses your configured Gemini API Key — best for Thai/EN and files under ~15 MB.")
+                    : L10n.t("กรุณากรอก Gemini API Key ในแท็บ LLM & Connections ก่อนใช้งาน", "Enter your Gemini API Key in the LLM & Connections tab first."),
+                latencyMs: elapsedMs()
+            )
+
+        case .openAIWhisper:
+            let hasKey = !settings.openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return EngineTestResult(
+                success: hasKey,
+                title: hasKey
+                    ? L10n.t("OpenAI Whisper API พร้อมใช้งาน", "OpenAI Whisper API Ready")
+                    : L10n.t("ยังไม่ได้ใส่ OpenAI API Key", "OpenAI API Key Required"),
+                detail: hasKey
+                    ? L10n.t("ใช้ OpenAI API Key ที่ตั้งค่าไว้ — รองรับไฟล์ไม่เกิน 25 MB", "Uses your configured OpenAI API Key — supports files up to 25 MB.")
+                    : L10n.t("กรุณากรอก OpenAI API Key ในแท็บ LLM & Connections ก่อนใช้งาน", "Enter your OpenAI API Key in the LLM & Connections tab first."),
+                latencyMs: elapsedMs()
+            )
+
         case .auto:
             let ok = await pingASRServer(baseURL: settings.openThaiASRBaseURL)
             serverReachable = ok

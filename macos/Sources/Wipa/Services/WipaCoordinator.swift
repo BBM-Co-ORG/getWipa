@@ -10,6 +10,8 @@ final class WipaCoordinator: ObservableObject {
     @Published var draftMeetingTitle: String = ""
     @Published var draftMeetingTemplate: SummaryTemplate = .meetingNotes
     @Published var isConfirmingCancelMeeting: Bool = false
+    @Published var isShowingSilenceGuardPrompt: Bool = false
+    @Published var continuousSilenceSeconds: Int = 0
     @Published var activeDictationContext: DictationContextSnapshot = .empty
     @Published var activeDictationTriggerIsHold: Bool = false
     @Published var activeDictationIsHandsFreeLocked: Bool = false
@@ -25,10 +27,12 @@ final class WipaCoordinator: ObservableObject {
 
     @Published var activeStreamingPurpose: AudioRecorderService.RecordingPurpose?
     private var hudDismissTask: Task<Void, Never>?
+    private var silenceGuardTimer: Timer?
     private var activeMeetingSource: MeetingAudioSource = .micAndSystem
     private var oneShotDictationStyleOverride: DictationStyle?
     private var meetingProcessingTasks: [UUID: Task<Void, Never>] = [:]
     @Published var activeProcessingMeetingIDs: Set<UUID> = []
+    @Published var processingStatusByMeeting: [UUID: String] = [:]
     @Published var translatingMeetingIDs: Set<UUID> = []
     @Published var runningActionStartTimes: [UUID: Date] = [:]
 
@@ -565,7 +569,7 @@ final class WipaCoordinator: ObservableObject {
 
     var activeMeetingElapsedTime: TimeInterval {
         if activeMeetingSource == .systemOnly {
-            return systemCapture.elapsedTime
+            return systemCapture.currentElapsedTime()
         }
         return recorder.elapsedTime
     }
@@ -584,14 +588,22 @@ final class WipaCoordinator: ObservableObject {
         return recorder.highlightTimestamps.count
     }
 
+    private var isStartingMeetingRecording = false
+
     func startMeetingRecording(source: MeetingAudioSource = .micAndSystem) async {
-        guard !isMeetingRecordingActive && !recorder.isRecording else { return }
+        guard !isStartingMeetingRecording && !isMeetingRecordingActive && !recorder.isRecording else {
+            WipaLogger.shared.info("Meeting", "Ignored duplicate startMeetingRecording call (starting=\(isStartingMeetingRecording), active=\(isMeetingRecordingActive))")
+            return
+        }
+        isStartingMeetingRecording = true
+        defer { isStartingMeetingRecording = false }
         let sessionID = UUID().uuidString
         let micURL = store.audioURL(for: "meeting-\(sessionID)-mic.m4a")
         let sysURL = store.audioURL(for: "meeting-\(sessionID)-sys.m4a")
 
         activeMeetingSource = source
         isConfirmingCancelMeeting = false
+        MeetingDetectionService.shared.dismissPrompt(rememberCooldown: false)
         systemCapture.clearCapturedSlides()
         WipaLogger.shared.info("Meeting", "Starting meeting recording (source=\(source.rawValue))")
 
@@ -613,6 +625,7 @@ final class WipaCoordinator: ObservableObject {
                 }
             }
             FloatingMeetingBarController.shared.show(minimizeMainWindow: store.settings.autoMinimizeOnMeetingRecord)
+            startSilenceGuardTimer()
             if store.settings.autoCaptureSlidesEnabled {
                 startAutoSlideCaptureIfAuthorized()
             }
@@ -638,6 +651,66 @@ final class WipaCoordinator: ObservableObject {
         } catch {
             WipaLogger.shared.error("Meeting", "Meeting recording start failed: \(error.localizedDescription)")
             errorMessage = error.localizedDescription
+        }
+    }
+
+    func snoozeSilenceGuard() {
+        continuousSilenceSeconds = 0
+        isShowingSilenceGuardPrompt = false
+    }
+
+    private func startSilenceGuardTimer() {
+        stopSilenceGuardTimer()
+        silenceGuardTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.tickSilenceGuard()
+            }
+        }
+    }
+
+    private func stopSilenceGuardTimer() {
+        silenceGuardTimer?.invalidate()
+        silenceGuardTimer = nil
+        continuousSilenceSeconds = 0
+        isShowingSilenceGuardPrompt = false
+    }
+
+    private func tickSilenceGuard() {
+        guard isMeetingRecordingActive, !isMeetingPaused else { return }
+        guard store.settings.enableSilenceGuard else {
+            if isShowingSilenceGuardPrompt {
+                isShowingSilenceGuardPrompt = false
+            }
+            continuousSilenceSeconds = 0
+            return
+        }
+
+        let currentLevel: Float
+        switch activeMeetingSource {
+        case .micOnly:
+            currentLevel = recorder.audioLevel
+        case .systemOnly:
+            currentLevel = systemCapture.audioLevel
+        case .micAndSystem:
+            currentLevel = max(recorder.audioLevel, systemCapture.audioLevel)
+        }
+
+        let silenceThreshold: Float = 0.03
+        if currentLevel < silenceThreshold {
+            continuousSilenceSeconds += 1
+            let thresholdSeconds = max(60, store.settings.silenceGuardMinutes * 60)
+            if continuousSilenceSeconds >= thresholdSeconds && !isShowingSilenceGuardPrompt {
+                isShowingSilenceGuardPrompt = true
+                WipaLogger.shared.info("SilenceGuard", "Sustained silence reached \(continuousSilenceSeconds)s — prompting user on Mini-Bar")
+                if store.settings.enableSoundFeedback {
+                    WipaSoundService.shared.playStart()
+                }
+            }
+        } else {
+            continuousSilenceSeconds = 0
+            if isShowingSilenceGuardPrompt {
+                isShowingSilenceGuardPrompt = false
+            }
         }
     }
 
@@ -751,6 +824,7 @@ final class WipaCoordinator: ObservableObject {
         }
 
         AutoSlideCaptureService.shared.stop()
+        stopSilenceGuardTimer()
         LiveMeetingTranscriptionService.shared.cancel()
         LiveMeetingDigestService.shared.cancel()
         let discardedSlides = systemCapture.capturedSlides
@@ -775,6 +849,7 @@ final class WipaCoordinator: ObservableObject {
 
     func finishMeetingRecording(title: String, template: SummaryTemplate) async {
         AutoSlideCaptureService.shared.stop()
+        stopSilenceGuardTimer()
         systemCapture.cancelLiveOCRQueue()
         let liveSegments = await LiveMeetingTranscriptionService.shared.flushAndStop()
         let liveDigests = LiveMeetingDigestService.shared.stopAndCollectDigests()
@@ -894,25 +969,54 @@ final class WipaCoordinator: ObservableObject {
     }
 
     func runSlideOCR(meetingID: UUID, forceReprocess: Bool = false) async {
+        guard !SlideOCRService.shared.activeOCRMeetingIDs.contains(meetingID) else { return }
         guard let idx = store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
         var slides = store.meetings[idx].slides
         guard !slides.isEmpty else { return }
 
+        let targetIndices = slides.indices.filter { i in
+            forceReprocess || slides[i].ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard !targetIndices.isEmpty else { return }
+
+        SlideOCRService.shared.activeOCRMeetingIDs.insert(meetingID)
         SlideOCRService.shared.isRunningOCR = true
-        defer { SlideOCRService.shared.isRunningOCR = false }
+        SlideOCRService.shared.ocrProgressByMeeting[meetingID] = (completed: 0, total: targetIndices.count)
+        let hadExternalProcessing = activeProcessingMeetingIDs.contains(meetingID)
+        processingStatusByMeeting[meetingID] = L10n.t(
+            "กำลังอ่านข้อความสไลด์ (0/\(targetIndices.count))...",
+            "Running Slide OCR (0/\(targetIndices.count))..."
+        )
+        defer {
+            SlideOCRService.shared.activeOCRMeetingIDs.remove(meetingID)
+            SlideOCRService.shared.ocrProgressByMeeting.removeValue(forKey: meetingID)
+            SlideOCRService.shared.isRunningOCR = !SlideOCRService.shared.activeOCRMeetingIDs.isEmpty
+            if !hadExternalProcessing {
+                processingStatusByMeeting.removeValue(forKey: meetingID)
+            }
+        }
 
         var changed = false
-        for i in slides.indices {
-            if !forceReprocess && !slides[i].ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                continue
-            }
+        for (step, i) in targetIndices.enumerated() {
+            if Task.isCancelled { break }
             let imgURL = store.slideURL(for: slides[i].imageFileName)
             let result = await SlideOCRService.shared.extractText(from: imgURL, settings: store.settings)
-            if !result.text.isEmpty {
+            if Task.isCancelled { break }
+            if !result.text.isEmpty || forceReprocess {
                 slides[i].ocrText = result.text
                 slides[i].ocrEngineUsed = result.engineUsed
                 changed = true
                 WipaLogger.shared.info("SlideOCR", "Extracted \(result.text.count) chars from \(slides[i].imageFileName) via \(result.engineUsed)")
+            }
+            let doneCount = step + 1
+            SlideOCRService.shared.ocrProgressByMeeting[meetingID] = (completed: doneCount, total: targetIndices.count)
+            processingStatusByMeeting[meetingID] = L10n.t(
+                "กำลังอ่านข้อความสไลด์ (\(doneCount)/\(targetIndices.count))...",
+                "Running Slide OCR (\(doneCount)/\(targetIndices.count))..."
+            )
+            if changed && (doneCount % 5 == 0 || doneCount == targetIndices.count),
+               let updatedIdx = store.meetings.firstIndex(where: { $0.id == meetingID }) {
+                store.meetings[updatedIdx].slides = slides
             }
         }
 
@@ -925,6 +1029,7 @@ final class WipaCoordinator: ObservableObject {
         meetingProcessingTasks[meetingID]?.cancel()
         meetingProcessingTasks.removeValue(forKey: meetingID)
         activeProcessingMeetingIDs.remove(meetingID)
+        processingStatusByMeeting.removeValue(forKey: meetingID)
         if let idx = store.meetings.firstIndex(where: { $0.id == meetingID }) {
             store.meetings[idx].isProcessing = false
         }
@@ -943,12 +1048,14 @@ final class WipaCoordinator: ObservableObject {
         meetingProcessingTasks[meetingID]?.cancel()
         store.meetings[index].isProcessing = true
         activeProcessingMeetingIDs.insert(meetingID)
+        processingStatusByMeeting[meetingID] = L10n.t("กำลังเตรียมประมวลผล...", "Preparing meeting processing...")
 
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
                 self.meetingProcessingTasks.removeValue(forKey: meetingID)
                 self.activeProcessingMeetingIDs.remove(meetingID)
+                self.processingStatusByMeeting.removeValue(forKey: meetingID)
             }
 
             // Run Slide OCR before summarizing so slide figures, headings, and tables feed into the summary & Ask Wipa!
@@ -962,6 +1069,36 @@ final class WipaCoordinator: ObservableObject {
             let systemAudioURL = meeting.systemAudioFileName.map { self.store.audioURL(for: $0) }
 
             do {
+                let measuredPreDuration = VoiceIsolationService.shared.audioDuration(of: audioURL)
+                let effectiveDuration = measuredPreDuration > 0 ? measuredPreDuration : meeting.durationSeconds
+                let liveWordCount = meeting.transcript
+                    .map(\.text)
+                    .joined(separator: " ")
+                    .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+                    .count
+
+                // Guard against accidental ultra-short recordings (<5s and <6 words, no slides) wasting full AI summary calls
+                if effectiveDuration < 5.0 && liveWordCount < 6 && meeting.slides.isEmpty && transcriptionMode == .auto && languageOverride == nil {
+                    if let updatedIdx = self.store.meetings.firstIndex(where: { $0.id == meetingID }) {
+                        self.store.meetings[updatedIdx].durationSeconds = effectiveDuration
+                        self.store.meetings[updatedIdx].summary = MeetingSummary(
+                            overview: L10n.t(
+                                "บันทึกสั้นเกินไป (\(String(format: "%.1f", effectiveDuration)) วินาที) จึงข้ามการสรุปด้วย AI อัตโนมัติ คุณสามารถกดสรุปใหม่เองได้หากต้องการ",
+                                "Recording was too short (\(String(format: "%.1f", effectiveDuration))s), so automatic AI summarization was skipped."
+                            ),
+                            keyPoints: [],
+                            decisions: [],
+                            actionItems: [],
+                            mindMap: MindMapNode(title: meeting.title, children: []),
+                            templateUsed: template
+                        )
+                        self.store.meetings[updatedIdx].isProcessing = false
+                        self.store.lastStatusBanner = L10n.t("บันทึกสั้นเกินไป — ข้ามการสรุปด้วย AI", "Short recording — skipped AI summary")
+                        WipaLogger.shared.info("Meeting", "Skipped AI summary for short recording \(meetingID) (duration=\(String(format: "%.1f", effectiveDuration))s, words=\(liveWordCount))")
+                    }
+                    return
+                }
+
                 let canReuseLive = self.store.settings.postMeetingASRReuse == .reuseLiveTranscript
                     && !meeting.transcript.isEmpty
                     && transcriptionMode == .auto
@@ -982,6 +1119,7 @@ final class WipaCoordinator: ObservableObject {
                         settings: self.store.settings,
                         dictionaryContext: self.store.dictionaryPromptContext(),
                         onStatusUpdate: { [weak self] status in
+                            self?.processingStatusByMeeting[meetingID] = status
                             self?.store.lastStatusBanner = status
                         },
                         onTranscriptReady: { [weak self] segments, fullText in
@@ -1006,6 +1144,7 @@ final class WipaCoordinator: ObservableObject {
                         languageOverride: languageOverride,
                         useVoiceIsolation: useVoiceIsolation,
                         onStatusUpdate: { [weak self] status in
+                            self?.processingStatusByMeeting[meetingID] = status
                             self?.store.lastStatusBanner = status
                         },
                         onTranscriptReady: { [weak self] segments, fullText in
@@ -1028,6 +1167,17 @@ final class WipaCoordinator: ObservableObject {
                     self.store.meetings[updatedIdx].fullTranscriptText = self.store.applyDictionary(to: analysis.fullText)
                     self.store.meetings[updatedIdx].translationLanguage = nil
                     self.store.meetings[updatedIdx].summary = analysis.summary
+                    if let suggested = analysis.suggestedTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !suggested.isEmpty {
+                        let currentTitle = self.store.meetings[updatedIdx].title.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let isGenericTitle = currentTitle.isEmpty
+                            || currentTitle.hasPrefix("บันทึกการประชุม")
+                            || currentTitle.hasPrefix("Meeting ")
+                            || currentTitle.hasPrefix("Meeting Recording")
+                        if isGenericTitle {
+                            self.store.meetings[updatedIdx].title = String(suggested.prefix(90))
+                        }
+                    }
                     self.store.meetings[updatedIdx].isProcessing = false
                     self.store.lastStatusBanner = L10n.t("ถอดเสียงและสรุปการประชุมเรียบร้อยแล้ว", "Meeting transcription & summary completed")
                     WipaLogger.shared.info("Meeting", "Completed processing for \(meetingID): \(analysis.segments.count) segments")
@@ -1099,7 +1249,7 @@ final class WipaCoordinator: ObservableObject {
         }
     }
 
-    func askWipa(question: String, meetingID: UUID) async {
+    func askWipa(question: String, meetingID: UUID, includeSlideOCR: Bool = true) async {
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               let index = store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
@@ -1108,7 +1258,12 @@ final class WipaCoordinator: ObservableObject {
         let snapshot = store.meetings[index]
 
         do {
-            let answer = try await ai.askAboutMeeting(question: trimmed, meeting: snapshot, settings: store.settings)
+            let answer = try await ai.askAboutMeeting(
+                question: trimmed,
+                meeting: snapshot,
+                settings: store.settings,
+                includeSlideOCR: includeSlideOCR
+            )
             if let idx = store.meetings.firstIndex(where: { $0.id == meetingID }) {
                 store.meetings[idx].askHistory.append(ChatMessage(role: "assistant", content: answer))
             }
@@ -1116,6 +1271,12 @@ final class WipaCoordinator: ObservableObject {
             if let idx = store.meetings.firstIndex(where: { $0.id == meetingID }) {
                 store.meetings[idx].askHistory.append(ChatMessage(role: "assistant", content: "เกิดข้อผิดพลาด: \(error.localizedDescription)"))
             }
+        }
+    }
+
+    func clearAskHistory(meetingID: UUID) {
+        if let idx = store.meetings.firstIndex(where: { $0.id == meetingID }) {
+            store.meetings[idx].askHistory.removeAll()
         }
     }
 

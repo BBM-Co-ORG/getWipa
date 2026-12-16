@@ -22,37 +22,118 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
 
 enum AIProvider: String, Codable, CaseIterable, Identifiable {
     case onDevice = "on_device"
-    case openThai = "openthai"
+    case agyCLI = "agy_cli"
     case claudeCLI = "claude_cli"
     case codexCLI = "codex_cli"
     case thClawsCLI = "thclaws_cli"
     case gemini = "gemini"
+    case claudeAPI = "claude_api"
     case openAI = "openai"
+    case openAICompatible = "openai_compatible"
+    case anthropicCompatible = "anthropic_compatible"
+    case openThai = "openthai"
 
     var id: String { rawValue }
 
+    /// Providers that are actual LLMs (excludes `.onDevice` which is basic local rule-based fallback, not an LLM)
+    static var llmProviders: [AIProvider] {
+        allCases.filter { $0.isRealLLM }
+    }
+
+    var isRealLLM: Bool {
+        self != .onDevice
+    }
+
     var displayName: String {
         switch self {
-        case .onDevice: return L10n.t("On-Device (Apple Speech — ไม่ต้องใช้ Key)", "On-Device (Apple Speech — No API Key)")
-        case .openThai: return L10n.t("OpenThai 2.0 (Local Ollama / vLLM Server)", "OpenThai 2.0 (Local Ollama / vLLM Server)")
+        case .onDevice: return L10n.t("ไม่ใช้ LLM (พื้นฐานบนเครื่องเท่านั้น)", "Off (Local Basic Only — No LLM)")
+        case .agyCLI: return L10n.t("Antigravity CLI (agy — ใช้สิทธิ์บัญชี Google บนเครื่อง)", "Antigravity CLI (agy — Local Google Auth)")
         case .claudeCLI: return L10n.t("Claude Code CLI (ใช้สิทธิ์ CLI บนเครื่อง)", "Claude Code CLI (Local CLI Auth)")
         case .codexCLI: return L10n.t("Codex CLI (ใช้สิทธิ์ CLI บนเครื่อง)", "Codex CLI (Local CLI Auth)")
         case .thClawsCLI: return L10n.t("thClaws CLI (ใช้สิทธิ์ CLI บนเครื่อง)", "thClaws CLI (Local CLI Auth)")
         case .gemini: return L10n.t("Google Gemini API (แนะนำสำหรับไทย-อังกฤษ)", "Google Gemini API (Recommended Thai-EN)")
-        case .openAI: return "OpenAI API (Whisper + GPT)"
+        case .claudeAPI: return L10n.t("Anthropic Claude API (API Key)", "Anthropic Claude API (API Key)")
+        case .openAI: return "OpenAI API (GPT)"
+        case .openAICompatible: return L10n.t("OpenAI-Compatible API (Custom Base URL)", "OpenAI-Compatible API (Custom Base URL)")
+        case .anthropicCompatible: return L10n.t("Anthropic-Compatible API (Custom Base URL)", "Anthropic-Compatible API (Custom Base URL)")
+        case .openThai: return L10n.t("OpenThai 2.0 (Local Ollama / vLLM Server)", "OpenThai 2.0 (Local Ollama / vLLM Server)")
         }
     }
 
     var shortName: String {
         switch self {
-        case .onDevice: return "Local"
-        case .openThai: return "OpenThai 2.0"
+        case .onDevice: return L10n.t("ไม่ใช้ LLM", "No LLM")
+        case .agyCLI: return "Antigravity CLI"
         case .claudeCLI: return "Claude CLI"
         case .codexCLI: return "Codex CLI"
         case .thClawsCLI: return "thClaws CLI"
-        case .gemini: return "Gemini"
-        case .openAI: return "OpenAI"
+        case .gemini: return "Gemini API"
+        case .claudeAPI: return "Claude API"
+        case .openAI: return "OpenAI API"
+        case .openAICompatible: return "OpenAI-Compat"
+        case .anthropicCompatible: return "Anthropic-Compat"
+        case .openThai: return "OpenThai Local"
         }
+    }
+}
+
+enum AITaskType: String, Codable, CaseIterable, Identifiable {
+    case quickText = "quick_text"
+    case meetingSummary = "meeting_summary"
+    case agent = "agent"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .quickText:
+            return L10n.t("งานข้อความเร็ว (Dictation Polish / Voice Edit / Translate)", "Quick Text (Dictation Polish / Voice Edit / Translate)")
+        case .meetingSummary:
+            return L10n.t("สรุปประชุม & ถามตอบ (Meeting Summary / Ask Wipa)", "Meetings (Summary / Ask Wipa / Transcript Translate)")
+        case .agent:
+            return L10n.t("ผู้ช่วยวิภา (AI Agent / วางแผนคำสั่ง)", "Wipa Assistant (AI Agent / Planning)")
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .quickText:
+            return L10n.t("แนะนำโมเดลเร็วและเบา เช่น gemini-2.5-flash, gemini-4-neon-low, claude-haiku", "Best with fast, low-latency models (e.g. gemini-2.5-flash, gemini-4-neon-low, haiku)")
+        case .meetingSummary:
+            return L10n.t("แนะนำโมเดล context ยาวและสรุปแม่น เช่น agy (gemini-4-neon-medium), claude-sonnet", "Best with strong long-context models (e.g. agy gemini-4-neon-medium, claude-sonnet)")
+        case .agent:
+            return L10n.t("แนะนำโมเดลที่ออก JSON และวางแผนเครื่องมือแม่น เช่น agy, claude, thClaws", "Best with accurate JSON & tool-planning models (e.g. agy, claude, thClaws)")
+        }
+    }
+
+    var allowsOff: Bool {
+        switch self {
+        case .quickText, .meetingSummary: return true
+        case .agent: return false
+        }
+    }
+
+    var allowedProviders: [AIProvider] {
+        allowsOff ? [.onDevice] + AIProvider.llmProviders : AIProvider.llmProviders
+    }
+}
+
+struct TaskAIRoute: Codable, Equatable {
+    var useDefault: Bool = true
+    var provider: AIProvider = .agyCLI
+    var modelOverride: String = ""
+
+    init(useDefault: Bool = true, provider: AIProvider = .agyCLI, modelOverride: String = "") {
+        self.useDefault = useDefault
+        self.provider = provider
+        self.modelOverride = modelOverride
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        useDefault = try c.decodeIfPresent(Bool.self, forKey: .useDefault) ?? true
+        provider = try c.decodeIfPresent(AIProvider.self, forKey: .provider) ?? .agyCLI
+        modelOverride = try c.decodeIfPresent(String.self, forKey: .modelOverride) ?? ""
     }
 }
 
@@ -60,14 +141,18 @@ enum ASREngine: String, Codable, CaseIterable, Identifiable {
     case auto = "auto"
     case openThaiStreaming = "openthai_streaming"
     case appleSpeech = "apple_speech"
+    case geminiAudio = "gemini_audio"
+    case openAIWhisper = "openai_whisper"
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .auto: return L10n.t("อัตโนมัติตามโหมด AI ที่เลือก", "Auto (Prefer OpenThai ASR if ready)")
-        case .openThaiStreaming: return L10n.t("OpenThai 2.0 ASR Streaming (Real-time ไทย)", "OpenThai 2.0 ASR Streaming (Real-time Thai)")
-        case .appleSpeech: return "Apple Speech On-Device"
+        case .auto: return L10n.t("อัตโนมัติ (OpenThai ถ้าพร้อม → Apple Speech)", "Auto (OpenThai if ready → Apple Speech)")
+        case .openThaiStreaming: return L10n.t("OpenThai 2.0 ASR Streaming (ไทยออฟไลน์ + แยกผู้พูด)", "OpenThai 2.0 ASR Streaming (Offline Thai + Diarization)")
+        case .appleSpeech: return L10n.t("Apple Speech On-Device (รองรับไฟล์ยาว อังกฤษ/ไทย)", "Apple Speech On-Device (Long files, EN/TH)")
+        case .geminiAudio: return L10n.t("Gemini Audio API (ไทยปนอังกฤษ/มีเพลง — ไฟล์ < 15 MB)", "Gemini Audio API (Thai/EN/Music — files < 15 MB)")
+        case .openAIWhisper: return L10n.t("OpenAI Whisper API (ไฟล์ < 25 MB)", "OpenAI Whisper API (files < 25 MB)")
         }
     }
 }
@@ -96,14 +181,18 @@ enum SlideOCREngine: String, Codable, CaseIterable, Identifiable {
     case auto = "auto"
     case openThaiOCR = "openthai_ocr"
     case appleVision = "apple_vision"
+    case geminiVision = "gemini_vision"
+    case claudeVision = "claude_vision"
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .auto: return L10n.t("อัตโนมัติ (OpenThai OCR ถ้าพร้อม -> Apple Vision)", "Auto (OpenThai OCR if ready -> Apple Vision)")
-        case .openThaiOCR: return "OpenThai OCR / Typhoon OCR (Ollama / vLLM)"
+        case .auto: return L10n.t("อัตโนมัติ (OpenThai OCR ถ้าพร้อม → Apple Vision)", "Auto (OpenThai OCR if ready → Apple Vision)")
+        case .openThaiOCR: return "OpenThai OCR / Typhoon OCR (Local Ollama / vLLM)"
         case .appleVision: return L10n.t("Apple Vision On-Device (ออฟไลน์ทันที ไม่ต้องลงโมเดล)", "Apple Vision On-Device (Instant Offline)")
+        case .geminiVision: return L10n.t("Gemini Vision API (อ่านตาราง/กราฟแม่น — ใช้ Gemini API Key)", "Gemini Vision API (Tables/Charts — uses Gemini API Key)")
+        case .claudeVision: return L10n.t("Claude Vision API (อ่านตาราง/กราฟแม่น — ใช้ Claude API Key)", "Claude Vision API (Tables/Charts — uses Claude API Key)")
         }
     }
 }
@@ -488,26 +577,36 @@ enum AutoSlideSensitivity: String, Codable, CaseIterable, Identifiable {
     /// Fraction of unmasked grid tiles that must change to trigger a candidate slide change.
     var changedTileRatioThreshold: Double {
         switch self {
-        case .conservative: return 0.24
-        case .balanced: return 0.16
-        case .sensitive: return 0.10
+        case .conservative: return 0.20
+        case .balanced: return 0.12
+        case .sensitive: return 0.07
         }
     }
 
     /// Mean absolute grayscale difference (0...255) per tile to mark a tile as changed.
     var tileMADThreshold: Double {
         switch self {
-        case .conservative: return 16.0
-        case .balanced: return 13.0
-        case .sensitive: return 10.0
+        case .conservative: return 15.0
+        case .balanced: return 12.0
+        case .sensitive: return 9.0
+        }
+    }
+
+    /// Fraction of pixels within a tile with strong ink/text contrast delta (>=24 gray levels)
+    /// that marks the tile as changed even when tile-wide mean brightness barely shifts (e.g. thin whiteboard strokes).
+    var tileStrokePixelRatioThreshold: Double {
+        switch self {
+        case .conservative: return 0.075
+        case .balanced: return 0.045
+        case .sensitive: return 0.025
         }
     }
 
     /// Number of consecutive stable sample ticks before committing a candidate slide.
     var stableTicksRequired: Int {
         switch self {
-        case .conservative: return 2
-        case .balanced: return 1
+        case .conservative: return 3
+        case .balanced: return 2
         case .sensitive: return 1
         }
     }
@@ -517,14 +616,49 @@ struct CapturableWindowOption: Identifiable, Equatable {
     let id: UInt32
     let appName: String
     let title: String
+    let processID: pid_t
+    let bundleIdentifier: String
+    let width: Int
+    let height: Int
+
+    init(
+        id: UInt32,
+        appName: String,
+        title: String,
+        processID: pid_t = 0,
+        bundleIdentifier: String = "",
+        width: Int = 0,
+        height: Int = 0
+    ) {
+        self.id = id
+        self.appName = appName
+        self.title = title
+        self.processID = processID
+        self.bundleIdentifier = bundleIdentifier
+        self.width = width
+        self.height = height
+    }
+
+    var shortTitle: String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == appName {
+            return ""
+        }
+        return trimmed.count > 44 ? String(trimmed.prefix(44)) + "…" : trimmed
+    }
 
     var displayLabel: String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty || trimmed == appName {
             return appName
         }
-        let shortTitle = trimmed.count > 40 ? String(trimmed.prefix(40)) + "…" : trimmed
-        return "\(appName) — \(shortTitle)"
+        let short = trimmed.count > 40 ? String(trimmed.prefix(40)) + "…" : trimmed
+        return "\(appName) — \(short)"
+    }
+
+    var sizeLabel: String {
+        guard width > 0, height > 0 else { return "" }
+        return "\(width)×\(height)"
     }
 }
 
@@ -637,13 +771,26 @@ struct AppSettings: Codable, Equatable {
     var claudeCLIModel: String = ""
     var codexCLIPath: String = ""
     var codexCLIModel: String = ""
+    var agyCLIPath: String = ""
+    var agyCLIModel: String = ""
     var thClawsCLIPath: String = ""
     var thClawsCLIModel: String = "opencode-go/deepseek-v4.1-flash"
     var thClawsWorkspacePath: String = ""
     var geminiAPIKey: String = ""
     var geminiModel: String = "gemini-2.5-flash"
+    var claudeAPIKey: String = ""
+    var claudeAPIModel: String = "claude-sonnet-4-5"
     var openAIAPIKey: String = ""
     var openAIModel: String = "gpt-4o-mini"
+    var openAICompatBaseURL: String = ""
+    var openAICompatAPIKey: String = ""
+    var openAICompatModel: String = ""
+    var anthropicCompatBaseURL: String = ""
+    var anthropicCompatAPIKey: String = ""
+    var anthropicCompatModel: String = ""
+    var quickTextRoute: TaskAIRoute = TaskAIRoute()
+    var meetingSummaryRoute: TaskAIRoute = TaskAIRoute()
+    var agentRoute: TaskAIRoute = TaskAIRoute()
     var language: SpeechLanguage = .auto
     var dictationStyle: DictationStyle = .autoContext
     var dictationPolishSpeed: DictationPolishSpeed = .fast
@@ -661,6 +808,10 @@ struct AppSettings: Codable, Equatable {
     var toolboxRecentToolIDs: [String] = []
     var toolboxLibraryIsGrid: Bool = false
     var taskGroups: [String] = []
+    var enableAutoMeetingDetection: Bool = true
+    var enableSilenceGuard: Bool = true
+    var silenceGuardMinutes: Int = 5
+    var ignoredMeetingApps: [String] = []
 
     enum CodingKeys: String, CodingKey {
         case appLanguage, appearance, glassFinish, dictationHotkey, agentHotkey, slideCaptureHotkey, holdToTalkKey, enableDoubleTapHandsFree
@@ -670,11 +821,15 @@ struct AppSettings: Codable, Equatable {
         case enableSpeakerDiarization, diarizationExpectedSpeakers, enableVoiceprintMatching, voiceprintMatchThreshold, voiceIsolationForMeetings, saveMeetingAudio
         case openThaiLLMBaseURL, openThaiLLMModel, openThaiLLMAPIKey
         case slideOCREngine, openThaiOCRBaseURL, openThaiOCRModel, openThaiOCRAPIKey
-        case claudeCLIPath, claudeCLIModel, codexCLIPath, codexCLIModel, thClawsCLIPath, thClawsCLIModel, thClawsWorkspacePath
-        case geminiAPIKey, geminiModel, openAIAPIKey, openAIModel
+        case claudeCLIPath, claudeCLIModel, codexCLIPath, codexCLIModel, agyCLIPath, agyCLIModel, thClawsCLIPath, thClawsCLIModel, thClawsWorkspacePath
+        case geminiAPIKey, geminiModel, claudeAPIKey, claudeAPIModel, openAIAPIKey, openAIModel
+        case openAICompatBaseURL, openAICompatAPIKey, openAICompatModel
+        case anthropicCompatBaseURL, anthropicCompatAPIKey, anthropicCompatModel
+        case quickTextRoute, meetingSummaryRoute, agentRoute
         case language, dictationStyle, dictationPolishSpeed, enableContextAwareness, enableVoiceCommandMode, autoPasteEnabled, preserveClipboardOnAutoPaste, enableSoundFeedback, enableVoiceAutoSubmit, showFloatingHUD
         case webhookURL, workspaceNotesPath, defaultShortcutName
         case toolboxPinnedToolIDs, toolboxRecentToolIDs, toolboxLibraryIsGrid, taskGroups
+        case enableAutoMeetingDetection, enableSilenceGuard, silenceGuardMinutes, ignoredMeetingApps
     }
 
     init() {}
@@ -720,13 +875,26 @@ struct AppSettings: Codable, Equatable {
         claudeCLIModel = try c.decodeIfPresent(String.self, forKey: .claudeCLIModel) ?? ""
         codexCLIPath = try c.decodeIfPresent(String.self, forKey: .codexCLIPath) ?? ""
         codexCLIModel = try c.decodeIfPresent(String.self, forKey: .codexCLIModel) ?? ""
+        agyCLIPath = try c.decodeIfPresent(String.self, forKey: .agyCLIPath) ?? ""
+        agyCLIModel = try c.decodeIfPresent(String.self, forKey: .agyCLIModel) ?? ""
         thClawsCLIPath = try c.decodeIfPresent(String.self, forKey: .thClawsCLIPath) ?? ""
         thClawsCLIModel = try c.decodeIfPresent(String.self, forKey: .thClawsCLIModel) ?? "opencode-go/deepseek-v4.1-flash"
         thClawsWorkspacePath = try c.decodeIfPresent(String.self, forKey: .thClawsWorkspacePath) ?? ""
         geminiAPIKey = try c.decodeIfPresent(String.self, forKey: .geminiAPIKey) ?? ""
         geminiModel = try c.decodeIfPresent(String.self, forKey: .geminiModel) ?? "gemini-2.5-flash"
+        claudeAPIKey = try c.decodeIfPresent(String.self, forKey: .claudeAPIKey) ?? ""
+        claudeAPIModel = try c.decodeIfPresent(String.self, forKey: .claudeAPIModel) ?? "claude-sonnet-4-5"
         openAIAPIKey = try c.decodeIfPresent(String.self, forKey: .openAIAPIKey) ?? ""
         openAIModel = try c.decodeIfPresent(String.self, forKey: .openAIModel) ?? "gpt-4o-mini"
+        openAICompatBaseURL = try c.decodeIfPresent(String.self, forKey: .openAICompatBaseURL) ?? ""
+        openAICompatAPIKey = try c.decodeIfPresent(String.self, forKey: .openAICompatAPIKey) ?? ""
+        openAICompatModel = try c.decodeIfPresent(String.self, forKey: .openAICompatModel) ?? ""
+        anthropicCompatBaseURL = try c.decodeIfPresent(String.self, forKey: .anthropicCompatBaseURL) ?? ""
+        anthropicCompatAPIKey = try c.decodeIfPresent(String.self, forKey: .anthropicCompatAPIKey) ?? ""
+        anthropicCompatModel = try c.decodeIfPresent(String.self, forKey: .anthropicCompatModel) ?? ""
+        quickTextRoute = try c.decodeIfPresent(TaskAIRoute.self, forKey: .quickTextRoute) ?? TaskAIRoute()
+        meetingSummaryRoute = try c.decodeIfPresent(TaskAIRoute.self, forKey: .meetingSummaryRoute) ?? TaskAIRoute()
+        agentRoute = try c.decodeIfPresent(TaskAIRoute.self, forKey: .agentRoute) ?? TaskAIRoute()
         language = try c.decodeIfPresent(SpeechLanguage.self, forKey: .language) ?? .auto
         dictationStyle = try c.decodeIfPresent(DictationStyle.self, forKey: .dictationStyle) ?? .autoContext
         dictationPolishSpeed = try c.decodeIfPresent(DictationPolishSpeed.self, forKey: .dictationPolishSpeed) ?? .fast
@@ -744,6 +912,59 @@ struct AppSettings: Codable, Equatable {
         toolboxRecentToolIDs = try c.decodeIfPresent([String].self, forKey: .toolboxRecentToolIDs) ?? []
         toolboxLibraryIsGrid = try c.decodeIfPresent(Bool.self, forKey: .toolboxLibraryIsGrid) ?? false
         taskGroups = try c.decodeIfPresent([String].self, forKey: .taskGroups) ?? []
+        enableAutoMeetingDetection = try c.decodeIfPresent(Bool.self, forKey: .enableAutoMeetingDetection) ?? true
+        enableSilenceGuard = try c.decodeIfPresent(Bool.self, forKey: .enableSilenceGuard) ?? true
+        silenceGuardMinutes = max(1, try c.decodeIfPresent(Int.self, forKey: .silenceGuardMinutes) ?? 5)
+        ignoredMeetingApps = try c.decodeIfPresent([String].self, forKey: .ignoredMeetingApps) ?? []
+    }
+
+    func route(for task: AITaskType) -> TaskAIRoute {
+        switch task {
+        case .quickText: return quickTextRoute
+        case .meetingSummary: return meetingSummaryRoute
+        case .agent: return agentRoute
+        }
+    }
+
+    func defaultModel(for targetProvider: AIProvider) -> String {
+        switch targetProvider {
+        case .onDevice: return ""
+        case .agyCLI: return agyCLIModel
+        case .claudeCLI: return claudeCLIModel
+        case .codexCLI: return codexCLIModel
+        case .thClawsCLI: return thClawsCLIModel
+        case .gemini: return geminiModel
+        case .claudeAPI: return claudeAPIModel
+        case .openAI: return openAIModel
+        case .openAICompatible: return openAICompatModel
+        case .anthropicCompatible: return anthropicCompatModel
+        case .openThai: return openThaiLLMModel
+        }
+    }
+
+    /// Returns a copy of AppSettings resolved for a specific AI task (applying per-task provider & model override when enabled).
+    func settings(for task: AITaskType) -> AppSettings {
+        let r = route(for: task)
+        guard !r.useDefault else { return self }
+        var copy = self
+        copy.provider = r.provider
+        let overrideModel = r.modelOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !overrideModel.isEmpty {
+            switch r.provider {
+            case .onDevice: break
+            case .agyCLI: copy.agyCLIModel = overrideModel
+            case .claudeCLI: copy.claudeCLIModel = overrideModel
+            case .codexCLI: copy.codexCLIModel = overrideModel
+            case .thClawsCLI: copy.thClawsCLIModel = overrideModel
+            case .gemini: copy.geminiModel = overrideModel
+            case .claudeAPI: copy.claudeAPIModel = overrideModel
+            case .openAI: copy.openAIModel = overrideModel
+            case .openAICompatible: copy.openAICompatModel = overrideModel
+            case .anthropicCompatible: copy.anthropicCompatModel = overrideModel
+            case .openThai: copy.openThaiLLMModel = overrideModel
+            }
+        }
+        return copy
     }
 }
 

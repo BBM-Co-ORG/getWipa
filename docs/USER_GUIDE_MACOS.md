@@ -2,7 +2,7 @@
 
 # Wipa — Complete User Guide (English)
 
-**Wipa** (`v0.4.0-preview.1`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and an 18-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
+**Wipa** (`v0.4.0-preview.2`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and an 18-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
 
 ---
 
@@ -104,16 +104,18 @@ open build/Wipa.app
 - **Live Slide OCR & Rolling Block Digest Copilot:** While the meeting is in progress, Wipa runs local-first VAD live transcription with diarization alignment, extracts text from captured slides in real time, and generates rolling block digest summaries so you can catch up mid-call.
 
 ### Automatic Unique Slide Capture, 3-Mode Capture & Pluggable Slide OCR
-- **Automatic Unique Slide Capture:** Automatically detects and captures unique slides during screen sharing with dynamic PiP/timer masking and time-synced replay.
-- **Manual 3-Mode Capture (`⌥S`):** Press **`⌥S`** from any app (or click the arrow next to `Slide`):
+- **Automatic Unique Slide Capture:** Automatically detects and captures unique slides during screen sharing with dynamic PiP/timer masking, perceptual-hash (`dHash`) revisit deduplication, and time-synced replay. In **Selected Window** mode, auto-capture waits until you pick a target window (ignoring unrelated system popups) and labels captures in your active app language.
+- **Manual 3-Mode Capture (`⌥S`) & Floating Window Picker:** Press **`⌥S`** from any app (or click the arrow next to `Slide` on the Floating Mini-Bar to open the anchored **Slide Window Picker**):
   1. **Full Screen (Hide Wipa)** — instant 1-click capture with Wipa's windows hidden automatically
   2. **Selected Window** — target a specific app window (e.g., Chrome, Zoom, Keynote)
   3. **Drag to Crop Region** — interactive crosshair selection (muted shutter sound, `Esc` to cancel)
 - Each capture pops a **Live Thumbnail Preview Toast** right beneath the mini-bar with quick Preview and Undo/Delete buttons.
-- Captured slides are automatically OCR'd (or re-processed anytime via **Slide OCR** in the Slides tab) using **OpenThai OCR / Typhoon OCR** or offline **Apple Vision On-Device**, feeding slide text and numbers into the meeting summary, search bar, and **Ask Wipa**.
+- Captured slides are automatically OCR'd (or re-processed anytime via **Slide OCR** in the Slides tab) using **OpenThai OCR / Typhoon OCR**, **Gemini Vision**, **Claude Vision**, or offline **Apple Vision On-Device**, feeding slide text and numbers into the meeting summary, search bar, and **Ask Wipa**.
 
 ### Post-Meeting Intelligence & Audio Playback Tools
-- **Offline Speaker Diarization & Voiceprint Profiles:** Separates `Speaker 1, 2, 3...` locally using Pyannote 3.0 + TitaNet, and recognizes recurring teammates automatically across meetings using **Offline Voiceprint Profiles** (`⌘4` > Voiceprints).
+- **Non-Blocking Background Processing & Live Progress Banner:** When summarizing or re-transcribing a long meeting, Wipa runs in the background and shows a compact top status banner with real-time progress (`Slide OCR X/Y`, transcription chunks, diarization, summarization) and a Stop button — so you can keep browsing existing Summary, Transcript, Slides, Mind Map, and Ask Wipa tabs without losing screen access.
+- **Zero Double-Billing Live Reuse & Optional Audio Retention:** Reuses your live transcript with offline local diarization alignment (`reuse_live_transcript`) to avoid duplicate ASR work, and lets you choose whether to keep or auto-discard meeting audio files after processing.
+- **Offline Speaker Diarization & Voiceprint Profiles:** Separates `Speaker 1, 2, 3...` locally using Pyannote 3.0 + TitaNet, and recognizes recurring teammates automatically across meetings using **Offline Voiceprint Profiles** (`⌘4` > Voiceprints). If the local sidecar is offline when a recording ends, Wipa logs a warning in `wipa.log` and shows a status notice while continuing straight to summarization.
 - **1-Click Speaker Rename:** Click any speaker badge (`Speaker 1 ✎`) to rename across the entire transcript and summary at once.
 - **Audio & Transcript Tools:** Includes **Voice Isolation**, **Audio Track Switcher** (Mic / System / Mix), **Re-transcribe**, **Translate**, **Click-to-Seek** timestamps (`▶ 00:45`) synced with playback and slides, and **Chunked Map-Reduce Summarization** for long multi-hour meetings.
 - **1-Click Export (`Export ▾` or `⌘⇧E`):**
@@ -157,7 +159,7 @@ Click the **Wipa icon in the macOS Menu Bar** to open the **Wipa Toolbox** — 1
 
 Open **Settings (`⌘,`)** to access 6 sticky tabs:
 1. **General:** Language, Appearance, Liquid Glass finish, and Readiness overview.
-2. **AI & Models:** Sub-tabs for **LLM**, **ASR**, and **Slide OCR** with a safe **Draft → Test → Save / Revert** flow and **Live Model Discovery** for Gemini API, OpenAI API, Claude CLI, and Codex CLI.
+2. **AI & Models:** Sub-tabs for **LLM** (including **Per-Task AI Routing** for Quick Text, Meeting Summary, and Assistant across Antigravity CLI, Claude CLI, Codex CLI, Gemini API, Claude API, OpenAI API, OpenAI/Anthropic-Compatible APIs, and Local OpenThai 2.0), **ASR**, and **Slide OCR** (OpenThai/Typhoon OCR, Gemini Vision, Claude Vision, Apple Vision) with a safe **Draft → Test → Save / Revert** flow and **Live Model Discovery**.
 3. **Library (`⌘4`):** Consolidated hub for **Personal Dictionary**, **Voice Snippets**, and **Voiceprint Profiles**.
 4. **Permissions & Hotkeys:** macOS permission checks and global shortcut customization.
 5. **Integrations:** Workspace notes folder, macOS Shortcuts, and Webhook endpoints.
@@ -176,7 +178,7 @@ All external model weights live outside `Wipa.app` in `~/Library/Application Sup
 
 ### 6.2 Slide OCR (OpenThai OCR / Typhoon OCR / Apple Vision)
 Configure in **Settings (`⌘,`) > AI & Models > Slide OCR**:
-- **Auto (Recommended):** Uses OpenThai OCR / Typhoon OCR when your local Ollama / `llama-server` / vLLM endpoint is running, and seamlessly falls back to **Apple Vision On-Device** when offline.
+- **Auto (Recommended):** Uses OpenThai OCR / Typhoon OCR when your local Ollama / `llama-server` / vLLM endpoint is running, and seamlessly falls back to **Apple Vision On-Device** when offline (with automatic CPU `.accurate` retry and language-corrected `Apple Vision (Fast)` fallback badge if macOS Vision `.accurate` fails).
 - Compatible OpenAI-style Vision OCR models:
   - `iapp/openthai2.0-ocr-markdown` / `iapp/openthai2.1-ocr-markdown`
   - `scb10x/typhoon-ocr-7b` / `typhoon-ai/typhoon-ocr1.5-2b`

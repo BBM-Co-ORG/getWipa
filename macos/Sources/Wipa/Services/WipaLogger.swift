@@ -20,6 +20,8 @@ final class WipaLogger: ObservableObject {
         self.logFileURL = logsDir.appendingPathComponent("wipa.log")
 
         let df = DateFormatter()
+        df.calendar = Calendar(identifier: .gregorian)
+        df.locale = Locale(identifier: "en_US_POSIX")
         df.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
         self.dateFormatter = df
 

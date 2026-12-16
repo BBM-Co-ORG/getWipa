@@ -39,8 +39,14 @@ final class WipaReadinessService {
 
     // MARK: - Shared Primitive Checks
 
+    func aiConfigIssue(for task: AITaskType? = nil) -> String? {
+        let base = WipaStore.shared.settings
+        let resolved = task.map { base.settings(for: $0) } ?? base
+        return AIService.shared.configurationIssue(settings: resolved)
+    }
+
     var aiConfigIssue: String? {
-        AIService.shared.configurationIssue(settings: WipaStore.shared.settings)
+        aiConfigIssue(for: nil)
     }
 
     private var speechOrASRReadiness: ToolReadiness {
@@ -66,12 +72,30 @@ final class WipaReadinessService {
                     )
                 )
             }
+        case .geminiAudio:
+            if settings.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return ToolReadiness(
+                    kind: .needsConfig,
+                    reason: L10n.t(
+                        "เลือก Gemini Audio API เป็นตัวถอดเสียง แต่ยังไม่ได้ใส่ Gemini API Key ในหน้าตั้งค่า",
+                        "Gemini Audio API is selected for ASR, but no Gemini API Key is set in Settings."
+                    )
+                )
+            }
+        case .openAIWhisper:
+            if settings.openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return ToolReadiness(
+                    kind: .needsConfig,
+                    reason: L10n.t(
+                        "เลือก OpenAI Whisper API เป็นตัวถอดเสียง แต่ยังไม่ได้ใส่ OpenAI API Key ในหน้าตั้งค่า",
+                        "OpenAI Whisper API is selected for ASR, but no OpenAI API Key is set in Settings."
+                    )
+                )
+            }
         case .auto:
-            // Auto prefers OpenThai ASR when reachable, otherwise falls back to Apple Speech or Cloud Whisper/Gemini
             let openThaiOK = OpenThaiStreamingService.shared.serverReachable
             let appleOK = SpeechService.shared.authorizationStatus == .authorized
-            let cloudAudioProvider = settings.provider == .gemini || settings.provider == .openAI
-            if !openThaiOK && !appleOK && !cloudAudioProvider {
+            if !openThaiOK && !appleOK {
                 return ToolReadiness(
                     kind: .needsPermission,
                     reason: L10n.t(
@@ -111,17 +135,17 @@ final class WipaReadinessService {
     }
 
     private var requiresExternalLLMReadiness: ToolReadiness {
-        let settings = WipaStore.shared.settings
-        if settings.provider == .onDevice {
+        let resolved = WipaStore.shared.settings.settings(for: .quickText)
+        if resolved.provider == .onDevice {
             return ToolReadiness(
                 kind: .needsConfig,
                 reason: L10n.t(
-                    "ฟีเจอร์นี้ต้องเลือก AI Provider (เช่น Claude CLI, Codex CLI, Gemini, OpenAI หรือ OpenThai LLM) ในหน้าตั้งค่า",
-                    "This tool requires an AI Provider (Claude CLI, Codex CLI, Gemini, OpenAI, or OpenThai LLM) in Settings."
+                    "ฟีเจอร์นี้ต้องเลือก AI Provider (เช่น Antigravity CLI, Claude CLI, Gemini, Claude API หรือ OpenAI) ในหน้าตั้งค่า",
+                    "This tool requires an LLM Provider (Antigravity CLI, Claude CLI, Gemini, Claude API, or OpenAI) in Settings."
                 )
             )
         }
-        if let issue = aiConfigIssue {
+        if let issue = AIService.shared.configurationIssue(settings: resolved) {
             return ToolReadiness(kind: .needsConfig, reason: issue)
         }
         return .ready
@@ -130,7 +154,7 @@ final class WipaReadinessService {
     // MARK: - Main Window Section Readiness
 
     var dictationReadiness: ToolReadiness {
-        if let issue = aiConfigIssue {
+        if let issue = aiConfigIssue(for: .quickText) {
             return ToolReadiness(kind: .needsConfig, reason: issue)
         }
         let mic = microphoneReadiness
@@ -141,7 +165,7 @@ final class WipaReadinessService {
     }
 
     func meetingRecordReadiness(for source: MeetingAudioSource) -> ToolReadiness {
-        if let issue = aiConfigIssue {
+        if let issue = aiConfigIssue(for: .meetingSummary) {
             return ToolReadiness(kind: .needsConfig, reason: issue)
         }
         if source != .systemOnly {
@@ -155,8 +179,35 @@ final class WipaReadinessService {
         return .ready
     }
 
+    var meetingLLMReadiness: ToolReadiness {
+        let resolved = WipaStore.shared.settings.settings(for: .meetingSummary)
+        if resolved.provider == .onDevice {
+            return ToolReadiness(
+                kind: .needsConfig,
+                reason: L10n.t(
+                    "ฟีเจอร์นี้ต้องตั้งค่า LLM สำหรับ Meetings (เช่น Antigravity CLI, Gemini API หรือ Claude API) ในหน้าตั้งค่า > AI & Models",
+                    "This feature requires an LLM configured for Meetings (e.g. Antigravity CLI, Gemini API, or Claude API) in Settings > AI & Models."
+                )
+            )
+        }
+        if let issue = AIService.shared.configurationIssue(settings: resolved) {
+            return ToolReadiness(kind: .needsConfig, reason: issue)
+        }
+        return .ready
+    }
+
     var agentTextReadiness: ToolReadiness {
-        if let issue = aiConfigIssue {
+        let resolved = WipaStore.shared.settings.settings(for: .agent)
+        if resolved.provider == .onDevice {
+            return ToolReadiness(
+                kind: .needsConfig,
+                reason: L10n.t(
+                    "ผู้ช่วยวิภา (Wipa Assistant) ต้องตั้งค่า LLM Provider ในหน้าตั้งค่า > AI & Models (ตอนนี้อยู่ในโหมด Off)",
+                    "Wipa Assistant requires an LLM Provider in Settings > AI & Models (currently set to Off)."
+                )
+            )
+        }
+        if let issue = AIService.shared.configurationIssue(settings: resolved) {
             return ToolReadiness(kind: .needsConfig, reason: issue)
         }
         return .ready
@@ -174,6 +225,9 @@ final class WipaReadinessService {
 
     var settingsHasAttentionItems: Bool {
         aiConfigIssue != nil
+            || aiConfigIssue(for: .quickText) != nil
+            || aiConfigIssue(for: .meetingSummary) != nil
+            || aiConfigIssue(for: .agent) != nil
             || !AudioRecorderService.shared.microphoneAuthorized
             || !SystemMeetingCaptureService.shared.isScreenCaptureAuthorized
             || (WipaStore.shared.settings.asrEngine == .openThaiStreaming && !OpenThaiStreamingService.shared.serverReachable)
@@ -234,6 +288,24 @@ final class WipaReadinessService {
                     reason: L10n.t(
                         "เลือก OpenThai OCR แต่เซิร์ฟเวอร์ยังไม่พร้อม — เปิด Ollama/vLLM หรือสลับเป็น Auto / Apple Vision ในหน้าตั้งค่า",
                         "OpenThai OCR is selected, but the server is offline — start Ollama/vLLM or switch to Auto / Apple Vision in Settings."
+                    )
+                )
+            }
+            if settings.slideOCREngine == .geminiVision && settings.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return ToolReadiness(
+                    kind: .needsConfig,
+                    reason: L10n.t(
+                        "เลือก Gemini Vision OCR แต่ยังไม่ได้ใส่ Gemini API Key ในหน้าตั้งค่า",
+                        "Gemini Vision OCR is selected, but no Gemini API Key is set in Settings."
+                    )
+                )
+            }
+            if settings.slideOCREngine == .claudeVision && settings.claudeAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return ToolReadiness(
+                    kind: .needsConfig,
+                    reason: L10n.t(
+                        "เลือก Claude Vision OCR แต่ยังไม่ได้ใส่ Claude API Key ในหน้าตั้งค่า",
+                        "Claude Vision OCR is selected, but no Claude API Key is set in Settings."
                     )
                 )
             }

@@ -8,7 +8,7 @@
 
 ---
 
-## ความสามารถหลัก (v0.4.0-preview.1)
+## ความสามารถหลัก (v0.4.0-preview.2)
 
 ### 1. พิมพ์เสียงทันที (Quick Dictate — `⌥ ขวา` กดค้าง / `⌥D`)
 - **Hold-to-Talk & Hands-Free Lock:** กด `⌥ ขวา` (หรือ `Fn` / `⌘ ขวา` / `⌃ ขวา`) ค้างไว้แล้วพูด ปล่อยมือปุ๊บวางข้อความทันที หรือแตะ 2 ทีเพื่อล็อกโหมดแฮนด์ฟรี และกด `Esc` ยกเลิกได้ตลอดเวลา
@@ -21,8 +21,8 @@
 - **อัดเสียงไร้บอท 3 โหมด:** `ไมค์+ในเครื่อง`, `ในเครื่อง` (System Audio ผ่าน `ScreenCaptureKit`), และ `ไมค์` (ใช้ได้แม้ใส่หูฟัง)
 - **Auto Meeting Detection & Silence Guard:** ตรวจจับการประชุมอัตโนมัติ (Zoom, Google Meet, Microsoft Teams, Slack Huddle, FaceTime, Discord) ผ่าน `CoreAudio` + หน้าต่างแอปเพื่อถามก่อนเริ่มอัด และเตือนเบาๆ บนแถบลอยเมื่อเงียบต่อเนื่อง (`3 / 5 / 10 นาที`) ป้องกันลืมกดหยุดอัด
 - **Floating Meeting Mini-Bar:** ย่อหน้าต่างใหญ่หลบอัตโนมัติเหลือแถบลอย Liquid Glass พร้อมปุ่มย่อ/ขยาย Toggle, พัก/ต่อ, ไฮไลต์ (`⌘⇧H`), ยกเลิกพร้อมยืนยัน และหยุดสรุป
-- **เก็บสไลด์ 3 โหมด (`⌥S`) + Slide OCR:** เลือกเก็บ **ทั้งหน้าจอ (ซ่อน Wipa)**, **เฉพาะหน้าต่างที่เลือก**, หรือ **ลากครอบกรอบสไลด์** พร้อมพรีวิวภาพจริงเด้งยืนยันทันที และอ่านข้อความบนสไลด์ด้วย **OpenThai OCR / Typhoon OCR** หรือ **Apple Vision On-Device** ส่งเข้าสรุป ค้นหา และ `Ask Wipa`
-- **Local Speaker Diarization + Speaker Rename + Click-to-Seek:** แยกผู้พูดจากโทนเสียงจริงออฟไลน์ (Pyannote 3.0 + TitaNet), คลิกเปลี่ยนชื่อผู้พูดครั้งเดียวอัปเดตทั้งเทปและสรุป, คลิกปุ่มเวลาเพื่อกระโดดไฟล์เสียงไปฟังทันที
+- **เก็บสไลด์ 3 โหมด (`⌥S`), Floating Window Picker & Slide OCR:** เลือกเก็บ **ทั้งหน้าจอ (ซ่อน Wipa)**, **เฉพาะหน้าต่างที่เลือก** (พร้อมหน้าต่างเลือกเป้าลอยติด Mini-Bar), หรือ **ลากครอบกรอบสไลด์** พร้อมพรีวิวภาพจริงและตัดสไลด์ซ้ำด้วย `dHash` อ่านข้อความบนสไลด์ด้วย **OpenThai OCR / Typhoon OCR**, **Gemini Vision**, **Claude Vision** หรือ **Apple Vision On-Device** ส่งเข้าสรุป ค้นหา และ `Ask Wipa`
+- **Local Speaker Diarization, Reprocess แบบไม่บล็อกจอ & Click-to-Seek:** แยกผู้พูดจากโทนเสียงจริงออฟไลน์ (Pyannote 3.0 + TitaNet), คลิกเปลี่ยนชื่อผู้พูดครั้งเดียวอัปเดตทั้งเทปและสรุป, ประมวลผลใหม่ในพื้นหลังพร้อมแถบสถานะด้านบนโดยยังเปิดอ่านเทป/สไลด์/สรุปเดิมได้ตลอด และคลิกปุ่มเวลาเพื่อกระโดดไฟล์เสียงไปฟังทันที
 - **ส่งออก 1 คลิก (`⌘⇧E`):** คัดลอกสำหรับ LINE/Slack, ส่งออก Markdown พร้อมรูปสไลด์ลง `~/Documents/WipaNotes`, และสร้างร่างอีเมล Follow-up ใน Apple Mail
 
 ### 3. ผู้ช่วยวิภา (Wipa Assistant — `⌥A`)
@@ -32,8 +32,8 @@
 
 ## เครื่องยนต์เสียงและ AI ที่รองรับ
 - **ถอดเสียง & แยกผู้พูด (ASR + Diarization):** OpenThai 2.0 ASR Streaming (WebSocket `/v1/live` + Pyannote/TitaNet Diarization `/v1/transcribe_diarized`), Apple Speech On-Device (รองรับไฟล์ยาวอัตโนมัติ), Gemini Multimodal, OpenAI Whisper
-- **อ่านข้อความบนสไลด์ (Slide OCR):** OpenThai OCR (`iapp/openthai2.0-ocr-markdown`, `2.1`), Typhoon OCR (`scb10x/typhoon-ocr-7b`, `1.5-2b`) ผ่าน Ollama / llama.cpp / vLLM และ Apple Vision On-Device ออฟไลน์
-- **ประมวลผล/เกลาคำ/สรุป (LLM):** Claude Code CLI (`claude -p`), Codex CLI (`codex exec`), OpenThai 2.0 (Ollama / vLLM), Google Gemini API, OpenAI API และโหมด On-Device ออฟไลน์
+- **อ่านข้อความบนสไลด์ (Slide OCR):** OpenThai OCR (`iapp/openthai2.0-ocr-markdown`, `2.1`), Typhoon OCR (`scb10x/typhoon-ocr-7b`, `1.5-2b`) ผ่าน Ollama / llama.cpp / vLLM, **Gemini Vision**, **Claude Vision** และ **Apple Vision On-Device** ออฟไลน์
+- **ประมวลผล/เกลาคำ/สรุป (LLM & Per-Task Routing):** เลือกโมเดลแยกอิสระสำหรับ **Quick Text**, **สรุปประชุม**, และ **ผู้ช่วยวิภา** รองรับ **Antigravity CLI (`agy`)**, **Claude Code CLI (`claude -p`)**, **Codex CLI (`codex exec`)**, **OpenThai 2.0 (Ollama / vLLM)**, **Google Gemini API**, **Anthropic Claude API**, **OpenAI API**, **OpenAI/Anthropic-Compatible API** และโหมด **On-Device** ออฟไลน์
 
 ---
 
@@ -41,7 +41,7 @@
 
 | แพลตฟอร์ม | สถานะ | ดาวน์โหลด |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon, macOS 14+) | **เปิดให้ทดลองแล้ว (`v0.4.0-preview.1`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
+| **macOS** (Apple Silicon, macOS 14+) | **เปิดให้ทดลองแล้ว (`v0.4.0-preview.2`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
 | **Windows / Android / iOS** | อยู่ในแผนพัฒนา | เร็วๆ นี้ |
 
 ### วิธีติดตั้งบน macOS

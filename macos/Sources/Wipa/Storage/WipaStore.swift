@@ -29,6 +29,13 @@ final class WipaStore: ObservableObject {
                     doubleTapEnabled: settings.enableDoubleTapHandsFree
                 )
             }
+            if oldValue.enableAutoMeetingDetection != settings.enableAutoMeetingDetection {
+                if settings.enableAutoMeetingDetection {
+                    MeetingDetectionService.shared.startMonitoring()
+                } else {
+                    MeetingDetectionService.shared.stopMonitoring()
+                }
+            }
         }
     }
     @Published var dictations: [DictationEntry] = [] {

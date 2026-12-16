@@ -38,6 +38,8 @@ struct MeetingsView: View {
     @State private var retranscribeLanguage: SpeechLanguage = .auto
     @State private var retranscribeVoiceIsolation: Bool = false
     @State private var manuallySelectedSlideID: UUID? = nil
+    @State private var showSlidePickerPopover: Bool = false
+    @AppStorage("wipa.askIncludeSlideOCR") private var askIncludeSlideOCR: Bool = true
 
     enum PlaybackTrackChoice: String, CaseIterable, Identifiable {
         case mix = "mix"
@@ -537,92 +539,22 @@ struct MeetingsView: View {
                         "Capture slide (\(store.settings.slideCaptureMode.displayName)) • Press \(store.settings.slideCaptureHotkey.symbolLabel) from any app"
                     ))
 
-                    Menu {
-                        Section(L10n.t("เก็บสไลด์อัตโนมัติ (เฉพาะหน้าไม่ซ้ำ)", "Auto-Capture Unique Slides")) {
-                            Button {
-                                coordinator.toggleAutoSlideCaptureDuringMeeting()
-                            } label: {
-                                if store.settings.autoCaptureSlidesEnabled {
-                                    Label(L10n.t("เปิดเก็บสไลด์อัตโนมัติ", "Auto Slide Enabled"), systemImage: "checkmark.circle.fill")
-                                } else {
-                                    Label(L10n.t("เปิดเก็บสไลด์อัตโนมัติ", "Enable Auto Slide"), systemImage: "sparkles")
-                                }
-                            }
-
-                            Menu(L10n.t("ความไวตรวจจับ: \(store.settings.autoSlideSensitivity.shortName)", "Sensitivity: \(store.settings.autoSlideSensitivity.shortName)")) {
-                                ForEach(AutoSlideSensitivity.allCases) { sens in
-                                    Button {
-                                        store.settings.autoSlideSensitivity = sens
-                                    } label: {
-                                        if store.settings.autoSlideSensitivity == sens {
-                                            Label(sens.displayName, systemImage: "checkmark")
-                                        } else {
-                                            Text(sens.displayName)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Divider()
-
-                        Section(L10n.t("โหมดเก็บสไลด์ (\(store.settings.slideCaptureHotkey.symbolLabel))", "Slide Capture Mode (\(store.settings.slideCaptureHotkey.symbolLabel))")) {
-                            ForEach(SlideCaptureMode.allCases) { mode in
-                                Button {
-                                    store.settings.slideCaptureMode = mode
-                                    if mode == .selectedWindow {
-                                        Task { await systemCapture.refreshAvailableWindows() }
-                                    }
-                                } label: {
-                                    if store.settings.slideCaptureMode == mode {
-                                        Label(mode.displayName, systemImage: "checkmark")
-                                    } else {
-                                        Label(mode.displayName, systemImage: mode.icon)
-                                    }
-                                }
-                            }
-                        }
-
-                        Divider()
-
-                        Menu(L10n.t("เลือกหน้าต่างเป้าหมาย", "Select Target Window")) {
-                            Button(L10n.t("รีเฟรชรายการหน้าต่าง", "Refresh Window List")) {
-                                Task { await systemCapture.refreshAvailableWindows() }
-                            }
-                            Divider()
-                            if systemCapture.availableWindows.isEmpty {
-                                Text(L10n.t("ไม่พบหน้าต่างอื่น (กดรีเฟรช)", "No other windows found (click Refresh)"))
-                            } else {
-                                ForEach(systemCapture.availableWindows) { win in
-                                    Button {
-                                        systemCapture.selectWindow(win)
-                                        store.settings.slideCaptureMode = .selectedWindow
-                                    } label: {
-                                        if systemCapture.selectedWindowID == win.id {
-                                            Label(win.displayLabel, systemImage: "checkmark")
-                                        } else {
-                                            Text(win.displayLabel)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Divider()
-
-                        Button {
-                            Task { await coordinator.captureMeetingSlide(overrideMode: .cropRegion) }
-                        } label: {
-                            Label(L10n.t("ลากครอบสไลด์ทันที", "Drag to Crop Slide Now"), systemImage: "crop")
-                        }
+                    Button {
+                        showSlidePickerPopover.toggle()
                     } label: {
-                        Image(systemName: "chevron.down")
+                        Image(systemName: showSlidePickerPopover ? "chevron.up" : "chevron.down")
                             .font(.system(size: 10, weight: .semibold))
                     }
-                    .menuStyle(.borderedButton)
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
                     .frame(width: 26)
-                    .help(L10n.t("เลือกวิธีเก็บสไลด์", "Choose slide capture mode"))
+                    .help(L10n.t("เลือกวิธีเก็บสไลด์และหน้าต่างเป้าหมาย", "Choose slide capture mode & target window"))
+                    .popover(isPresented: $showSlidePickerPopover, arrowEdge: .bottom) {
+                        SlideCapturePopoverContent(
+                            isDarkFloatingStyle: false,
+                            onDismiss: { showSlidePickerPopover = false }
+                        )
+                    }
                 }
 
                 // Active slide mode hint + Live Auto Slide status + Live captured slides thumbnail strip
@@ -1386,58 +1318,83 @@ struct MeetingsView: View {
 
                 if meeting.isProcessing {
                     let isActivelyRunning = coordinator.activeProcessingMeetingIDs.contains(meeting.id)
-                    VStack(spacing: 14) {
-                        ProgressView()
-                            .scaleEffect(1.2)
-                        Text(L10n.t("กำลังถอดเสียง แยกผู้พูด สร้างสรุปและ Mind Map...", "Transcribing, diarizing speakers, summarizing & generating Mind Map..."))
-                            .font(.headline)
-                            .multilineTextAlignment(.center)
-                        Text(L10n.t(
-                            "โหมด AI: \(AIService.shared.effectiveProvider(settings: store.settings).displayName)",
-                            "AI Engine: \(AIService.shared.effectiveProvider(settings: store.settings).displayName)"
-                        ))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        if !isActivelyRunning {
-                            Text(L10n.t("รายการนี้ค้างจากรอบก่อนหน้า — กดยกเลิกหรือเริ่มสรุปใหม่ได้เลย", "This task was interrupted in a previous session — cancel or retry below."))
-                                .font(.caption)
+                    let liveStatus = coordinator.processingStatusByMeeting[meeting.id]
+                        ?? L10n.t("กำลังถอดเสียง แยกผู้พูด สร้างสรุปและ Mind Map...", "Transcribing, diarizing speakers & summarizing...")
+                    let engineName = AIService.shared.effectiveProvider(settings: store.settings).displayName
+
+                    HStack(spacing: 12) {
+                        if isActivelyRunning {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundStyle(WipaTheme.agentInk)
                         }
-                        HStack(spacing: 10) {
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(liveStatus)
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(2)
+                            Text(
+                                isActivelyRunning
+                                    ? L10n.t(
+                                        "กำลังประมวลผลในพื้นหลัง (\(engineName)) — เปิดอ่านเทป สไลด์ และสรุปเดิมได้ระหว่างรอ",
+                                        "Running in background (\(engineName)) — you can keep browsing transcript, slides & previous summary"
+                                    )
+                                    : L10n.t(
+                                        "รายการนี้ค้างจากรอบก่อนหน้า — กดหยุดหรือลองสรุปใหม่ได้เลย",
+                                        "This task was interrupted in a previous session — stop or retry"
+                                    )
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        HStack(spacing: 8) {
                             Button(role: .destructive) {
                                 coordinator.cancelMeetingProcessing(meetingID: meeting.id)
                             } label: {
-                                Label(L10n.t("หยุดการประมวลผล", "Stop Processing"), systemImage: "xmark.circle")
+                                Label(L10n.t("หยุด", "Stop"), systemImage: "xmark.circle")
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
 
-                            Button {
-                                Task { await coordinator.processMeeting(meetingID: meeting.id, template: coordinator.draftMeetingTemplate) }
-                            } label: {
-                                Label(L10n.t("ลองสรุปใหม่", "Retry Now"), systemImage: "arrow.clockwise")
+                            if !isActivelyRunning {
+                                Button {
+                                    Task { await coordinator.processMeeting(meetingID: meeting.id, template: meeting.summary?.templateUsed ?? coordinator.draftMeetingTemplate) }
+                                } label: {
+                                    Label(L10n.t("ลองสรุปใหม่", "Retry"), systemImage: "arrow.clockwise")
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(WipaTheme.prismCobalt)
+                                .controlSize(.small)
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(WipaTheme.prismCobalt)
-                            .controlSize(.small)
                         }
-                        .padding(.top, 4)
                     }
-                    .padding(24)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    switch detailTab {
-                    case .summary:
-                        summaryTabView(meeting)
-                    case .transcript:
-                        transcriptTabView(meeting)
-                    case .slides:
-                        slidesTabView(meeting)
-                    case .mindMap:
-                        mindMapTabView(meeting)
-                    case .ask:
-                        askWipaTabView(meeting)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(
+                        (isActivelyRunning ? WipaTheme.prismCobalt : WipaTheme.agentInk).opacity(0.08)
+                    )
+                    .overlay(alignment: .bottom) {
+                        Divider()
                     }
+                }
+
+                switch detailTab {
+                case .summary:
+                    summaryTabView(meeting)
+                case .transcript:
+                    transcriptTabView(meeting)
+                case .slides:
+                    slidesTabView(meeting)
+                case .mindMap:
+                    mindMapTabView(meeting)
+                case .ask:
+                    askWipaTabView(meeting)
                 }
             }
         } else {
@@ -1889,6 +1846,7 @@ struct MeetingsView: View {
                             Spacer()
 
                             // Translate menu
+                            let translateReadiness = WipaReadinessService.shared.meetingLLMReadiness
                             Menu {
                                 Button {
                                     Task { await coordinator.translateMeetingTranscript(meetingID: meeting.id, targetLanguageCode: "th") }
@@ -1927,8 +1885,9 @@ struct MeetingsView: View {
                             .menuStyle(.borderedButton)
                             .controlSize(.small)
                             .fixedSize()
-                            .disabled(meeting.transcript.isEmpty || isTranslating)
-                            .help(L10n.t("แปลคำถอดเสียงเป็นภาษาไทยหรืออังกฤษ (เลือกดูเทียบ 2 ภาษาได้)", "Translate transcript to Thai or English"))
+                            .disabled(meeting.transcript.isEmpty || isTranslating || !translateReadiness.isReady)
+                            .opacity(translateReadiness.isReady ? 1.0 : 0.5)
+                            .help(translateReadiness.reason ?? L10n.t("แปลคำถอดเสียงเป็นภาษาไทยหรืออังกฤษ (เลือกดูเทียบ 2 ภาษาได้)", "Translate transcript to Thai or English"))
 
                             // Re-transcribe & Pre-process popover button
                             Button {
@@ -2618,21 +2577,31 @@ struct MeetingsView: View {
                             )
                         }
                         Spacer()
+                        let isThisMeetingRunningOCR = slideOCR.isRunningOCR(for: meeting.id)
+                        let ocrProgress = slideOCR.ocrProgressByMeeting[meeting.id]
                         Button {
                             Task { await coordinator.runSlideOCR(meetingID: meeting.id, forceReprocess: true) }
                         } label: {
                             HStack(spacing: 5) {
-                                if slideOCR.isRunningOCR {
+                                if isThisMeetingRunningOCR {
                                     ProgressView().controlSize(.mini)
                                 } else {
                                     Image(systemName: "text.viewfinder")
                                 }
-                                Text(slideOCR.isRunningOCR ? L10n.t("กำลังอ่าน OCR...", "Running OCR...") : L10n.t("อ่านข้อความสไลด์ (OCR)", "Run Slide OCR"))
+                                if isThisMeetingRunningOCR {
+                                    if let p = ocrProgress, p.total > 0 {
+                                        Text(L10n.t("กำลังอ่าน OCR (\(p.completed)/\(p.total))...", "Running OCR (\(p.completed)/\(p.total))..."))
+                                    } else {
+                                        Text(L10n.t("กำลังอ่าน OCR...", "Running OCR..."))
+                                    }
+                                } else {
+                                    Text(L10n.t("อ่านข้อความสไลด์ (OCR)", "Run Slide OCR"))
+                                }
                             }
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .disabled(slideOCR.isRunningOCR)
+                        .disabled(isThisMeetingRunningOCR)
                     }
 
                     let columns = [GridItem(.adaptive(minimum: 290), spacing: 16)]
@@ -2775,11 +2744,32 @@ struct MeetingsView: View {
     }
 
     private func askWipaTabView(_ meeting: MeetingRecording) -> some View {
+        let askReadiness = WipaReadinessService.shared.meetingLLMReadiness
         let quickPrompts: [String] = L10n.isEnglish
             ? ["Summarize action items", "What decisions were made?", "Draft follow-up email"]
             : ["สรุปสิ่งที่ต้องทำต่อ", "มีการตัดสินใจอะไรบ้าง", "ร่างอีเมลสรุปประชุม"]
 
         return VStack(spacing: 0) {
+            if !askReadiness.isReady, let reason = askReadiness.reason {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(reason)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(L10n.t("ไปหน้าตั้งค่า", "Open Settings")) {
+                        store.openSettings(tab: .aiModels)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                }
+                .padding(10)
+                .background(Color.orange.opacity(0.1))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding([.horizontal, .top], 16)
+            }
+
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if meeting.askHistory.isEmpty {
@@ -2792,10 +2782,12 @@ struct MeetingsView: View {
                             HStack {
                                 ForEach(quickPrompts, id: \.self) { prompt in
                                     Button(prompt) {
-                                        Task { await coordinator.askWipa(question: prompt, meetingID: meeting.id) }
+                                        Task { await coordinator.askWipa(question: prompt, meetingID: meeting.id, includeSlideOCR: askIncludeSlideOCR) }
                                     }
                                     .buttonStyle(.bordered)
                                     .controlSize(.small)
+                                    .disabled(!askReadiness.isReady)
+                                    .opacity(askReadiness.isReady ? 1.0 : 0.5)
                                 }
                             }
                         }
@@ -2819,25 +2811,99 @@ struct MeetingsView: View {
 
             Divider()
 
-            HStack(spacing: 10) {
-                TextField(L10n.t("ถามอะไรก็ได้เกี่ยวกับการประชุมนี้...", "Ask anything about this meeting..."), text: $askInput)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { sendAsk(meetingID: meeting.id) }
+            VStack(spacing: 8) {
+                let slidesWithOCR = meeting.slides.filter { !$0.ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+                HStack(spacing: 8) {
+                    Text(L10n.t("ข้อมูลที่ส่งให้ AI:", "Context:"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
 
-                Button(L10n.t("ถาม", "Ask")) {
-                    sendAsk(meetingID: meeting.id)
+                    Label(L10n.t("คำถอดเสียง", "Transcript"), systemImage: "waveform")
+                        .font(.system(size: 11, weight: .medium))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(Color.accentColor.opacity(0.12))
+                        .foregroundStyle(Color.accentColor)
+                        .clipShape(Capsule())
+
+                    Button {
+                        askIncludeSlideOCR.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: askIncludeSlideOCR ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 10.5))
+                            Text(
+                                slidesWithOCR > 0
+                                    ? L10n.t("รวม OCR สไลด์ (\(slidesWithOCR))", "Include Slide OCR (\(slidesWithOCR))")
+                                    : L10n.t("รวม OCR สไลด์", "Include Slide OCR")
+                            )
+                            .font(.system(size: 11, weight: .medium))
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            askIncludeSlideOCR && slidesWithOCR > 0
+                                ? Color.purple.opacity(0.16)
+                                : Color.primary.opacity(0.06)
+                        )
+                        .foregroundStyle(
+                            askIncludeSlideOCR && slidesWithOCR > 0
+                                ? Color.purple
+                                : Color.secondary
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(
+                                    askIncludeSlideOCR && slidesWithOCR > 0 ? Color.purple.opacity(0.45) : Color.clear,
+                                    lineWidth: 0.8
+                                )
+                        )
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(slidesWithOCR == 0)
+                    .opacity(slidesWithOCR == 0 ? 0.5 : 1.0)
+                    .help(L10n.t("เลือกว่าจะส่งข้อความ OCR จากสไลด์เข้าไปช่วยตอบด้วยหรือไม่ (ปิดเพื่อถามเฉพาะจากเสียงและสรุป)", "Toggle whether to include Slide OCR text in Ask Wipa context (turn off to ask from transcript & summary only)"))
+
+                    Spacer()
+
+                    if !meeting.askHistory.isEmpty {
+                        Button {
+                            coordinator.clearAskHistory(meetingID: meeting.id)
+                        } label: {
+                            Label(L10n.t("ล้างแชต", "Clear Chat"), systemImage: "trash")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(askInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                HStack(spacing: 10) {
+                    TextField(L10n.t("ถามอะไรก็ได้เกี่ยวกับการประชุมนี้...", "Ask anything about this meeting..."), text: $askInput)
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(!askReadiness.isReady)
+                        .onSubmit {
+                            if askReadiness.isReady { sendAsk(meetingID: meeting.id) }
+                        }
+
+                    Button(L10n.t("ถาม", "Ask")) {
+                        sendAsk(meetingID: meeting.id)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!askReadiness.isReady || askInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .opacity(askReadiness.isReady ? 1.0 : 0.5)
+                }
             }
-            .padding(14)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
         }
     }
 
     private func sendAsk(meetingID: UUID) {
         let q = askInput
         askInput = ""
-        Task { await coordinator.askWipa(question: q, meetingID: meetingID) }
+        Task { await coordinator.askWipa(question: q, meetingID: meetingID, includeSlideOCR: askIncludeSlideOCR) }
     }
 
     private func sectionCard<Content: View>(title: String, icon: String, tint: Color, @ViewBuilder content: () -> Content) -> some View {

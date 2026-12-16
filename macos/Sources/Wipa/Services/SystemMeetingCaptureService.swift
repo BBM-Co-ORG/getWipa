@@ -10,9 +10,20 @@ private final class SystemAudioWriterOutput: NSObject, SCStreamOutput {
     private let audioInput: AVAssetWriterInput
     private var hasStartedSession = false
     private(set) var sampleCount = 0
-    var isPaused = false
+    var isPaused = false {
+        didSet {
+            if isPaused && !pcmBatch.isEmpty {
+                let batch = pcmBatch
+                pcmBatch.removeAll(keepingCapacity: true)
+                onPCMMono16k?(batch)
+            }
+        }
+    }
     var onAudioLevel: ((Float) -> Void)?
     var onPCMMono16k: (([Float]) -> Void)?
+    private var lastLevelDispatchTime: CFAbsoluteTime = 0
+    private var pcmBatch: [Float] = []
+    private let pcmBatchTargetSamples = 2400 // ~150ms at 16kHz to avoid ~100+ MainActor hops/sec
 
     init(outputURL: URL) throws {
         if FileManager.default.fileExists(atPath: outputURL.path) {
@@ -39,10 +50,19 @@ private final class SystemAudioWriterOutput: NSObject, SCStreamOutput {
               CMSampleBufferIsValid(sampleBuffer) else { return }
 
         if let level = Self.computeRMSLevel(from: sampleBuffer) {
-            onAudioLevel?(level)
+            let now = CFAbsoluteTimeGetCurrent()
+            if now - lastLevelDispatchTime >= 0.10 {
+                lastLevelDispatchTime = now
+                onAudioLevel?(level)
+            }
         }
         if let onPCMMono16k, let mono16k = Self.extractMono16k(from: sampleBuffer) {
-            onPCMMono16k(mono16k)
+            pcmBatch.append(contentsOf: mono16k)
+            if pcmBatch.count >= pcmBatchTargetSamples {
+                let batch = pcmBatch
+                pcmBatch.removeAll(keepingCapacity: true)
+                onPCMMono16k(batch)
+            }
         }
 
         if !hasStartedSession {
@@ -167,6 +187,11 @@ private final class SystemAudioWriterOutput: NSObject, SCStreamOutput {
     }
 
     func finish() async -> Bool {
+        if !pcmBatch.isEmpty {
+            let batch = pcmBatch
+            pcmBatch.removeAll(keepingCapacity: false)
+            onPCMMono16k?(batch)
+        }
         guard hasStartedSession, assetWriter.status == .writing else {
             assetWriter.cancelWriting()
             return false
@@ -209,6 +234,9 @@ final class SystemMeetingCaptureService: ObservableObject {
     private var outputHandler: SystemAudioWriterOutput?
     private var currentSystemAudioURL: URL?
     private var meterTimer: Timer?
+    private var captureStartedAt: Date?
+    private var accumulatedElapsed: TimeInterval = 0
+    private var activityToken: NSObjectProtocol?
     private var slidePreviewDismissTask: Task<Void, Never>?
     private var liveOCRQueue: [UUID] = []
     private var liveOCRTask: Task<Void, Never>?
@@ -286,6 +314,8 @@ final class SystemMeetingCaptureService: ObservableObject {
         self.currentSystemAudioURL = outputURL
         self.isCapturingSystemAudio = true
         self.isPaused = false
+        self.accumulatedElapsed = 0
+        self.captureStartedAt = Date()
         self.elapsedTime = 0
         self.audioLevel = 0.08
         self.latestLevel = 0.08
@@ -294,30 +324,48 @@ final class SystemMeetingCaptureService: ObservableObject {
         self.capturedSlides = []
         self.slideTimeline = []
         self.lastCaptureError = nil
+        self.activityToken = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep],
+            reason: "Wipa live meeting system audio and slide capture"
+        )
 
         startMeterTimer()
     }
 
+    /// Wall-clock accurate elapsed recording duration (immune to App Nap / timer throttling).
+    func currentElapsedTime() -> TimeInterval {
+        guard isCapturingSystemAudio else { return elapsedTime }
+        if isPaused { return accumulatedElapsed }
+        guard let startedAt = captureStartedAt else { return accumulatedElapsed }
+        return accumulatedElapsed + max(0, Date().timeIntervalSince(startedAt))
+    }
+
     func setPaused(_ paused: Bool) {
-        isPaused = paused
-        outputHandler?.isPaused = paused
+        guard paused != isPaused else { return }
         if paused {
+            accumulatedElapsed = currentElapsedTime()
+            captureStartedAt = nil
+            elapsedTime = accumulatedElapsed
             audioLevel = 0.06
             latestLevel = 0.06
+        } else if isCapturingSystemAudio {
+            captureStartedAt = Date()
         }
+        isPaused = paused
+        outputHandler?.isPaused = paused
     }
 
     func addHighlight() {
         guard isCapturingSystemAudio else { return }
-        highlightTimestamps.append(elapsedTime)
+        highlightTimestamps.append(currentElapsedTime())
     }
 
     private func startMeterTimer() {
         meterTimer?.invalidate()
-        meterTimer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
+        meterTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.isCapturingSystemAudio, !self.isPaused else { return }
-                self.elapsedTime += 0.06
+                self.elapsedTime = self.currentElapsedTime()
                 self.audioLevel = self.latestLevel
                 var updated = self.waveformSamples
                 if updated.count >= 36 { updated.removeFirst() }
@@ -333,7 +381,7 @@ final class SystemMeetingCaptureService: ObservableObject {
             return nil
         }
 
-        let duration = elapsedTime
+        let duration = currentElapsedTime()
         let highlights = highlightTimestamps
         try? await scStream.stopCapture()
         let wroteAudio = await writer.finish()
@@ -360,6 +408,12 @@ final class SystemMeetingCaptureService: ObservableObject {
     private func resetState() {
         meterTimer?.invalidate()
         meterTimer = nil
+        if let token = activityToken {
+            ProcessInfo.processInfo.endActivity(token)
+            activityToken = nil
+        }
+        captureStartedAt = nil
+        accumulatedElapsed = 0
         stream = nil
         outputHandler = nil
         currentSystemAudioURL = nil
@@ -380,22 +434,62 @@ final class SystemMeetingCaptureService: ObservableObject {
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
             let ownPID = ProcessInfo.processInfo.processIdentifier
             let ignoredApps: Set<String> = [
-                "Window Server", "Dock", "Control Center", "Notification Center",
+                "Window Server", "WindowManager", "Dock", "Control Center", "Notification Center",
                 "SystemUIServer", "Wallpaper", "Spotlight", "UniversalControl"
             ]
 
-            let options: [CapturableWindowOption] = content.windows.compactMap { win in
+            let rawOptions: [CapturableWindowOption] = content.windows.compactMap { win in
                 guard let app = win.owningApplication else { return nil }
                 guard app.processID != ownPID else { return nil }
                 let appName = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !appName.isEmpty, !ignoredApps.contains(appName) else { return nil }
                 guard win.isOnScreen, win.frame.width >= 200, win.frame.height >= 120 else { return nil }
                 let title = (win.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                return CapturableWindowOption(id: win.windowID, appName: appName, title: title)
+                return CapturableWindowOption(
+                    id: win.windowID,
+                    appName: appName,
+                    title: title,
+                    processID: app.processID,
+                    bundleIdentifier: app.bundleIdentifier,
+                    width: Int(win.frame.width.rounded()),
+                    height: Int(win.frame.height.rounded())
+                )
             }
+
+            let selectedID = selectedWindowID
+            let prioritizedApps: Set<String> = [
+                "zoom.us", "Zoom", "Google Chrome", "Safari", "Arc", "Microsoft Edge",
+                "Firefox", "Brave Browser", "Opera", "Vivaldi", "Chromium",
+                "Microsoft Teams", "Microsoft Teams (work or school)", "Slack", "Webex",
+                "Discord", "Keynote", "Microsoft PowerPoint", "Preview", "Figma", "Miro",
+                "Notion", "Canva", "Adobe Acrobat", "Google Meet"
+            ]
+            let deprioritizedApps: Set<String> = [
+                "Finder", "System Settings", "System Preferences"
+            ]
+
+            func windowPriority(_ opt: CapturableWindowOption) -> Int {
+                if let selectedID, opt.id == selectedID { return 0 }
+                if prioritizedApps.contains(opt.appName) { return 1 }
+                let lowerTitle = opt.title.lowercased()
+                if lowerTitle.contains("zoom") || lowerTitle.contains("meet") || lowerTitle.contains("slide") || lowerTitle.contains("presentation") {
+                    return 1
+                }
+                if deprioritizedApps.contains(opt.appName) { return 3 }
+                return 2
+            }
+
+            // Preserve original front-to-back order within each priority tier
+            let options = rawOptions.enumerated().sorted { lhs, rhs in
+                let lp = windowPriority(lhs.element)
+                let rp = windowPriority(rhs.element)
+                if lp != rp { return lp < rp }
+                return lhs.offset < rhs.offset
+            }.map(\.element)
+
             availableWindows = options
 
-            if let selectedID = selectedWindowID {
+            if let selectedID {
                 if let match = options.first(where: { $0.id == selectedID }) {
                     selectedWindowLabel = match.displayLabel
                 } else {
@@ -411,6 +505,22 @@ final class SystemMeetingCaptureService: ObservableObject {
     func selectWindow(_ option: CapturableWindowOption?) {
         selectedWindowID = option?.id
         selectedWindowLabel = option?.displayLabel ?? ""
+    }
+
+    func selectWindow(id: UInt32, appName: String, title: String, processID: pid_t = 0, bundleIdentifier: String = "", width: Int = 0, height: Int = 0) {
+        let option = CapturableWindowOption(
+            id: id,
+            appName: appName,
+            title: title,
+            processID: processID,
+            bundleIdentifier: bundleIdentifier,
+            width: width,
+            height: height
+        )
+        selectWindow(option)
+        if !availableWindows.contains(where: { $0.id == id }) {
+            availableWindows.insert(option, at: 0)
+        }
     }
 
     func showSlidePreview(_ snapshot: MeetingSlideSnapshot, durationSeconds: Double = 4.0) {
@@ -522,7 +632,7 @@ final class SystemMeetingCaptureService: ObservableObject {
             let snapshot = MeetingSlideSnapshot(
                 timestamp: timestamp,
                 imageFileName: fileName,
-                caption: "สไลด์ \(formatTime(timestamp)) • ลากครอบ"
+                caption: "\(L10n.t("สไลด์", "Slide")) \(formatTime(timestamp)) • \(L10n.t("ลากครอบ", "Crop"))"
             )
             capturedSlides.append(snapshot)
             slideTimeline.append(SlideTimelineEvent(timestamp: timestamp, slideID: snapshot.id))
@@ -560,11 +670,12 @@ final class SystemMeetingCaptureService: ObservableObject {
                 // Fallback to first sensible non-Wipa on-screen window
                 return content.windows.first(where: { win in
                     guard let app = win.owningApplication, app.processID != ownPID else { return false }
-                    let name = app.applicationName
-                    return win.isOnScreen
+                    let name = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return !name.isEmpty
+                        && win.isOnScreen
                         && win.frame.width >= 200
                         && win.frame.height >= 120
-                        && !["Window Server", "Dock", "Control Center", "Notification Center", "Wallpaper"].contains(name)
+                        && !["Window Server", "WindowManager", "Dock", "Control Center", "Notification Center", "SystemUIServer", "Wallpaper", "Spotlight", "UniversalControl"].contains(name)
                 })
             }()
 
@@ -610,7 +721,7 @@ final class SystemMeetingCaptureService: ObservableObject {
         let snapshot = MeetingSlideSnapshot(
             timestamp: timestamp,
             imageFileName: fileName,
-            caption: "สไลด์ \(formatTime(timestamp)) • \(captionSuffix)"
+            caption: "\(L10n.t("สไลด์", "Slide")) \(formatTime(timestamp)) • \(captionSuffix)"
         )
         capturedSlides.append(snapshot)
         slideTimeline.append(SlideTimelineEvent(timestamp: timestamp, slideID: snapshot.id))
@@ -630,13 +741,14 @@ final class SystemMeetingCaptureService: ObservableObject {
             guard let (filter, rawW, rawH, _) = resolveCaptureTarget(
                 content: content,
                 mode: mode,
-                windowID: windowID
+                windowID: windowID,
+                allowFallbackToFrontmostWindow: false
             ) else {
                 return nil
             }
             let config = SCStreamConfiguration()
             config.showsCursor = false
-            let scale = min(1.0, 320.0 / max(rawW, rawH))
+            let scale = min(1.0, 384.0 / max(rawW, rawH))
             config.width = max(64, Int(rawW * scale))
             config.height = max(36, Int(rawH * scale))
             return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
@@ -662,7 +774,8 @@ final class SystemMeetingCaptureService: ObservableObject {
             guard let (filter, rawW, rawH, captionSuffix) = resolveCaptureTarget(
                 content: content,
                 mode: mode,
-                windowID: windowID
+                windowID: windowID,
+                allowFallbackToFrontmostWindow: false
             ) else {
                 return nil
             }
@@ -685,7 +798,7 @@ final class SystemMeetingCaptureService: ObservableObject {
             let snapshot = MeetingSlideSnapshot(
                 timestamp: timestamp,
                 imageFileName: fileName,
-                caption: "อัตโนมัติ \(formatTime(timestamp)) • \(captionSuffix)",
+                caption: "\(L10n.t("อัตโนมัติ", "Auto")) \(formatTime(timestamp)) • \(captionSuffix)",
                 isAutoCaptured: true,
                 perceptualHash: perceptualHash
             )
@@ -708,7 +821,8 @@ final class SystemMeetingCaptureService: ObservableObject {
     private func resolveCaptureTarget(
         content: SCShareableContent,
         mode: SlideCaptureMode,
-        windowID: UInt32?
+        windowID: UInt32?,
+        allowFallbackToFrontmostWindow: Bool = true
     ) -> (filter: SCContentFilter, rawW: Double, rawH: Double, captionSuffix: String)? {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let scale = Double(NSScreen.main?.backingScaleFactor ?? 2.0)
@@ -719,13 +833,20 @@ final class SystemMeetingCaptureService: ObservableObject {
                 if let targetID, let exact = content.windows.first(where: { $0.windowID == targetID }) {
                     return exact
                 }
+                guard allowFallbackToFrontmostWindow else { return nil }
                 return content.windows.first(where: { win in
                     guard let app = win.owningApplication, app.processID != ownPID else { return false }
-                    let name = app.applicationName
-                    return win.isOnScreen
+                    let name = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return !name.isEmpty
+                        && win.isOnScreen
                         && win.frame.width >= 200
                         && win.frame.height >= 120
-                        && !["Window Server", "Dock", "Control Center", "Notification Center", "Wallpaper"].contains(name)
+                        && ![
+                            "Window Server", "WindowManager", "Dock", "Control Center",
+                            "Notification Center", "SystemUIServer", "Wallpaper", "Spotlight",
+                            "UniversalControl", "storeuid", "UserNotificationCenter",
+                            "CoreServicesUIAgent", "AppSSOAgent", "SecurityAgent"
+                        ].contains(name)
                 })
             }()
 
@@ -733,7 +854,7 @@ final class SystemMeetingCaptureService: ObservableObject {
             let filter = SCContentFilter(desktopIndependentWindow: targetWindow)
             let rawW = max(320.0, Double(targetWindow.frame.width) * scale)
             let rawH = max(200.0, Double(targetWindow.frame.height) * scale)
-            let appName = targetWindow.owningApplication?.applicationName ?? "หน้าต่าง"
+            let appName = targetWindow.owningApplication?.applicationName ?? L10n.t("หน้าต่าง", "Window")
             return (filter, rawW, rawH, appName)
         } else {
             guard let display = content.displays.first else { return nil }
@@ -741,7 +862,7 @@ final class SystemMeetingCaptureService: ObservableObject {
             let filter = SCContentFilter(display: display, excludingApplications: wipaApps, exceptingWindows: [])
             let rawW = Double(display.width) * scale
             let rawH = Double(display.height) * scale
-            return (filter, rawW, rawH, "ทั้งหน้าจอ")
+            return (filter, rawW, rawH, L10n.t("ทั้งหน้าจอ", "Full Screen"))
         }
     }
 

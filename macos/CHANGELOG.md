@@ -4,10 +4,27 @@
 
 ## [Unreleased]
 
+## [0.4.0-preview.2] - 2026-12-16
+
 ### Added
 - **Auto Meeting Detection & Silence Guard:**
   - Dual-signal meeting detection using `CoreAudio` (`kAudioDevicePropertyDeviceIsRunningSomewhere`) + active conferencing app / browser window matching (Zoom, Google Meet, Microsoft Teams, Slack Huddle, FaceTime, Discord, Webex, LINE) with a non-activating Liquid Glass toast prompt, 4-second debounce, session cooldown, and per-app ignore list.
   - Configurable **Silence Guard** (`3 / 5 / 10 min`) that monitors live audio RMS during active recordings and surfaces an inline amber prompt on the Floating Meeting Mini-Bar to stop & summarize or snooze.
+- **Per-Task AI Provider Routing & Expanded LLM / Vision OCR Backends:**
+  - Configure independent AI provider & model overrides per workflow (**Quick Text**, **Meeting Summary**, and **Wipa Assistant / Agent**).
+  - Added **Antigravity CLI (`agy`)**, **Anthropic Claude API**, **OpenAI-Compatible API** (custom Base URL), **Anthropic-Compatible API** (custom Base URL), and **OpenThai 2.0 Local (Ollama / vLLM)** providers.
+  - Added **Gemini Vision** and **Claude Vision** as pluggable Slide OCR engines alongside **OpenThai OCR / Typhoon OCR** and offline **Apple Vision On-Device**.
+- **Floating Slide Window Picker & Post-Meeting Controls:**
+  - Added an anchored Slide Window Picker panel on the Floating Meeting Mini-Bar to switch slide capture mode or target window mid-call without opening the main window.
+  - Added **Live Transcript Reuse** (`reuse_live_transcript` + local diarization alignment for zero double-billing) and optional **Save Meeting Audio** retention control.
+
+### Fixed
+- **Non-Blocking Meeting Reprocess Banner & Live Progress:** Replaced the full-pane blocking spinner during meeting processing/reprocessing with a compact top status banner showing real-time per-meeting progress (`Slide OCR X/Y`, transcription chunks, diarization, summarization) while keeping existing Summary, Transcript, Slides, Mind Map, and Ask Wipa tabs fully browsable; added cancellation & incremental saving to batch Slide OCR.
+- **Apple Vision Slide OCR Recovery:** Added supported-language filtering and a CPU/explicit-language `.accurate` retry path before falling back to `.fast` (with `usesLanguageCorrection = true`) when macOS Vision throws `CRImageReaderError error 1`, and surfaced `"Apple Vision (Fast)"` honestly in the slide OCR engine badge when degraded.
+- **Auto-Slide Capture Reliability & Deduplication:** Prevented unattended auto-capture in `Selected Window` mode from grabbing unrelated system popups (such as `storeuid` rating dialogs) before a window is selected, expanded system-window exclusions, and strengthened perceptual-hash (`dHash`) revisit matching so near-identical frames with minor video/scrubber motion deduplicate instead of saving duplicate JPEGs.
+- **Localized Slide Captions:** Replaced hardcoded Thai slide caption prefixes (`สไลด์` / `อัตโนมัติ` / `ลากครอบ` / `หน้าต่าง` / `ทั้งหน้าจอ`) with `L10n.t(...)` so English UI mode produces native English captions.
+- **Visible Local Diarization Diagnostics:** Logged a clear warning in `wipa.log` and updated the post-meeting status banner whenever local Pyannote/TitaNet speaker diarization is skipped because the local sidecar is unavailable.
+- **Meeting Start Re-entrancy Guard:** Added an `isStartingMeetingRecording` guard around async `ScreenCaptureKit` startup to prevent duplicate recording starts and `AutoSlide` / `LiveMeetingASR` double-restarts.
 
 ## [0.4.0-preview.1] - 2026-12-10
 

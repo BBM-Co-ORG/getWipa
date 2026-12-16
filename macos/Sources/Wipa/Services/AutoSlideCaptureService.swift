@@ -2,15 +2,20 @@ import Foundation
 import CoreGraphics
 import AppKit
 
-/// Compact grayscale grid + 64-bit dHash fingerprint for fast, low-CPU slide change detection.
+/// Compact grayscale grid + 64-bit content-focused dHash fingerprint for accurate, low-CPU slide change detection.
 struct SlideFrameFingerprint: Sendable {
-    static let width = 192
-    static let height = 96
-    static let gridCols = 12
-    static let gridRows = 8
-    static let tileWidth = width / gridCols   // 16
-    static let tileHeight = height / gridRows // 12
-    static let tileCount = gridCols * gridRows // 96
+    static let width = 320
+    static let height = 180
+    static let gridCols = 16
+    static let gridRows = 9
+    static let tileWidth = width / gridCols   // 20
+    static let tileHeight = height / gridRows // 20
+    static let tileCount = gridCols * gridRows // 144
+
+    struct TileDiff {
+        let mad: Double
+        let strokePixelRatio: Double
+    }
 
     let pixels: [UInt8]
     let dHash: UInt64
@@ -31,27 +36,32 @@ struct SlideFrameFingerprint: Sendable {
         ) else {
             return nil
         }
-        ctx.interpolationQuality = .low
+        ctx.interpolationQuality = .medium
         ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
 
-        let hash = computeDHash(from: pixels, width: w, height: h)
+        let hash = computeContentDHash(from: pixels, width: w, height: h)
         return SlideFrameFingerprint(pixels: pixels, dHash: hash)
     }
 
-    /// Computes a 64-bit difference hash (9x8 downsampled grid) from the grayscale buffer.
-    private static func computeDHash(from pixels: [UInt8], width: Int, height: Int) -> UInt64 {
+    /// Computes a 64-bit difference hash (9x8 grid) on the inner content area (cropping outer browser/Zoom chrome).
+    private static func computeContentDHash(from pixels: [UInt8], width: Int, height: Int) -> UInt64 {
+        let marginX = Int(Double(width) * 0.08)
+        let marginY = Int(Double(height) * 0.12)
+        let innerW = max(9, width - marginX * 2)
+        let innerH = max(8, height - marginY * 2)
+
         let cols = 9
         let rows = 8
-        let cellW = width / cols
-        let cellH = height / rows
+        let cellW = max(1, innerW / cols)
+        let cellH = max(1, innerH / rows)
         var grid = [Int](repeating: 0, count: cols * rows)
 
         for r in 0..<rows {
-            let y0 = r * cellH
-            let y1 = min(height, y0 + cellH)
+            let y0 = marginY + r * cellH
+            let y1 = min(height - marginY, y0 + cellH)
             for c in 0..<cols {
-                let x0 = c * cellW
-                let x1 = min(width, x0 + cellW)
+                let x0 = marginX + c * cellW
+                let x1 = min(width - marginX, x0 + cellW)
                 var sum = 0
                 var count = 0
                 for y in y0..<y1 {
@@ -78,9 +88,9 @@ struct SlideFrameFingerprint: Sendable {
         return hash
     }
 
-    /// Computes mean absolute grayscale difference (0...255) for each of the 96 grid tiles.
-    func tileMADs(against other: SlideFrameFingerprint) -> [Double] {
-        var mads = [Double](repeating: 0, count: Self.tileCount)
+    /// Computes per-tile mean absolute grayscale difference AND stroke-pixel change ratio (catches thin handwriting & minimalist text).
+    func tileDiffs(against other: SlideFrameFingerprint, pixelDeltaThreshold: Int = 24) -> [TileDiff] {
+        var diffs = [TileDiff](repeating: TileDiff(mad: 0, strokePixelRatio: 0), count: Self.tileCount)
         let w = Self.width
         let tw = Self.tileWidth
         let th = Self.tileHeight
@@ -91,18 +101,32 @@ struct SlideFrameFingerprint: Sendable {
             for col in 0..<Self.gridCols {
                 let xStart = col * tw
                 var diffSum = 0
+                var strokeChanged = 0
                 for dy in 0..<th {
                     let base = (yStart + dy) * w + xStart
                     for dx in 0..<tw {
-                        let a = Int(pixels[base + dx])
-                        let b = Int(other.pixels[base + dx])
-                        diffSum += abs(a - b)
+                        let d = abs(Int(pixels[base + dx]) - Int(other.pixels[base + dx]))
+                        diffSum += d
+                        if d >= pixelDeltaThreshold {
+                            strokeChanged += 1
+                        }
                     }
                 }
-                mads[row * Self.gridCols + col] = Double(diffSum) / tilePixels
+                diffs[row * Self.gridCols + col] = TileDiff(
+                    mad: Double(diffSum) / tilePixels,
+                    strokePixelRatio: Double(strokeChanged) / tilePixels
+                )
             }
         }
-        return mads
+        return diffs
+    }
+
+    /// De-emphasizes outer browser/Zoom toolbars (top/bottom/edge rows & cols) so UI chrome hide/show doesn't dominate slide diffing.
+    static func tileWeight(for index: Int) -> Double {
+        let row = index / gridCols
+        let col = index % gridCols
+        let isBorder = (row == 0 || row == gridRows - 1 || col == 0 || col == gridCols - 1)
+        return isBorder ? 0.2 : 1.0
     }
 
     /// Returns true if the frame is nearly solid color (e.g. blank/black loading screen).
@@ -154,6 +178,7 @@ final class AutoSlideCaptureService: ObservableObject {
     private var loopTask: Task<Void, Never>?
     private var prevFrame: SlideFrameFingerprint?
     private var lastCommittedFrame: SlideFrameFingerprint?
+    private var lastCommittedTimestamp: TimeInterval?
     private var lastActiveSlideID: UUID?
     private var committedFingerprints: [(slideID: UUID, fingerprint: SlideFrameFingerprint)] = []
 
@@ -236,6 +261,7 @@ final class AutoSlideCaptureService: ObservableObject {
     private func resetInternalState() {
         prevFrame = nil
         lastCommittedFrame = nil
+        lastCommittedTimestamp = nil
         lastActiveSlideID = nil
         committedFingerprints = []
         tileMotionHistory = Array(repeating: 0, count: SlideFrameFingerprint.tileCount)
@@ -261,6 +287,13 @@ final class AutoSlideCaptureService: ObservableObject {
             return configuredMode
         }()
 
+        // When configured for Selected Window, wait until the user picks a target window
+        // instead of falling back to an unrelated system popup (e.g. storeuid).
+        if effectiveMode == .selectedWindow && systemCapture.selectedWindowID == nil {
+            lastStatusNote = L10n.t("รอเลือกหน้าต่างสำหรับเก็บสไลด์อัตโนมัติ...", "Waiting for window selection for Auto Slide...")
+            return
+        }
+
         guard let sampleCG = await systemCapture.captureLowResSampleCGImage(
             mode: effectiveMode,
             windowID: systemCapture.selectedWindowID
@@ -282,9 +315,9 @@ final class AutoSlideCaptureService: ObservableObject {
         var activeMask = [Bool](repeating: false, count: SlideFrameFingerprint.tileCount)
 
         if let prev = prevFrame {
-            let prevMADs = current.tileMADs(against: prev)
+            let prevDiffs = current.tileDiffs(against: prev)
             for i in 0..<SlideFrameFingerprint.tileCount {
-                let moved = prevMADs[i] > 10.0
+                let moved = prevDiffs[i].mad > 10.0 || prevDiffs[i].strokePixelRatio > 0.04
                 tileMotionHistory[i] = (tileMotionHistory[i] &<< 1) | (moved ? 1 : 0)
             }
 
@@ -306,16 +339,17 @@ final class AutoSlideCaptureService: ObservableObject {
                 maskedTileCount = maskedCount
             }
 
-            // Check stability across unmasked tiles
-            var unmaskedTotal = 0
-            var unmaskedMoving = 0
+            // Check stability across unmasked tiles (weighted toward inner slide content)
+            var unmaskedWeight = 0.0
+            var movingWeight = 0.0
             for i in 0..<SlideFrameFingerprint.tileCount where !activeMask[i] {
-                unmaskedTotal += 1
-                if prevMADs[i] > 10.0 {
-                    unmaskedMoving += 1
+                let w = SlideFrameFingerprint.tileWeight(for: i)
+                unmaskedWeight += w
+                if prevDiffs[i].mad > 10.0 || prevDiffs[i].strokePixelRatio > 0.04 {
+                    movingWeight += w
                 }
             }
-            frameMotionRatio = unmaskedTotal > 0 ? Double(unmaskedMoving) / Double(unmaskedTotal) : 1.0
+            frameMotionRatio = unmaskedWeight > 0 ? (movingWeight / unmaskedWeight) : 1.0
         }
 
         prevFrame = current
@@ -347,10 +381,22 @@ final class AutoSlideCaptureService: ObservableObject {
             current: current,
             reference: lastCommitted,
             mask: activeMask,
-            madThreshold: sensitivity.tileMADThreshold
+            sensitivity: sensitivity
         )
 
         if changedRatio >= sensitivity.changedTileRatioThreshold {
+            // Enforce minimum cooldown between consecutive unique captures to avoid slide flooding during live-coding/scrolling
+            let minCooldownSeconds: TimeInterval = {
+                switch sensitivity {
+                case .conservative: return 10.0
+                case .balanced: return 6.0
+                case .sensitive: return 3.0
+                }
+            }()
+            if let lastTS = lastCommittedTimestamp, (timestamp - lastTS) < minCooldownSeconds {
+                return
+            }
+
             candidateStableTicks += 1
             if candidateStableTicks >= sensitivity.stableTicksRequired {
                 candidateStableTicks = 0
@@ -373,19 +419,22 @@ final class AutoSlideCaptureService: ObservableObject {
         current: SlideFrameFingerprint,
         reference: SlideFrameFingerprint,
         mask: [Bool],
-        madThreshold: Double
+        sensitivity: AutoSlideSensitivity
     ) -> Double {
-        let mads = current.tileMADs(against: reference)
-        var unmaskedTotal = 0
-        var changedCount = 0
+        let diffs = current.tileDiffs(against: reference)
+        let madThreshold = sensitivity.tileMADThreshold
+        let strokeThreshold = sensitivity.tileStrokePixelRatioThreshold
+        var totalWeight = 0.0
+        var changedWeight = 0.0
         for i in 0..<SlideFrameFingerprint.tileCount where !mask[i] {
-            unmaskedTotal += 1
-            if mads[i] >= madThreshold {
-                changedCount += 1
+            let w = SlideFrameFingerprint.tileWeight(for: i)
+            totalWeight += w
+            if diffs[i].mad >= madThreshold || diffs[i].strokePixelRatio >= strokeThreshold {
+                changedWeight += w
             }
         }
-        guard unmaskedTotal > 0 else { return 0 }
-        return Double(changedCount) / Double(unmaskedTotal)
+        guard totalWeight > 0 else { return 0 }
+        return changedWeight / totalWeight
     }
 
     private func commitSlide(
@@ -397,29 +446,67 @@ final class AutoSlideCaptureService: ObservableObject {
         activeMask: [Bool],
         sensitivity: AutoSlideSensitivity
     ) async {
-        // 1. Deduplication check: did the presenter return to an already-captured unique slide?
-        let revisitThreshold = sensitivity.changedTileRatioThreshold * 0.72
-        for entry in committedFingerprints {
+        // 1. Strict best-match deduplication: check if presenter truly returned to an already-captured slide.
+        // Avoids false-positive revisits on minimalist white slides or thin-stroke whiteboards, and avoids
+        // oldest-first ping-pong immediately after manual captures.
+        let strictRevisitRatio = min(0.045, sensitivity.changedTileRatioThreshold * 0.35)
+        let strongHashRevisitRatio = min(0.18, max(0.12, sensitivity.changedTileRatioThreshold * 1.15))
+        let nearIdenticalRatio = 0.025
+
+        // First check if the frame still matches the currently active slide (e.g. Zoom toolbar hid/showed or video scrubber/cursor moved)
+        if let activeID = lastActiveSlideID,
+           let activeEntry = committedFingerprints.last(where: { $0.slideID == activeID }) {
+            let activeHamming = SlideFrameFingerprint.hammingDistance(fingerprint.dHash, activeEntry.fingerprint.dHash)
+            let activeRatio = computeChangedRatio(
+                current: fingerprint,
+                reference: activeEntry.fingerprint,
+                mask: activeMask,
+                sensitivity: sensitivity
+            )
+            if (activeHamming <= 2 && activeRatio < strongHashRevisitRatio)
+                || (activeHamming <= 4 && activeRatio < strictRevisitRatio)
+                || activeRatio < nearIdenticalRatio {
+                lastCommittedFrame = fingerprint
+                return
+            }
+        }
+
+        // Scan all committed slides and pick the closest match (not first-match from index 0)
+        var bestMatch: (slideID: UUID, hamming: Int, ratio: Double)? = nil
+        for entry in committedFingerprints.reversed() {
             let hamming = SlideFrameFingerprint.hammingDistance(fingerprint.dHash, entry.fingerprint.dHash)
             let ratio = computeChangedRatio(
                 current: fingerprint,
                 reference: entry.fingerprint,
                 mask: activeMask,
-                madThreshold: sensitivity.tileMADThreshold
+                sensitivity: sensitivity
             )
-            if (hamming <= 6 && ratio < sensitivity.changedTileRatioThreshold) || ratio < revisitThreshold {
-                if lastActiveSlideID != entry.slideID {
-                    systemCapture.registerSlideRevisit(slideID: entry.slideID, timestamp: timestamp)
-                    lastActiveSlideID = entry.slideID
-                    lastCommittedFrame = fingerprint
-                    revisitedCount += 1
-                    lastStatusNote = L10n.t("พบสไลด์ซ้ำหน้าเดิม (ผูกเวลาเพิ่มโดยไม่เซฟซ้ำ)", "Matched previous slide (linked timestamp)")
-                    WipaLogger.shared.info("AutoSlide", "Revisited existing slide \(entry.slideID) at \(String(format: "%.1f", timestamp))s (hamming=\(hamming), ratio=\(String(format: "%.2f", ratio)))")
+            let isMatch = (hamming <= 2 && ratio < strongHashRevisitRatio)
+                || (hamming <= 4 && ratio < strictRevisitRatio)
+                || ratio < nearIdenticalRatio
+            if isMatch {
+                if let currentBest = bestMatch {
+                    if ratio < currentBest.ratio || (abs(ratio - currentBest.ratio) < 0.005 && hamming < currentBest.hamming) {
+                        bestMatch = (entry.slideID, hamming, ratio)
+                    }
                 } else {
-                    lastCommittedFrame = fingerprint
+                    bestMatch = (entry.slideID, hamming, ratio)
                 }
-                return
             }
+        }
+
+        if let match = bestMatch {
+            if lastActiveSlideID != match.slideID {
+                systemCapture.registerSlideRevisit(slideID: match.slideID, timestamp: timestamp)
+                lastActiveSlideID = match.slideID
+                lastCommittedFrame = fingerprint
+                revisitedCount += 1
+                lastStatusNote = L10n.t("พบสไลด์ซ้ำหน้าเดิม (ผูกเวลาเพิ่มโดยไม่เซฟซ้ำ)", "Matched previous slide (linked timestamp)")
+                WipaLogger.shared.info("AutoSlide", "Revisited existing slide \(match.slideID) at \(String(format: "%.1f", timestamp))s (hamming=\(match.hamming), ratio=\(String(format: "%.2f", match.ratio)))")
+            } else {
+                lastCommittedFrame = fingerprint
+            }
+            return
         }
 
         // 2. Brand new unique slide — capture full resolution & save compact JPEG
@@ -432,6 +519,7 @@ final class AutoSlideCaptureService: ObservableObject {
         ) {
             committedFingerprints.append((slideID: snapshot.id, fingerprint: fingerprint))
             lastCommittedFrame = fingerprint
+            lastCommittedTimestamp = timestamp
             lastActiveSlideID = snapshot.id
             autoCapturedCount += 1
             lastStatusNote = L10n.t("เก็บสไลด์อัตโนมัติแล้ว \(autoCapturedCount) หน้า", "Auto-captured \(autoCapturedCount) slides")

@@ -10,6 +10,9 @@ final class LocalCLIService: ObservableObject {
     @Published var codexPath: String?
     @Published var codexVersion: String = ""
     @Published var availableCodexModels: [String] = []
+    @Published var agyPath: String?
+    @Published var agyVersion: String = ""
+    @Published var availableAgyModels: [String] = []
     @Published var thClawsPath: String?
     @Published var thClawsVersion: String = ""
     @Published var availableThClawsModels: [String] = []
@@ -23,10 +26,12 @@ final class LocalCLIService: ObservableObject {
     func refreshInstalledCLIs(settings: AppSettings? = nil) {
         let customClaude = settings?.claudeCLIPath.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let customCodex = settings?.codexCLIPath.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let customAgy = settings?.agyCLIPath.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let customThClaws = settings?.thClawsCLIPath.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
         claudePath = resolveExecutable(name: "claude", customPath: customClaude)
         codexPath = resolveExecutable(name: "codex", customPath: customCodex)
+        agyPath = resolveExecutable(name: "agy", customPath: customAgy)
         thClawsPath = resolveExecutable(name: "thclaws", customPath: customThClaws)
         availableClaudeModels = loadCachedClaudeModels()
         availableCodexModels = loadCachedCodexModels()
@@ -45,6 +50,22 @@ final class LocalCLIService: ObservableObject {
                 await MainActor.run { self.codexVersion = ver }
             } else {
                 await MainActor.run { self.codexVersion = "" }
+            }
+
+            if let path = agyPath {
+                let ver = await quickVersion(executable: path)
+                let models = await fetchAgyModels(executable: path)
+                await MainActor.run {
+                    self.agyVersion = ver
+                    if !models.isEmpty {
+                        self.availableAgyModels = models
+                    }
+                }
+            } else {
+                await MainActor.run {
+                    self.agyVersion = ""
+                    self.availableAgyModels = []
+                }
             }
 
             if let path = thClawsPath {
@@ -258,6 +279,66 @@ final class LocalCLIService: ObservableObject {
             throw NSError(domain: "Wipa.CodexCLI", code: 2, userInfo: [NSLocalizedDescriptionKey: L10n.t("Codex CLI ไม่ได้ส่งข้อความตอบกลับ", "Codex CLI returned an empty response.")])
         }
         return fallback
+    }
+
+    // MARK: - Antigravity CLI (`agy -p`)
+
+    private func fetchAgyModels(executable: String) async -> [String] {
+        guard let output = try? await runProcess(executable: executable, arguments: ["models"], stdinText: nil) else {
+            return []
+        }
+        var results: [String] = []
+        for rawLine in output.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty, !line.hasPrefix("Fetching") else { continue }
+            let parts = line.components(separatedBy: CharacterSet.whitespaces).filter { !$0.isEmpty }
+            if let modelID = parts.first, !modelID.isEmpty, !results.contains(modelID) {
+                results.append(modelID)
+            }
+        }
+        return results
+    }
+
+    func runAgy(system: String, user: String, settings: AppSettings) async throws -> String {
+        guard let execPath = resolveExecutable(name: "agy", customPath: settings.agyCLIPath) else {
+            throw NSError(
+                domain: "Wipa.AgyCLI",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: L10n.t("ไม่พบคำสั่ง agy บนเครื่อง กรุณาติดตั้ง Antigravity CLI หรือระบุพาธในหน้าตั้งค่า", "agy binary not found on this Mac. Install Antigravity CLI or set its path in Settings.")]
+            )
+        }
+
+        var combinedPrompt = """
+        [SYSTEM INSTRUCTIONS]
+        \(system)
+        Do not invoke tools or read/edit workspace files. Respond directly in plain text matching the instructions above.
+
+        [USER INPUT]
+        \(user)
+        """
+
+        // Hard safety guard below macOS ARG_MAX (256 KB) & agy CLI ~180 KB prompt truncation limit
+        let maxArgChars = 145_000
+        if combinedPrompt.count > maxArgChars {
+            combinedPrompt = String(combinedPrompt.prefix(maxArgChars)) + "\n\n[...context trimmed to fit CLI prompt limit...]"
+        }
+
+        var args = [
+            "--disable-slash-commands",
+            "--output-format", "text"
+        ]
+        let model = settings.agyCLIModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !model.isEmpty {
+            args.append(contentsOf: ["--model", model])
+        }
+        args.append("-p=\(combinedPrompt)")
+
+        let output = try await runProcess(executable: execPath, arguments: args, stdinText: nil)
+        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw NSError(domain: "Wipa.AgyCLI", code: 2, userInfo: [NSLocalizedDescriptionKey: L10n.t("Antigravity CLI ไม่ได้ส่งข้อความตอบกลับ", "Antigravity CLI returned an empty response.")])
+        }
+        return trimmed
     }
 
     // MARK: - thClaws CLI (`thclaws -p --output-format json`)
@@ -590,6 +671,12 @@ final class LocalCLIService: ObservableObject {
                 )
             case .codexCLI:
                 reply = try await runCodex(
+                    system: "Reply with OK only.",
+                    user: "Ping from Wipa",
+                    settings: settings
+                )
+            case .agyCLI:
+                reply = try await runAgy(
                     system: "Reply with OK only.",
                     user: "Ping from Wipa",
                     settings: settings

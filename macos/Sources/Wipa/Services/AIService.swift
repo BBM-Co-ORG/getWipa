@@ -10,6 +10,19 @@ struct MeetingAnalysisResult {
     let segments: [TranscriptSegment]
     let fullText: String
     let summary: MeetingSummary
+    let suggestedTitle: String?
+
+    init(
+        segments: [TranscriptSegment],
+        fullText: String,
+        summary: MeetingSummary,
+        suggestedTitle: String? = nil
+    ) {
+        self.segments = segments
+        self.fullText = fullText
+        self.summary = summary
+        self.suggestedTitle = suggestedTitle
+    }
 }
 
 struct AgentPlanningResult {
@@ -40,6 +53,39 @@ final class AIService {
                     "OpenAI API is selected, but no OpenAI API Key is set. Enter a key or switch AI Provider in Settings."
                 )
             }
+        case .claudeAPI:
+            if settings.claudeAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return L10n.t(
+                    "คุณเลือกโหมด Anthropic Claude API แต่ยังไม่ได้ใส่ Claude API Key กรุณาใส่คีย์ในหน้าตั้งค่า",
+                    "Anthropic Claude API is selected, but no Claude API Key is set. Enter a key in Settings."
+                )
+            }
+        case .openAICompatible:
+            if settings.openAICompatBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return L10n.t(
+                    "คุณเลือก OpenAI-Compatible API แต่ยังไม่ได้ระบุ Base URL ในหน้าตั้งค่า",
+                    "OpenAI-Compatible API is selected, but no Base URL is set in Settings."
+                )
+            }
+            if settings.openAICompatModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return L10n.t(
+                    "คุณเลือก OpenAI-Compatible API แต่ยังไม่ได้ระบุชื่อโมเดลในหน้าตั้งค่า",
+                    "OpenAI-Compatible API is selected, but no model name is set in Settings."
+                )
+            }
+        case .anthropicCompatible:
+            if settings.anthropicCompatBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return L10n.t(
+                    "คุณเลือก Anthropic-Compatible API แต่ยังไม่ได้ระบุ Base URL ในหน้าตั้งค่า",
+                    "Anthropic-Compatible API is selected, but no Base URL is set in Settings."
+                )
+            }
+            if settings.anthropicCompatModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return L10n.t(
+                    "คุณเลือก Anthropic-Compatible API แต่ยังไม่ได้ระบุชื่อโมเดลในหน้าตั้งค่า",
+                    "Anthropic-Compatible API is selected, but no model name is set in Settings."
+                )
+            }
         case .gemini:
             if settings.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return L10n.t(
@@ -66,6 +112,13 @@ final class AIService {
                 return L10n.t(
                     "คุณเลือก Codex CLI แต่ไม่พบคำสั่ง codex บนเครื่อง กรุณาระบุพาธหรือสลับโหมด AI ในหน้าตั้งค่า",
                     "Codex CLI is selected, but the codex command was not found. Set its path or switch AI Provider in Settings."
+                )
+            }
+        case .agyCLI:
+            if LocalCLIService.shared.resolveExecutable(name: "agy", customPath: settings.agyCLIPath) == nil {
+                return L10n.t(
+                    "คุณเลือก Antigravity CLI แต่ไม่พบคำสั่ง agy บนเครื่อง กรุณาติดตั้ง Antigravity CLI หรือระบุพาธในหน้าตั้งค่า",
+                    "Antigravity CLI is selected, but the agy command was not found. Install Antigravity CLI or set its path in Settings."
                 )
             }
         case .thClawsCLI:
@@ -219,6 +272,84 @@ final class AIService {
                 )
             }
 
+        case .claudeAPI:
+            let modelName = settings.claudeAPIModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            do {
+                let reply = try await callAnthropicMessages(
+                    baseURL: "https://api.anthropic.com",
+                    apiKey: settings.claudeAPIKey,
+                    model: modelName.isEmpty ? "claude-sonnet-4-5" : modelName,
+                    system: "Reply with OK only.",
+                    user: "Ping"
+                )
+                let clean = String(reply.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+                return EngineTestResult(
+                    success: true,
+                    title: L10n.t("เชื่อมต่อ Claude API (\(modelName)) สำเร็จ", "Claude API (\(modelName)) Connected"),
+                    detail: L10n.t("API Key และโมเดลใช้งานได้ • คำตอบ: \"\(clean.isEmpty ? "OK" : clean)\"", "API key & model verified • Reply: \"\(clean.isEmpty ? "OK" : clean)\""),
+                    latencyMs: elapsedMs()
+                )
+            } catch {
+                return EngineTestResult(
+                    success: false,
+                    title: L10n.t("ทดสอบ Claude API ไม่สำเร็จ", "Claude API Test Failed"),
+                    detail: error.localizedDescription,
+                    latencyMs: elapsedMs()
+                )
+            }
+
+        case .openAICompatible:
+            let modelName = settings.openAICompatModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            do {
+                let reply = try await callOpenAICompatibleChat(
+                    baseURL: settings.openAICompatBaseURL,
+                    apiKey: settings.openAICompatAPIKey,
+                    model: modelName,
+                    system: "Reply with OK only.",
+                    user: "Ping"
+                )
+                let clean = String(reply.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+                return EngineTestResult(
+                    success: true,
+                    title: L10n.t("เชื่อมต่อ OpenAI-Compatible (\(modelName)) สำเร็จ", "OpenAI-Compatible (\(modelName)) Connected"),
+                    detail: L10n.t("Endpoint และโมเดลใช้งานได้ • คำตอบ: \"\(clean.isEmpty ? "OK" : clean)\"", "Endpoint & model verified • Reply: \"\(clean.isEmpty ? "OK" : clean)\""),
+                    latencyMs: elapsedMs()
+                )
+            } catch {
+                return EngineTestResult(
+                    success: false,
+                    title: L10n.t("ทดสอบ OpenAI-Compatible ไม่สำเร็จ", "OpenAI-Compatible Test Failed"),
+                    detail: error.localizedDescription,
+                    latencyMs: elapsedMs()
+                )
+            }
+
+        case .anthropicCompatible:
+            let modelName = settings.anthropicCompatModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            do {
+                let reply = try await callAnthropicMessages(
+                    baseURL: settings.anthropicCompatBaseURL,
+                    apiKey: settings.anthropicCompatAPIKey,
+                    model: modelName,
+                    system: "Reply with OK only.",
+                    user: "Ping"
+                )
+                let clean = String(reply.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+                return EngineTestResult(
+                    success: true,
+                    title: L10n.t("เชื่อมต่อ Anthropic-Compatible (\(modelName)) สำเร็จ", "Anthropic-Compatible (\(modelName)) Connected"),
+                    detail: L10n.t("Endpoint และโมเดลใช้งานได้ • คำตอบ: \"\(clean.isEmpty ? "OK" : clean)\"", "Endpoint & model verified • Reply: \"\(clean.isEmpty ? "OK" : clean)\""),
+                    latencyMs: elapsedMs()
+                )
+            } catch {
+                return EngineTestResult(
+                    success: false,
+                    title: L10n.t("ทดสอบ Anthropic-Compatible ไม่สำเร็จ", "Anthropic-Compatible Test Failed"),
+                    detail: error.localizedDescription,
+                    latencyMs: elapsedMs()
+                )
+            }
+
         case .claudeCLI:
             do {
                 let reply = try await LocalCLIService.shared.runClaude(
@@ -262,6 +393,30 @@ final class AIService {
                 return EngineTestResult(
                     success: false,
                     title: L10n.t("ทดสอบ Codex CLI ไม่สำเร็จ", "Codex CLI Test Failed"),
+                    detail: error.localizedDescription,
+                    latencyMs: elapsedMs()
+                )
+            }
+
+        case .agyCLI:
+            do {
+                let reply = try await LocalCLIService.shared.runAgy(
+                    system: "Reply with OK only.",
+                    user: "Ping",
+                    settings: settings
+                )
+                let clean = String(reply.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+                let modelLabel = settings.agyCLIModel.trimmingCharacters(in: .whitespacesAndNewlines)
+                return EngineTestResult(
+                    success: true,
+                    title: L10n.t("Antigravity CLI พร้อมใช้งาน\(modelLabel.isEmpty ? "" : " (\(modelLabel))")", "Antigravity CLI Ready\(modelLabel.isEmpty ? "" : " (\(modelLabel))")"),
+                    detail: L10n.t("คำตอบ: \"\(clean.isEmpty ? "OK" : clean)\"", "Reply: \"\(clean.isEmpty ? "OK" : clean)\""),
+                    latencyMs: elapsedMs()
+                )
+            } catch {
+                return EngineTestResult(
+                    success: false,
+                    title: L10n.t("ทดสอบ Antigravity CLI ไม่สำเร็จ", "Antigravity CLI Test Failed"),
                     detail: error.localizedDescription,
                     latencyMs: elapsedMs()
                 )
@@ -397,6 +552,49 @@ final class AIService {
         }
     }
 
+    func fetchAnthropicModels(baseURL: String = "https://api.anthropic.com", apiKey: String) async -> (ok: Bool, models: [String], error: String?) {
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else {
+            return (false, [], L10n.t("กรุณากรอก API Key ก่อน", "Enter your API Key first."))
+        }
+        var trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmedBase.hasSuffix("/") { trimmedBase.removeLast() }
+        if trimmedBase.hasSuffix("/v1/messages") {
+            trimmedBase = String(trimmedBase.dropLast("/v1/messages".count))
+        } else if trimmedBase.hasSuffix("/v1") {
+            trimmedBase = String(trimmedBase.dropLast("/v1".count))
+        }
+        guard let url = URL(string: "\(trimmedBase)/v1/models") else {
+            return (false, [], "Invalid Anthropic Base URL")
+        }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        request.setValue(key, forHTTPHeaderField: "x-api-key")
+        request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                let body = String(data: data, encoding: .utf8) ?? ""
+                return (false, [], "HTTP \(http.statusCode): \(String(body.prefix(160)))")
+            }
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rawModels = json["data"] as? [[String: Any]] else {
+                return (false, [], L10n.t("รูปแบบคำตอบจาก Anthropic API ไม่ถูกต้อง", "Unexpected Anthropic API response."))
+            }
+            var names: [String] = []
+            for item in rawModels {
+                if let id = item["id"] as? String, !id.isEmpty, !names.contains(id) {
+                    names.append(id)
+                }
+            }
+            return (true, names, nil)
+        } catch {
+            return (false, [], error.localizedDescription)
+        }
+    }
+
     // MARK: - 1. Quick Dictate & Text Polishing
 
     func transcribeAndPolishDictation(
@@ -406,65 +604,37 @@ final class AIService {
         styleOverride: DictationStyle? = nil,
         extraContext: String = ""
     ) async throws -> DictationResult {
-        try ensureConfigurationValid(settings: settings)
-        let resolvedStyle = styleOverride ?? settings.dictationStyle
-        WipaLogger.shared.info("AI", "transcribeAndPolishDictation provider=\(settings.provider.shortName), asr=\(settings.asrEngine.rawValue), style=\(resolvedStyle.rawValue)")
+        let routedSettings = settings.settings(for: .quickText)
+        try ensureConfigurationValid(settings: routedSettings)
+        let resolvedStyle = styleOverride ?? routedSettings.dictationStyle
+        WipaLogger.shared.info("AI", "transcribeAndPolishDictation provider=\(routedSettings.provider.shortName), asr=\(routedSettings.asrEngine.rawValue), style=\(resolvedStyle.rawValue)")
 
-        if shouldUseOpenThaiASR(settings: settings) {
-            let raw = try await OpenThaiStreamingService.shared.transcribeFile(
+        let raw: String
+        switch routedSettings.asrEngine {
+        case .openThaiStreaming:
+            raw = try await OpenThaiStreamingService.shared.transcribeFile(
                 audioURL: audioURL,
-                baseURL: settings.openThaiASRBaseURL
+                baseURL: routedSettings.openThaiASRBaseURL
             )
-            let polished = try await polishExistingText(
-                rawText: raw,
-                settings: settings,
-                dictionaryContext: dictionaryContext,
-                styleOverride: resolvedStyle,
-                extraContext: extraContext
-            )
-            return DictationResult(rawText: raw, polishedText: polished, providerUsed: settings.provider)
+        case .appleSpeech:
+            raw = try await SpeechService.shared.transcribeAudioFile(url: audioURL, language: routedSettings.language)
+        case .geminiAudio:
+            let prompt = "Transcribe this audio accurately in its original language (Thai, English, or mixed Thai-English). Return ONLY the transcript text."
+            raw = try await callGeminiAudio(audioURL: audioURL, prompt: prompt, settings: routedSettings).trimmingCharacters(in: .whitespacesAndNewlines)
+        case .openAIWhisper:
+            raw = try await callOpenAIWhisper(audioURL: audioURL, language: routedSettings.language, settings: routedSettings)
+        case .auto:
+            raw = try await transcribeWithOpenThaiOrApple(audioURL: audioURL, settings: routedSettings)
         }
 
-        switch settings.provider {
-        case .gemini:
-            return try await geminiDictation(
-                audioURL: audioURL,
-                settings: settings,
-                dictionaryContext: dictionaryContext,
-                styleOverride: resolvedStyle,
-                extraContext: extraContext
-            )
-        case .openAI:
-            let raw = try await callOpenAIWhisper(audioURL: audioURL, language: settings.language, settings: settings)
-            let polished = try await polishExistingText(
-                rawText: raw,
-                settings: settings,
-                dictionaryContext: dictionaryContext,
-                styleOverride: resolvedStyle,
-                extraContext: extraContext
-            )
-            return DictationResult(rawText: raw, polishedText: polished, providerUsed: .openAI)
-        case .openThai:
-            let raw = try await transcribeWithOpenThaiOrApple(audioURL: audioURL, settings: settings)
-            let polished = try await polishExistingText(rawText: raw, settings: settings, dictionaryContext: dictionaryContext, styleOverride: resolvedStyle, extraContext: extraContext)
-            return DictationResult(rawText: raw, polishedText: polished, providerUsed: .openThai)
-        case .claudeCLI:
-            let raw = try await transcribeWithOpenThaiOrApple(audioURL: audioURL, settings: settings)
-            let polished = try await polishExistingText(rawText: raw, settings: settings, dictionaryContext: dictionaryContext, styleOverride: resolvedStyle, extraContext: extraContext)
-            return DictationResult(rawText: raw, polishedText: polished, providerUsed: .claudeCLI)
-        case .codexCLI:
-            let raw = try await transcribeWithOpenThaiOrApple(audioURL: audioURL, settings: settings)
-            let polished = try await polishExistingText(rawText: raw, settings: settings, dictionaryContext: dictionaryContext, styleOverride: resolvedStyle, extraContext: extraContext)
-            return DictationResult(rawText: raw, polishedText: polished, providerUsed: .codexCLI)
-        case .thClawsCLI:
-            let raw = try await transcribeWithOpenThaiOrApple(audioURL: audioURL, settings: settings)
-            let polished = try await polishExistingText(rawText: raw, settings: settings, dictionaryContext: dictionaryContext, styleOverride: resolvedStyle, extraContext: extraContext)
-            return DictationResult(rawText: raw, polishedText: polished, providerUsed: .thClawsCLI)
-        case .onDevice:
-            let raw = try await SpeechService.shared.transcribeAudioFile(url: audioURL, language: settings.language)
-            let polished = cleanDictationLocally(raw, style: resolvedStyle)
-            return DictationResult(rawText: raw, polishedText: polished, providerUsed: .onDevice)
-        }
+        let polished = try await polishExistingText(
+            rawText: raw,
+            settings: routedSettings,
+            dictionaryContext: dictionaryContext,
+            styleOverride: resolvedStyle,
+            extraContext: extraContext
+        )
+        return DictationResult(rawText: raw, polishedText: polished, providerUsed: routedSettings.provider)
     }
 
     func buildDictationSystemPrompt(
@@ -520,6 +690,7 @@ final class AIService {
         styleOverride: DictationStyle? = nil,
         extraContext: String = ""
     ) async throws -> String {
+        let settings = settings.settings(for: .quickText)
         try ensureConfigurationValid(settings: settings)
         let style = styleOverride ?? settings.dictationStyle
 
@@ -541,6 +712,30 @@ final class AIService {
             return try await callGeminiText(prompt: prompt, settings: settings).trimmingCharacters(in: .whitespacesAndNewlines)
         case .openAI:
             return try await callOpenAIChat(system: system, user: rawText, settings: settings).trimmingCharacters(in: .whitespacesAndNewlines)
+        case .claudeAPI:
+            return try await callAnthropicMessages(
+                baseURL: "https://api.anthropic.com",
+                apiKey: settings.claudeAPIKey,
+                model: settings.claudeAPIModel.isEmpty ? "claude-sonnet-4-5" : settings.claudeAPIModel,
+                system: system,
+                user: rawText
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+        case .openAICompatible:
+            return try await callOpenAICompatibleChat(
+                baseURL: settings.openAICompatBaseURL,
+                apiKey: settings.openAICompatAPIKey,
+                model: settings.openAICompatModel,
+                system: system,
+                user: rawText
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+        case .anthropicCompatible:
+            return try await callAnthropicMessages(
+                baseURL: settings.anthropicCompatBaseURL,
+                apiKey: settings.anthropicCompatAPIKey,
+                model: settings.anthropicCompatModel,
+                system: system,
+                user: rawText
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
         case .openThai:
             do {
                 return try await callOpenThaiLLMChat(system: system, user: rawText, settings: settings).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -555,6 +750,8 @@ final class AIService {
             return try await LocalCLIService.shared.runClaude(system: system, user: rawText, settings: effectiveSettings)
         case .codexCLI:
             return try await LocalCLIService.shared.runCodex(system: system, user: rawText, settings: settings)
+        case .agyCLI:
+            return try await LocalCLIService.shared.runAgy(system: system, user: rawText, settings: settings)
         case .thClawsCLI:
             return try await LocalCLIService.shared.runThClaws(system: system, user: rawText, settings: settings)
         case .onDevice:
@@ -569,6 +766,7 @@ final class AIService {
         dictionaryContext: String,
         extraContext: String = ""
     ) async throws -> String {
+        let settings = settings.settings(for: .quickText)
         try ensureConfigurationValid(settings: settings)
         let system = """
         You are Wipa's in-place voice text editor (Command Mode).
@@ -595,6 +793,30 @@ final class AIService {
         case .openAI:
             return try await callOpenAIChat(system: system, user: userPayload, settings: settings)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
+        case .claudeAPI:
+            return try await callAnthropicMessages(
+                baseURL: "https://api.anthropic.com",
+                apiKey: settings.claudeAPIKey,
+                model: settings.claudeAPIModel.isEmpty ? "claude-sonnet-4-5" : settings.claudeAPIModel,
+                system: system,
+                user: userPayload
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+        case .openAICompatible:
+            return try await callOpenAICompatibleChat(
+                baseURL: settings.openAICompatBaseURL,
+                apiKey: settings.openAICompatAPIKey,
+                model: settings.openAICompatModel,
+                system: system,
+                user: userPayload
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+        case .anthropicCompatible:
+            return try await callAnthropicMessages(
+                baseURL: settings.anthropicCompatBaseURL,
+                apiKey: settings.anthropicCompatAPIKey,
+                model: settings.anthropicCompatModel,
+                system: system,
+                user: userPayload
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
         case .openThai:
             return try await callOpenThaiLLMChat(system: system, user: userPayload, settings: settings)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -602,6 +824,8 @@ final class AIService {
             return try await LocalCLIService.shared.runClaude(system: system, user: userPayload, settings: settings)
         case .codexCLI:
             return try await LocalCLIService.shared.runCodex(system: system, user: userPayload, settings: settings)
+        case .agyCLI:
+            return try await LocalCLIService.shared.runAgy(system: system, user: userPayload, settings: settings)
         case .thClawsCLI:
             return try await LocalCLIService.shared.runThClaws(system: system, user: userPayload, settings: settings)
         case .onDevice:
@@ -617,6 +841,7 @@ final class AIService {
     }
 
     func translateText(_ text: String, settings: AppSettings) async throws -> (translated: String, directionLabel: String) {
+        let settings = settings.settings(for: .quickText)
         try ensureConfigurationValid(settings: settings)
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return ("", "") }
@@ -641,12 +866,38 @@ final class AIService {
             result = try await callGeminiText(prompt: system + "\n\nText to translate:\n" + trimmed, settings: settings)
         case .openAI:
             result = try await callOpenAIChat(system: system, user: trimmed, settings: settings)
+        case .claudeAPI:
+            result = try await callAnthropicMessages(
+                baseURL: "https://api.anthropic.com",
+                apiKey: settings.claudeAPIKey,
+                model: settings.claudeAPIModel.isEmpty ? "claude-sonnet-4-5" : settings.claudeAPIModel,
+                system: system,
+                user: trimmed
+            )
+        case .openAICompatible:
+            result = try await callOpenAICompatibleChat(
+                baseURL: settings.openAICompatBaseURL,
+                apiKey: settings.openAICompatAPIKey,
+                model: settings.openAICompatModel,
+                system: system,
+                user: trimmed
+            )
+        case .anthropicCompatible:
+            result = try await callAnthropicMessages(
+                baseURL: settings.anthropicCompatBaseURL,
+                apiKey: settings.anthropicCompatAPIKey,
+                model: settings.anthropicCompatModel,
+                system: system,
+                user: trimmed
+            )
         case .openThai:
             result = try await callOpenThaiLLMChat(system: system, user: trimmed, settings: settings)
         case .claudeCLI:
             result = try await LocalCLIService.shared.runClaude(system: system, user: trimmed, settings: settings)
         case .codexCLI:
             result = try await LocalCLIService.shared.runCodex(system: system, user: trimmed, settings: settings)
+        case .agyCLI:
+            result = try await LocalCLIService.shared.runAgy(system: system, user: trimmed, settings: settings)
         case .thClawsCLI:
             result = try await LocalCLIService.shared.runThClaws(system: system, user: trimmed, settings: settings)
         case .onDevice:
@@ -710,19 +961,12 @@ final class AIService {
         let highlightNote = highlightTimestamps.isEmpty
             ? "None"
             : highlightTimestamps.map { formatTimestamp($0) }.joined(separator: ", ")
-        let slideNote: String
-        if slides.isEmpty {
-            slideNote = "None"
-        } else {
-            slideNote = slides.map { slide in
-                let header = "[\(formatTimestamp(slide.timestamp))] \(slide.caption)"
-                let cleanOCR = slide.ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
-                if cleanOCR.isEmpty {
-                    return header
-                }
-                return "\(header)\nSlide OCR Content:\n\(String(cleanOCR.prefix(1200)))"
-            }.joined(separator: "\n---\n")
-        }
+        let slideNote: String = {
+            guard !slides.isEmpty else { return "None" }
+            let budgeted = buildBudgetedSlidesContext(slides: slides, maxChars: 14_000)
+            if !budgeted.isEmpty { return budgeted }
+            return slides.prefix(20).map { "[\(formatTimestamp($0.timestamp))] \($0.caption)" }.joined(separator: "\n")
+        }()
 
         let languageInstruction: String = {
             switch effectiveSettings.language {
@@ -746,6 +990,7 @@ final class AIService {
         CRITICAL SPEAKER DIARIZATION RULE: Start a NEW segment every single time the voice or speaker changes — even for quick 1–2 second voiceover cuts, narrator switches, or rapid back-and-forth exchanges. Never merge two different voices into one segment; assign distinct labels (e.g. "Voiceover 1", "Voiceover 2", or "Speaker 1", "Speaker 2").
         Return ONLY valid JSON (no markdown fences) matching this exact structure:
         {
+          "suggestedTitle": "Concise descriptive meeting title (4-10 words) in the meeting's language",
           "segments": [
             { "speaker": "Speaker 1", "timestamp": "00:00", "text": "...", "isHighlighted": false }
           ],
@@ -773,7 +1018,8 @@ final class AIService {
         \(languageInstruction)
         IMPORTANT: Do NOT repeat or echo the full transcript or a "segments" array. Return ONLY the structured summary JSON (no markdown fences) matching this exact structure:
         {
-          "speakerNames": { "Speaker 1": "Optional identified name if clearly mentioned" },
+          "suggestedTitle": "Concise descriptive meeting title (4-10 words) in the meeting's language",
+          "speakerNames": { "Speaker 1": "Single person's name ONLY if that label clearly belongs to one person; omit if multiple people share the label" },
           "overview": "Concise executive summary paragraph",
           "keyPoints": ["Point 1", "Point 2"],
           "decisions": ["Decision 1"],
@@ -789,24 +1035,22 @@ final class AIService {
         }
         """
 
-        let activeProvider = effectiveProvider(settings: effectiveSettings)
+        let summarySettings = effectiveSettings.settings(for: .meetingSummary)
         let resolvedMode: MeetingTranscriptionMode = {
             if transcriptionMode != .auto { return transcriptionMode }
-            // Avoid sending English-only audio into the Thai-focused OpenThai streaming model
-            if effectiveSettings.language == .english {
-                switch activeProvider {
-                case .gemini: return .geminiAudio
-                case .openAI: return .openAIWhisper
-                default: return .appleSpeech
+            switch effectiveSettings.asrEngine {
+            case .geminiAudio: return .geminiAudio
+            case .openAIWhisper: return .openAIWhisper
+            case .appleSpeech: return .appleSpeech
+            case .openThaiStreaming:
+                // Avoid sending English-only audio into the Thai-focused OpenThai streaming model
+                return effectiveSettings.language == .english ? .appleSpeech : .openThaiDiarized
+            case .auto:
+                if effectiveSettings.language == .english {
+                    return .appleSpeech
                 }
+                return .openThaiDiarized
             }
-            if activeProvider == .gemini && !shouldUseOpenThaiASR(settings: effectiveSettings) && !effectiveSettings.enableSpeakerDiarization {
-                return .geminiAudio
-            }
-            if activeProvider == .openAI && !shouldUseOpenThaiASR(settings: effectiveSettings) && !effectiveSettings.enableSpeakerDiarization {
-                return .openAIWhisper
-            }
-            return .openThaiDiarized
         }()
 
         let prepared: (text: String, segments: [TranscriptSegment])
@@ -864,7 +1108,7 @@ final class AIService {
             title: title,
             template: template,
             highlightTimestamps: highlightTimestamps,
-            settings: effectiveSettings,
+            settings: summarySettings,
             onStatusUpdate: onStatusUpdate
         )
     }
@@ -892,6 +1136,14 @@ final class AIService {
         let openThai = OpenThaiStreamingService.shared
         let reachable = await openThai.pingASRServer(baseURL: settings.openThaiASRBaseURL)
         guard reachable, openThai.diarizationReady else {
+            WipaLogger.shared.warning(
+                "LiveMeetingASR",
+                "Speaker diarization skipped: local sidecar at \(settings.openThaiASRBaseURL) is unavailable or diarization not ready (reachable=\(reachable), diarizationReady=\(openThai.diarizationReady))"
+            )
+            onStatusUpdate?(L10n.t(
+                "ข้ามการแยกผู้พูด (Local Diarization ไม่พร้อม) — กำลังสรุปการประชุม...",
+                "Speaker diarization skipped (local sidecar unavailable) — summarizing..."
+            ))
             return aligned
         }
 
@@ -956,6 +1208,7 @@ final class AIService {
         onStatusUpdate: (@MainActor (String) -> Void)? = nil,
         onTranscriptReady: (@MainActor ([TranscriptSegment], String) -> Void)? = nil
     ) async throws -> MeetingAnalysisResult {
+        let settings = settings.settings(for: .meetingSummary)
         try ensureConfigurationValid(settings: settings)
 
         let alignedSegments = await alignLiveSegmentsWithLocalDiarization(
@@ -986,14 +1239,11 @@ final class AIService {
 
         let slideNote: String = {
             guard !slides.isEmpty else { return "None" }
-            return slides.enumerated().map { idx, slide in
-                let ocr = slide.ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
-                if ocr.isEmpty {
-                    return "- Slide #\(idx + 1) [\(formatTimestamp(slide.timestamp))]: \(slide.caption)"
-                }
-                let clipped = String(ocr.prefix(1500))
-                return "- Slide #\(idx + 1) [\(formatTimestamp(slide.timestamp))] (\(slide.caption)):\n\(clipped)"
-            }.joined(separator: "\n\n")
+            let budgeted = buildBudgetedSlidesContext(slides: slides, maxChars: 14_000)
+            if !budgeted.isEmpty { return budgeted }
+            return slides.prefix(20).enumerated().map { idx, slide in
+                "- Slide #\(idx + 1) [\(formatTimestamp(slide.timestamp))]: \(slide.caption)"
+            }.joined(separator: "\n")
         }()
 
         let languageInstruction: String = {
@@ -1013,7 +1263,8 @@ final class AIService {
         \(languageInstruction)
         IMPORTANT: Do NOT repeat or echo the full transcript or a "segments" array. Return ONLY the structured summary JSON (no markdown fences) matching this exact structure:
         {
-          "speakerNames": { "Speaker 1": "Optional identified name if clearly mentioned" },
+          "suggestedTitle": "Concise descriptive meeting title (4-10 words) in the meeting's language",
+          "speakerNames": { "Speaker 1": "Single person's name ONLY if that label clearly belongs to one person; omit if multiple people share the label" },
           "overview": "Concise executive summary paragraph",
           "keyPoints": ["Point 1", "Point 2"],
           "decisions": ["Decision 1"],
@@ -1078,7 +1329,8 @@ final class AIService {
         return MeetingAnalysisResult(
             segments: summaryResult.segments.isEmpty ? finalSegments : summaryResult.segments,
             fullText: fullTranscriptText,
-            summary: summaryResult.summary
+            summary: summaryResult.summary,
+            suggestedTitle: summaryResult.suggestedTitle
         )
     }
 
@@ -1168,6 +1420,33 @@ final class AIService {
         case .openAI:
             let jsonText = try await callOpenAIChat(system: systemPrompt, user: finalUserPrompt, settings: settings)
             return parseMeetingJSON(jsonText, fallbackTranscript: prepared.text, fallbackSegments: prepared.segments, template: template, title: title)
+        case .claudeAPI:
+            let jsonText = try await callAnthropicMessages(
+                baseURL: "https://api.anthropic.com",
+                apiKey: settings.claudeAPIKey,
+                model: settings.claudeAPIModel.isEmpty ? "claude-sonnet-4-5" : settings.claudeAPIModel,
+                system: systemPrompt,
+                user: finalUserPrompt
+            )
+            return parseMeetingJSON(jsonText, fallbackTranscript: prepared.text, fallbackSegments: prepared.segments, template: template, title: title)
+        case .openAICompatible:
+            let jsonText = try await callOpenAICompatibleChat(
+                baseURL: settings.openAICompatBaseURL,
+                apiKey: settings.openAICompatAPIKey,
+                model: settings.openAICompatModel,
+                system: systemPrompt,
+                user: finalUserPrompt
+            )
+            return parseMeetingJSON(jsonText, fallbackTranscript: prepared.text, fallbackSegments: prepared.segments, template: template, title: title)
+        case .anthropicCompatible:
+            let jsonText = try await callAnthropicMessages(
+                baseURL: settings.anthropicCompatBaseURL,
+                apiKey: settings.anthropicCompatAPIKey,
+                model: settings.anthropicCompatModel,
+                system: systemPrompt,
+                user: finalUserPrompt
+            )
+            return parseMeetingJSON(jsonText, fallbackTranscript: prepared.text, fallbackSegments: prepared.segments, template: template, title: title)
         case .openThai:
             do {
                 let jsonText = try await callOpenThaiLLMChat(system: systemPrompt, user: finalUserPrompt, settings: settings)
@@ -1181,6 +1460,9 @@ final class AIService {
             return parseMeetingJSON(jsonText, fallbackTranscript: prepared.text, fallbackSegments: prepared.segments, template: template, title: title)
         case .codexCLI:
             let jsonText = try await LocalCLIService.shared.runCodex(system: systemPrompt, user: finalUserPrompt, settings: settings)
+            return parseMeetingJSON(jsonText, fallbackTranscript: prepared.text, fallbackSegments: prepared.segments, template: template, title: title)
+        case .agyCLI:
+            let jsonText = try await LocalCLIService.shared.runAgy(system: systemPrompt, user: finalUserPrompt, settings: settings)
             return parseMeetingJSON(jsonText, fallbackTranscript: prepared.text, fallbackSegments: prepared.segments, template: template, title: title)
         case .thClawsCLI:
             let jsonText = try await LocalCLIService.shared.runThClaws(system: systemPrompt, user: finalUserPrompt, settings: settings)
@@ -1274,6 +1556,7 @@ final class AIService {
         settings: AppSettings
     ) async throws -> [String] {
         guard !segments.isEmpty else { return [] }
+        let settings = settings.settings(for: .meetingSummary)
         let active = effectiveProvider(settings: settings)
         guard active != .onDevice else {
             throw NSError(
@@ -1343,12 +1626,38 @@ final class AIService {
             return try await callGeminiText(prompt: system + "\n\n" + user, settings: settings)
         case .openAI:
             return try await callOpenAIChat(system: system, user: user, settings: settings)
+        case .claudeAPI:
+            return try await callAnthropicMessages(
+                baseURL: "https://api.anthropic.com",
+                apiKey: settings.claudeAPIKey,
+                model: settings.claudeAPIModel.isEmpty ? "claude-sonnet-4-5" : settings.claudeAPIModel,
+                system: system,
+                user: user
+            )
+        case .openAICompatible:
+            return try await callOpenAICompatibleChat(
+                baseURL: settings.openAICompatBaseURL,
+                apiKey: settings.openAICompatAPIKey,
+                model: settings.openAICompatModel,
+                system: system,
+                user: user
+            )
+        case .anthropicCompatible:
+            return try await callAnthropicMessages(
+                baseURL: settings.anthropicCompatBaseURL,
+                apiKey: settings.anthropicCompatAPIKey,
+                model: settings.anthropicCompatModel,
+                system: system,
+                user: user
+            )
         case .openThai:
             return try await callOpenThaiLLMChat(system: system, user: user, settings: settings)
         case .claudeCLI:
             return try await LocalCLIService.shared.runClaude(system: system, user: user, settings: settings)
         case .codexCLI:
             return try await LocalCLIService.shared.runCodex(system: system, user: user, settings: settings)
+        case .agyCLI:
+            return try await LocalCLIService.shared.runAgy(system: system, user: user, settings: settings)
         case .thClawsCLI:
             return try await LocalCLIService.shared.runThClaws(system: system, user: user, settings: settings)
         case .onDevice:
@@ -1488,64 +1797,448 @@ final class AIService {
     func askAboutMeeting(
         question: String,
         meeting: MeetingRecording,
-        settings: AppSettings
+        settings: AppSettings,
+        includeSlideOCR: Bool = true
     ) async throws -> String {
-        let slidesContext = meeting.slides.compactMap { slide -> String? in
-            let text = slide.ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return nil }
-            return "[\(formatTimestamp(slide.timestamp)) • \(slide.caption)]\n\(text)"
-        }.joined(separator: "\n---\n")
+        let settings = settings.settings(for: .meetingSummary)
+        let provider = effectiveProvider(settings: settings)
+        if provider == .onDevice {
+            return answerMeetingLocally(question: question, meeting: meeting)
+        }
 
-        let context = """
-        Meeting Title: \(meeting.title)
-        Summary: \(meeting.summary?.overview ?? "N/A")
-        Key Points: \((meeting.summary?.keyPoints ?? []).joined(separator: "; "))
-        Action Items: \((meeting.summary?.actionItems ?? []).map { $0.title }.joined(separator: "; "))
-        \(slidesContext.isEmpty ? "" : "Slide OCR Contents:\n\(slidesContext)\n")Transcript:
-        \(meeting.fullTranscriptText)
+        // Per-provider realistic prompt budgets (single-pass fits full 1h meeting; longer 2-3h meetings auto-trigger Map-Reduce Ask)
+        let maxTotalBudget: Int = {
+            switch provider {
+            case .agyCLI:
+                return 120_000
+            case .claudeCLI:
+                return 260_000
+            case .codexCLI, .thClawsCLI:
+                return 180_000
+            case .gemini:
+                return 400_000
+            case .claudeAPI, .openAI, .openAICompatible, .anthropicCompatible:
+                return 220_000
+            case .openThai:
+                return 24_000
+            case .onDevice:
+                return 16_000
+            }
+        }()
+
+        // 1. Extract recent prior chat turns (excluding current question at tail & old error/truncation replies)
+        var priorTurns = meeting.askHistory
+        if let last = priorTurns.last,
+           last.role == "user",
+           last.content.trimmingCharacters(in: .whitespacesAndNewlines) == question.trimmingCharacters(in: .whitespacesAndNewlines) {
+            priorTurns.removeLast()
+        }
+        let cleanHistory: [ChatMessage] = priorTurns.filter { msg in
+            let lower = msg.content.lowercased()
+            if msg.role == "assistant" && (
+                lower.contains("<truncated") ||
+                lower.contains("truncated before the end") ||
+                lower.contains("ถูกตัดทอน") ||
+                lower.contains("ถูกตัดขาด") ||
+                lower.hasPrefix("เกิดข้อผิดพลาด:")
+            ) {
+                return false
+            }
+            return !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let historyText = cleanHistory.suffix(6).map { msg in
+            let roleLabel = msg.role == "user" ? "User" : "Ask Wipa"
+            let clipped = String(msg.content.trimmingCharacters(in: .whitespacesAndNewlines).prefix(800))
+            return "\(roleLabel): \(clipped)"
+        }.joined(separator: "\n")
+
+        // 2. Build compact structured summary section
+        var summaryLines: [String] = ["Meeting Title: \(meeting.title)"]
+        if let summary = meeting.summary {
+            if !summary.overview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                summaryLines.append("Overview: \(summary.overview)")
+            }
+            if !summary.keyPoints.isEmpty {
+                summaryLines.append("Key Points:\n" + summary.keyPoints.map { "- \($0)" }.joined(separator: "\n"))
+            }
+            if !summary.decisions.isEmpty {
+                summaryLines.append("Decisions:\n" + summary.decisions.map { "- \($0)" }.joined(separator: "\n"))
+            }
+            if !summary.actionItems.isEmpty {
+                summaryLines.append("Action Items:\n" + summary.actionItems.map { item in
+                    let owner = item.owner.isEmpty ? "" : " (\(item.owner))"
+                    return "- \(item.title)\(owner)"
+                }.joined(separator: "\n"))
+            }
+        }
+        let summaryBlock = summaryLines.joined(separator: "\n\n")
+
+        // 3. Clean & deduplicate Slide OCR first (only when user enabled Slide OCR for Ask Wipa)
+        let fullTranscript = meeting.fullTranscriptText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSlidesFull = includeSlideOCR
+            ? buildBudgetedSlidesContext(
+                slides: meeting.slides,
+                query: "",
+                maxChars: max(20_000, maxTotalBudget / 2)
+            )
+            : ""
+
+        let systemPrompt = """
+        You are Ask Wipa, a precise meeting Q&A assistant.
+        Follow these rules in strict priority order:
+        1. STRICT FORMAT & LENGTH OBEDIENCE (HIGHEST PRIORITY): Obey the user's exact requested format, length, and style.
+           - If the user asks for "2 short sentences", "3 sentences", "1 paragraph", "3 bullet points", or "short/brief", output EXACTLY that format and count.
+           - When a short or specific format is requested, DO NOT add preambles ("Here are...", "สรุปได้ดังนี้ครับ"), headings, bullet lists (unless asked), closing remarks, or [MM:SS] timestamps unless the user asked for them.
+        2. LANGUAGE: Respond in the exact same language as the USER QUESTION (English if asked in English, Thai if asked in Thai).
+        3. FOLLOW-UPS: If the user asks to shorten, condense, or reformat a previous answer (e.g., "make it 2 short sentences"), directly rewrite/condense the previous answer from RECENT CONVERSATION HISTORY while staying 100% faithful to the meeting facts.
+        4. GROUNDING: Base every fact strictly on the provided meeting summary, transcript, and slide OCR. Never fabricate facts. If something wasn't covered, say so concisely.
         """
 
-        switch effectiveProvider(settings: settings) {
+        let fixedOverhead = question.count + historyText.count + summaryBlock.count + 1_200
+        let totalRawContent = fullTranscript.count + cleanSlidesFull.count
+
+        // 4A. Single-pass when full transcript + clean deduplicated slides fit inside provider budget (zero lost data!)
+        if fixedOverhead + totalRawContent <= maxTotalBudget {
+            let userPayload = assembleAskPayload(
+                question: question,
+                historyText: historyText,
+                summaryBlock: summaryBlock,
+                transcriptBlock: fullTranscript,
+                slidesBlock: cleanSlidesFull
+            )
+            return try await dispatchAskPrompt(system: systemPrompt, user: userPayload, provider: provider, meeting: meeting, question: question, settings: settings)
+        }
+
+        // 4B. Very long meeting (e.g. 2-3+ hours exceeding provider budget): Map-Reduce Ask across all sections so zero info is dropped!
+        WipaLogger.shared.info("AskWipa", "Meeting context (\(fixedOverhead + totalRawContent) chars) exceeds \(provider.rawValue) budget (\(maxTotalBudget)) — running Map-Reduce Ask")
+        return try await askAboutLongMeetingMapReduce(
+            question: question,
+            historyText: historyText,
+            summaryBlock: summaryBlock,
+            fullTranscript: fullTranscript,
+            cleanSlides: cleanSlidesFull,
+            provider: provider,
+            maxTotalBudget: maxTotalBudget,
+            finalSystemPrompt: systemPrompt,
+            meeting: meeting,
+            settings: settings
+        )
+    }
+
+    private func assembleAskPayload(
+        question: String,
+        historyText: String,
+        summaryBlock: String,
+        transcriptBlock: String,
+        slidesBlock: String
+    ) -> String {
+        var sections: [String] = []
+        sections.append("USER QUESTION (strictly obey requested length/format):\n\(question)")
+        if !historyText.isEmpty {
+            sections.append("RECENT CONVERSATION HISTORY:\n\(historyText)")
+        }
+        sections.append("MEETING SUMMARY:\n\(summaryBlock)")
+        if !transcriptBlock.isEmpty {
+            sections.append("MEETING TRANSCRIPT:\n\(transcriptBlock)")
+        }
+        if !slidesBlock.isEmpty {
+            sections.append("CLEANED SLIDE OCR (on-screen content):\n\(slidesBlock)")
+        }
+        sections.append("REMINDER: Answer the USER QUESTION above directly, obeying any requested sentence count, bullet count, or brevity without extra filler.")
+        return sections.joined(separator: "\n\n---\n\n")
+    }
+
+    private func askAboutLongMeetingMapReduce(
+        question: String,
+        historyText: String,
+        summaryBlock: String,
+        fullTranscript: String,
+        cleanSlides: String,
+        provider: AIProvider,
+        maxTotalBudget: Int,
+        finalSystemPrompt: String,
+        meeting: MeetingRecording,
+        settings: AppSettings
+    ) async throws -> String {
+        let chunkSize = min(32_000, max(10_000, maxTotalBudget / 3))
+        var chunks: [(label: String, text: String)] = []
+
+        if !fullTranscript.isEmpty {
+            let tChunks = splitTranscriptIntoChunks(fullTranscript, maxChars: chunkSize)
+            for (idx, chunk) in tChunks.enumerated() {
+                chunks.append(("Transcript Part \(idx + 1)/\(tChunks.count)", chunk))
+            }
+        }
+        if !cleanSlides.isEmpty {
+            let sChunks = splitTranscriptIntoChunks(cleanSlides, maxChars: chunkSize)
+            for (idx, chunk) in sChunks.enumerated() {
+                chunks.append(("Slides Part \(idx + 1)/\(sChunks.count)", chunk))
+            }
+        }
+
+        // Map pass: extract only facts relevant to the user's question from every chunk (works cross-lingually too!)
+        var extractedEvidence = Array(repeating: "", count: chunks.count)
+        let batchConcurrency = 3
+        let mapSystem = "You are a precise evidence extractor. Extract ONLY facts, quotes, numbers, or details from the given meeting section that help answer the user's question. If this section contains nothing relevant, reply with exactly: NONE. Keep output concise (under 250 words)."
+
+        for batchStart in stride(from: 0, to: chunks.count, by: batchConcurrency) {
+            let batchEnd = min(batchStart + batchConcurrency, chunks.count)
+            try await withThrowingTaskGroup(of: (Int, String).self) { group in
+                for idx in batchStart..<batchEnd {
+                    let item = chunks[idx]
+                    group.addTask {
+                        let mapUser = """
+                        USER QUESTION: \(question)
+                        \(historyText.isEmpty ? "" : "RECENT CHAT CONTEXT:\n\(historyText)\n")
+                        SECTION (\(item.label)):
+                        \(item.text)
+                        """
+                        let note = try await self.generateText(system: mapSystem, user: mapUser, settings: settings)
+                        return (idx, note.trimmingCharacters(in: .whitespacesAndNewlines))
+                    }
+                }
+                for try await (idx, note) in group {
+                    let upper = note.uppercased()
+                    if !note.isEmpty && upper != "NONE" && !upper.hasPrefix("NONE.") {
+                        extractedEvidence[idx] = "[\(chunks[idx].label)]\n\(note)"
+                    }
+                }
+            }
+        }
+
+        let combinedEvidence = extractedEvidence.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let reducePayload = assembleAskPayload(
+            question: question,
+            historyText: historyText,
+            summaryBlock: summaryBlock,
+            transcriptBlock: combinedEvidence.isEmpty ? "(No additional details found beyond the meeting summary.)" : combinedEvidence,
+            slidesBlock: ""
+        )
+        return try await dispatchAskPrompt(system: finalSystemPrompt, user: reducePayload, provider: provider, meeting: meeting, question: question, settings: settings)
+    }
+
+    private func dispatchAskPrompt(
+        system: String,
+        user: String,
+        provider: AIProvider,
+        meeting: MeetingRecording,
+        question: String,
+        settings: AppSettings
+    ) async throws -> String {
+        switch provider {
         case .gemini:
-            let prompt = "You are Ask Wipa. Answer the user's question accurately in the same language as the question using ONLY the meeting context below.\n\n\(context)\n\nQuestion: \(question)"
-            return try await callGeminiText(prompt: prompt, settings: settings)
+            return try await callGeminiText(prompt: system + "\n\n" + user, settings: settings)
         case .openAI:
-            return try await callOpenAIChat(
-                system: "You are Ask Wipa. Answer accurately in the user's language based on the provided meeting context.",
-                user: "\(context)\n\nQuestion: \(question)",
-                settings: settings
+            return try await callOpenAIChat(system: system, user: user, settings: settings)
+        case .claudeAPI:
+            return try await callAnthropicMessages(
+                baseURL: "https://api.anthropic.com",
+                apiKey: settings.claudeAPIKey,
+                model: settings.claudeAPIModel.isEmpty ? "claude-sonnet-4-5" : settings.claudeAPIModel,
+                system: system,
+                user: user
+            )
+        case .openAICompatible:
+            return try await callOpenAICompatibleChat(
+                baseURL: settings.openAICompatBaseURL,
+                apiKey: settings.openAICompatAPIKey,
+                model: settings.openAICompatModel,
+                system: system,
+                user: user
+            )
+        case .anthropicCompatible:
+            return try await callAnthropicMessages(
+                baseURL: settings.anthropicCompatBaseURL,
+                apiKey: settings.anthropicCompatAPIKey,
+                model: settings.anthropicCompatModel,
+                system: system,
+                user: user
             )
         case .openThai:
             do {
-                return try await callOpenThaiLLMChat(
-                    system: "You are Ask Wipa. Answer accurately in Thai/English based on the provided meeting context.",
-                    user: "\(context)\n\nQuestion: \(question)",
-                    settings: settings
-                )
+                return try await callOpenThaiLLMChat(system: system, user: user, settings: settings)
             } catch {
                 return answerMeetingLocally(question: question, meeting: meeting)
             }
         case .claudeCLI:
-            return try await LocalCLIService.shared.runClaude(
-                system: "You are Ask Wipa. Answer accurately in the user's language based ONLY on the provided meeting context.",
-                user: "\(context)\n\nQuestion: \(question)",
-                settings: settings
-            )
+            return try await LocalCLIService.shared.runClaude(system: system, user: user, settings: settings)
         case .codexCLI:
-            return try await LocalCLIService.shared.runCodex(
-                system: "You are Ask Wipa. Answer accurately in the user's language based ONLY on the provided meeting context.",
-                user: "\(context)\n\nQuestion: \(question)",
-                settings: settings
-            )
+            return try await LocalCLIService.shared.runCodex(system: system, user: user, settings: settings)
+        case .agyCLI:
+            return try await LocalCLIService.shared.runAgy(system: system, user: user, settings: settings)
         case .thClawsCLI:
-            return try await LocalCLIService.shared.runThClaws(
-                system: "You are Ask Wipa. Answer accurately in the user's language based ONLY on the provided meeting context.",
-                user: "\(context)\n\nQuestion: \(question)",
-                settings: settings
-            )
+            return try await LocalCLIService.shared.runThClaws(system: system, user: user, settings: settings)
         case .onDevice:
             return answerMeetingLocally(question: question, meeting: meeting)
         }
+    }
+
+    // MARK: - Smart OCR Noise Stripping & Slide Deduplication
+
+    private func extractQueryTerms(from text: String) -> [String] {
+        let stopWords: Set<String> = [
+            "the", "and", "for", "that", "this", "with", "from", "have", "what", "when", "where",
+            "which", "about", "into", "your", "give", "make", "short", "points", "sentences",
+            "key", "takeaway", "takeaways", "summary", "summarize", "meeting", "wipa", "please"
+        ]
+        let separators = CharacterSet.alphanumerics.inverted
+        let raw = text.lowercased().components(separatedBy: separators)
+        var seen = Set<String>()
+        return raw.filter { token in
+            guard token.count >= 2, !stopWords.contains(token), !seen.contains(token) else { return false }
+            seen.insert(token)
+            return true
+        }
+    }
+
+    /// Normalizes a line to its lowercase alphanumeric core so minor OCR jitter (`@ core.atlaz` vs `Q core.atlaz`) matches as the same UI chrome.
+    private func normalizedChromeKey(_ line: String) -> String {
+        let lowered = line.lowercased()
+        let cleaned = lowered.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }
+        return String(String.UnicodeScalarView(cleaned))
+    }
+
+    /// Detects obvious browser chrome, macOS menu bar, Zoom overlay, clock timestamps, and garbled tiny OCR lines.
+    private func isOCRNoiseLine(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.count < 4 { return true }
+
+        // Reject lines with mostly symbols/punctuation (garbled OCR like "• aREC FI,, 2 10" or "t] <- -> q")
+        let alnumCount = trimmed.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
+        if alnumCount < 3 { return true }
+        if Double(alnumCount) / Double(max(1, trimmed.count)) < 0.48 { return true }
+
+        let lower = trimmed.lowercased()
+        let noiseSubstrings = [
+            "app.zoom.us/wc/", "app.zoom.uslwcl", "you are viewing ", "view options",
+            "file edit view", "history bookmarks profiles", "tab window help",
+            "voice & meetings", "minutes ago", "m left", "h left",
+            "• rec", "arec ", "new chat"
+        ]
+        for pat in noiseSubstrings where lower.contains(pat) {
+            return true
+        }
+
+        // macOS menu bar date/time like "Tue 15 Dec 21:52"
+        if trimmed.count <= 26,
+           trimmed.range(of: #"^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+\d{1,2}\s+[A-Za-z]{3}\s+\d{1,2}:\d{2}"#, options: .regularExpression) != nil {
+            return true
+        }
+
+        return false
+    }
+
+    /// Computes word-level Jaccard similarity between two cleaned slide texts to eliminate scrolling/minor-edit duplicates.
+    private func slideTokenSimilarity(_ a: Set<String>, _ b: Set<String>) -> Double {
+        guard !a.isEmpty, !b.isEmpty else { return 0 }
+        let inter = a.intersection(b).count
+        let union = a.union(b).count
+        return union > 0 ? Double(inter) / Double(union) : 0
+    }
+
+    /// Strips repeated browser/Zoom UI chrome lines across slides, deduplicates near-identical OCR via Jaccard similarity,
+    /// and selects the most relevant/representative slides within `maxChars`.
+    private func buildBudgetedSlidesContext(
+        slides: [MeetingSlideSnapshot],
+        query: String = "",
+        maxChars: Int
+    ) -> String {
+        let nonEmptySlides = slides.filter { !$0.ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard !nonEmptySlides.isEmpty, maxChars > 200 else { return "" }
+
+        // 1. Count normalized line frequency across slides to identify repeated browser chrome / toolbars / bookmarks
+        var keySlideCounts: [String: Int] = [:]
+        if nonEmptySlides.count >= 4 {
+            for slide in nonEmptySlides {
+                var seenKeys = Set<String>()
+                for rawLine in slide.ocrText.components(separatedBy: .newlines) {
+                    let key = normalizedChromeKey(rawLine)
+                    if key.count >= 4 && !seenKeys.contains(key) {
+                        seenKeys.insert(key)
+                        keySlideCounts[key, default: 0] += 1
+                    }
+                }
+            }
+        }
+        let chromeThreshold = max(3, Int(Double(nonEmptySlides.count) * 0.25))
+
+        // 2. Clean each slide's OCR and skip near-duplicate consecutive slides (Jaccard >= 0.72)
+        var cleanedSlides: [(index: Int, slide: MeetingSlideSnapshot, cleanText: String)] = []
+        var prevTokens = Set<String>()
+        for (idx, slide) in nonEmptySlides.enumerated() {
+            let lines = slide.ocrText
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { line in
+                    guard !isOCRNoiseLine(line) else { return false }
+                    if nonEmptySlides.count >= 4 {
+                        let key = normalizedChromeKey(line)
+                        if (keySlideCounts[key] ?? 0) >= chromeThreshold {
+                            return false
+                        }
+                    }
+                    return true
+                }
+            let joined = lines.joined(separator: "\n")
+            guard joined.count >= 25 else { continue }
+
+            let tokens = Set(joined.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { $0.count >= 3 })
+            if !prevTokens.isEmpty && slideTokenSimilarity(tokens, prevTokens) >= 0.72 {
+                continue
+            }
+            prevTokens = tokens
+            cleanedSlides.append((idx + 1, slide, String(joined.prefix(1_000))))
+        }
+
+        guard !cleanedSlides.isEmpty else { return "" }
+
+        // 3. If everything fits cleanly within maxChars, return ALL unique cleaned slides
+        let allFormatted = cleanedSlides.map { item in
+            "- Slide #\(item.index) [\(formatTimestamp(item.slide.timestamp))]:\n\(item.cleanText)"
+        }.joined(separator: "\n---\n")
+        if allFormatted.count <= maxChars {
+            return allFormatted
+        }
+
+        // 4. Otherwise rank by query relevance (or evenly distribute across the deck)
+        let terms = extractQueryTerms(from: query)
+        let scored = cleanedSlides.map { item -> (item: (index: Int, slide: MeetingSlideSnapshot, cleanText: String), score: Int) in
+            let lower = item.cleanText.lowercased()
+            let score = terms.reduce(0) { $0 + (lower.contains($1) ? 1 : 0) }
+            return (item, score)
+        }
+        let hasHits = scored.contains { $0.score > 0 }
+
+        var chosen: [(index: Int, slide: MeetingSlideSnapshot, cleanText: String)] = []
+        var usedChars = 0
+
+        if hasHits {
+            let ranked = scored.sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                return lhs.item.index < rhs.item.index
+            }
+            for entry in ranked {
+                let formatted = "- Slide #\(entry.item.index) [\(formatTimestamp(entry.item.slide.timestamp))]:\n\(entry.item.cleanText)"
+                if usedChars + formatted.count + 6 > maxChars { continue }
+                chosen.append(entry.item)
+                usedChars += formatted.count + 6
+            }
+            chosen.sort { $0.index < $1.index }
+        } else {
+            let approxSlots = max(4, maxChars / 750)
+            let step = max(1, cleanedSlides.count / approxSlots)
+            for i in stride(from: 0, to: cleanedSlides.count, by: step) {
+                let item = cleanedSlides[i]
+                let formatted = "- Slide #\(item.index) [\(formatTimestamp(item.slide.timestamp))]:\n\(item.cleanText)"
+                if usedChars + formatted.count + 6 > maxChars { break }
+                chosen.append(item)
+                usedChars += formatted.count + 6
+            }
+        }
+
+        return chosen.map { item in
+            "- Slide #\(item.index) [\(formatTimestamp(item.slide.timestamp))]:\n\(item.cleanText)"
+        }.joined(separator: "\n---\n")
     }
 
     // MARK: - 3. AI Agent: Intent Planning & Tool Selection
@@ -1556,6 +2249,7 @@ final class AIService {
         tasksContext: String,
         settings: AppSettings
     ) async throws -> AgentPlanningResult {
+        let settings = settings.settings(for: .agent)
         let prompt = """
         You are Wipa Assistant — a helpful macOS personal work assistant.
         Understand the user's request (Thai or English) and produce a helpful reply plus concrete executable actions from the allowed tools:
@@ -1607,6 +2301,33 @@ final class AIService {
                 settings: settings
             )
             return parseAgentJSON(jsonText, fallbackCommand: command)
+        case .claudeAPI:
+            let jsonText = try await callAnthropicMessages(
+                baseURL: "https://api.anthropic.com",
+                apiKey: settings.claudeAPIKey,
+                model: settings.claudeAPIModel.isEmpty ? "claude-sonnet-4-5" : settings.claudeAPIModel,
+                system: "You are Wipa AI Agent on macOS. Output strict valid JSON only without markdown fences.",
+                user: prompt
+            )
+            return parseAgentJSON(jsonText, fallbackCommand: command)
+        case .openAICompatible:
+            let jsonText = try await callOpenAICompatibleChat(
+                baseURL: settings.openAICompatBaseURL,
+                apiKey: settings.openAICompatAPIKey,
+                model: settings.openAICompatModel,
+                system: "You are Wipa AI Agent on macOS. Output strict valid JSON only without markdown fences.",
+                user: prompt
+            )
+            return parseAgentJSON(jsonText, fallbackCommand: command)
+        case .anthropicCompatible:
+            let jsonText = try await callAnthropicMessages(
+                baseURL: settings.anthropicCompatBaseURL,
+                apiKey: settings.anthropicCompatAPIKey,
+                model: settings.anthropicCompatModel,
+                system: "You are Wipa AI Agent on macOS. Output strict valid JSON only without markdown fences.",
+                user: prompt
+            )
+            return parseAgentJSON(jsonText, fallbackCommand: command)
         case .openThai:
             do {
                 let jsonText = try await callOpenThaiLLMChat(
@@ -1632,6 +2353,13 @@ final class AIService {
                 settings: settings
             )
             return parseAgentJSON(jsonText, fallbackCommand: command)
+        case .agyCLI:
+            let jsonText = try await LocalCLIService.shared.runAgy(
+                system: "You are Wipa Assistant on macOS. Output strict valid JSON only without markdown fences.",
+                user: prompt,
+                settings: settings
+            )
+            return parseAgentJSON(jsonText, fallbackCommand: command)
         case .thClawsCLI:
             let jsonText = try await LocalCLIService.shared.runThClaws(
                 system: "You are Wipa Assistant on macOS. Output strict valid JSON only without markdown fences.",
@@ -1645,19 +2373,18 @@ final class AIService {
     }
 
     func transcribeAudioOnly(audioURL: URL, settings: AppSettings) async throws -> String {
-        if shouldUseOpenThaiASR(settings: settings) {
+        switch settings.asrEngine {
+        case .openThaiStreaming:
             return try await OpenThaiStreamingService.shared.transcribeFile(audioURL: audioURL, baseURL: settings.openThaiASRBaseURL)
-        }
-        switch effectiveProvider(settings: settings) {
-        case .gemini:
+        case .appleSpeech:
+            return try await SpeechService.shared.transcribeAudioFile(url: audioURL, language: settings.language)
+        case .geminiAudio:
             let prompt = "Transcribe this audio accurately in its original language (Thai, English, or mixed Thai-English). Return ONLY the transcript text."
             return try await callGeminiAudio(audioURL: audioURL, prompt: prompt, settings: settings).trimmingCharacters(in: .whitespacesAndNewlines)
-        case .openAI:
+        case .openAIWhisper:
             return try await callOpenAIWhisper(audioURL: audioURL, language: settings.language, settings: settings)
-        case .openThai, .claudeCLI, .codexCLI, .thClawsCLI:
+        case .auto:
             return try await transcribeWithOpenThaiOrApple(audioURL: audioURL, settings: settings)
-        case .onDevice:
-            return try await SpeechService.shared.transcribeAudioFile(url: audioURL, language: settings.language)
         }
     }
 
@@ -1675,12 +2402,22 @@ final class AIService {
             return .claudeCLI
         case .codexCLI where LocalCLIService.shared.resolveExecutable(name: "codex", customPath: settings.codexCLIPath) != nil:
             return .codexCLI
+        case .agyCLI where LocalCLIService.shared.resolveExecutable(name: "agy", customPath: settings.agyCLIPath) != nil:
+            return .agyCLI
         case .thClawsCLI where LocalCLIService.shared.resolveExecutable(name: "thclaws", customPath: settings.thClawsCLIPath) != nil:
             return .thClawsCLI
         case .gemini where !settings.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
             return .gemini
+        case .claudeAPI where !settings.claudeAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+            return .claudeAPI
         case .openAI where !settings.openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
             return .openAI
+        case .openAICompatible where !settings.openAICompatBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !settings.openAICompatModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+            return .openAICompatible
+        case .anthropicCompatible where !settings.anthropicCompatBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !settings.anthropicCompatModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+            return .anthropicCompatible
         default:
             return .onDevice
         }
@@ -1942,6 +2679,136 @@ final class AIService {
         return content
     }
 
+    // MARK: - OpenAI-Compatible REST API (Custom Base URL)
+
+    private func callOpenAICompatibleChat(
+        baseURL: String,
+        apiKey: String,
+        model: String,
+        system: String,
+        user: String
+    ) async throws -> String {
+        var cleanBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        while cleanBase.hasSuffix("/") { cleanBase.removeLast() }
+        let endpoint: String
+        if cleanBase.hasSuffix("/chat/completions") {
+            endpoint = cleanBase
+        } else if cleanBase.hasSuffix("/v1") {
+            endpoint = "\(cleanBase)/chat/completions"
+        } else {
+            endpoint = "\(cleanBase)/v1/chat/completions"
+        }
+
+        guard let url = URL(string: endpoint) else {
+            throw NSError(domain: "Wipa.OpenAICompat", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid OpenAI-Compatible Base URL: \(baseURL)"])
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedKey.isEmpty {
+            request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+        }
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 180
+
+        let body: [String: Any] = [
+            "model": model.trimmingCharacters(in: .whitespacesAndNewlines),
+            "temperature": 0.2,
+            "messages": [
+                ["role": "system", "content": system],
+                ["role": "user", "content": user]
+            ]
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            let errBody = String(data: data, encoding: .utf8) ?? "Unknown error"
+            throw NSError(domain: "Wipa.OpenAICompat", code: 2, userInfo: [NSLocalizedDescriptionKey: "OpenAI-Compatible API error: \(String(errBody.prefix(400)))"])
+        }
+
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = json["choices"] as? [[String: Any]],
+              let message = choices.first?["message"] as? [String: Any],
+              let content = message["content"] as? String else {
+            throw NSError(domain: "Wipa.OpenAICompat", code: 3, userInfo: [NSLocalizedDescriptionKey: "ไม่สามารถอ่านผลลัพธ์จาก OpenAI-Compatible API ได้"])
+        }
+
+        return content
+    }
+
+    // MARK: - Anthropic / Anthropic-Compatible Messages API
+
+    private func callAnthropicMessages(
+        baseURL: String,
+        apiKey: String,
+        model: String,
+        system: String,
+        user: String
+    ) async throws -> String {
+        var cleanBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        while cleanBase.hasSuffix("/") { cleanBase.removeLast() }
+        let endpoint: String
+        if cleanBase.hasSuffix("/v1/messages") || cleanBase.hasSuffix("/messages") {
+            endpoint = cleanBase
+        } else if cleanBase.hasSuffix("/v1") {
+            endpoint = "\(cleanBase)/messages"
+        } else {
+            endpoint = "\(cleanBase)/v1/messages"
+        }
+
+        guard let url = URL(string: endpoint) else {
+            throw NSError(domain: "Wipa.Anthropic", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid Anthropic Base URL: \(baseURL)"])
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedKey.isEmpty {
+            request.setValue(trimmedKey, forHTTPHeaderField: "x-api-key")
+        }
+        request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 180
+
+        var body: [String: Any] = [
+            "model": model.trimmingCharacters(in: .whitespacesAndNewlines),
+            "max_tokens": 8192,
+            "temperature": 0.2,
+            "messages": [
+                ["role": "user", "content": user]
+            ]
+        ]
+        if !system.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body["system"] = system
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            let errBody = String(data: data, encoding: .utf8) ?? "Unknown error"
+            throw NSError(domain: "Wipa.Anthropic", code: 2, userInfo: [NSLocalizedDescriptionKey: "Anthropic API error: \(String(errBody.prefix(400)))"])
+        }
+
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let contentBlocks = json["content"] as? [[String: Any]] else {
+            throw NSError(domain: "Wipa.Anthropic", code: 3, userInfo: [NSLocalizedDescriptionKey: "ไม่สามารถอ่านผลลัพธ์จาก Anthropic API ได้"])
+        }
+
+        let text = contentBlocks.compactMap { block -> String? in
+            if (block["type"] as? String) == "text" {
+                return block["text"] as? String
+            }
+            return nil
+        }.joined(separator: "\n")
+
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw NSError(domain: "Wipa.Anthropic", code: 4, userInfo: [NSLocalizedDescriptionKey: "Anthropic API ไม่ได้ส่งข้อความตอบกลับ"])
+        }
+        return text
+    }
+
     // MARK: - Local / Deterministic Fallback Engines
 
     func cleanDictationLocally(_ raw: String, style: DictationStyle) -> String {
@@ -2189,6 +3056,11 @@ final class AIService {
         let segments: [TranscriptSegment] = speakerNames.isEmpty ? baseSegments : baseSegments.map { seg in
             guard let mapped = speakerNames[seg.speaker]?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !mapped.isEmpty,
+                  mapped.count <= 48,
+                  !mapped.contains(", "),
+                  !mapped.localizedCaseInsensitiveContains(" and "),
+                  !mapped.contains(" & "),
+                  !mapped.contains(" และ "),
                   mapped != seg.speaker,
                   !seg.speaker.contains(mapped) else {
                 return seg
@@ -2228,7 +3100,21 @@ final class AIService {
             templateUsed: template
         )
 
-        return MeetingAnalysisResult(segments: segments, fullText: fullText, summary: summary)
+        let rawSuggestedTitle = (obj["suggestedTitle"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackMindMapTitle: String? = {
+            let mt = mindMap.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !mt.isEmpty, mt != title, mt.lowercased() != "main topic", mt.count >= 4 else { return nil }
+            return mt
+        }()
+        let resolvedSuggestedTitle = (rawSuggestedTitle?.isEmpty == false ? rawSuggestedTitle : fallbackMindMapTitle)
+
+        return MeetingAnalysisResult(
+            segments: segments,
+            fullText: fullText,
+            summary: summary,
+            suggestedTitle: resolvedSuggestedTitle
+        )
     }
 
     private func parseMindMapNode(_ dict: [String: Any]?) -> MindMapNode? {
