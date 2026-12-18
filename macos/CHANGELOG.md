@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [0.4.0-preview.3] - 2026-12-19
+
+### Added
+- **Local MCP Server (`127.0.0.1:38490`):** Built-in zero-dependency Streamable HTTP JSON-RPC 2.0 MCP server exposing read-only tools (`list_meetings`, `get_meeting_detail`, `search_meetings`, `list_recent_dictations`, `list_tasks`) for Antigravity, Claude Code, Cursor, and external AI clients, plus **Copy Agent Install Prompt** & **Copy JSON** in Settings > Integrations.
+- **Simple Settings Preset:** Added 1-click **Local / Private**, **Balanced**, and **Fastest** presets in `SimpleSettingsPresetView`, with an **Advanced / Per-Task Routing** toggle.
+- **Accidental Start Guard:** Silently ignores accidental short Quick Dictate presses (`< 0.5s` or empty audio) and prompts `Discard / Keep` for very short meeting recordings (`< 15s`, `< 5` words, and no slides).
+
+### Changed & Fixed
+- **Modular View Refactoring:** Split `SettingsAndDictionaryView.swift` and `MeetingsView.swift` into cohesive subviews under `Views/Settings/` and `Views/Meetings/`.
+- **Clean Build (Zero Warnings):** Resolved the `AVAudioPlayerNode.scheduleBuffer` async context compiler warning in `VoiceIsolationService.swift` via `renderIsolatedSpeechSync(from:)`.
+
 ## [0.4.0-preview.2] - 2026-12-16
 
 ### Added

@@ -36,6 +36,10 @@ final class WipaStore: ObservableObject {
                     MeetingDetectionService.shared.stopMonitoring()
                 }
             }
+            if oldValue.mcpServerEnabled != settings.mcpServerEnabled
+                || oldValue.mcpServerPort != settings.mcpServerPort {
+                WipaMCPServerService.shared.restart(settings: settings)
+            }
         }
     }
     @Published var dictations: [DictationEntry] = [] {
@@ -88,6 +92,8 @@ final class WipaStore: ObservableObject {
 
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
+    private let saveQueue = DispatchQueue(label: "com.wipa.store.save", qos: .utility)
+    private var pendingSaveWorkItems: [String: DispatchWorkItem] = [:]
     private var isLoading = true
 
     private init() {
@@ -370,11 +376,31 @@ final class WipaStore: ObservableObject {
         return try? decoder.decode(type, from: data)
     }
 
-    private func save<T: Encodable>(_ value: T, to filename: String) {
+    private func save<T: Encodable & Sendable>(_ value: T, to filename: String) {
         guard !isLoading else { return }
         let url = baseDirectory.appendingPathComponent(filename)
-        if let data = try? encoder.encode(value) {
-            try? data.write(to: url, options: .atomic)
+        pendingSaveWorkItems[filename]?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let localEncoder = JSONEncoder()
+            localEncoder.outputFormatting = self.encoder.outputFormatting
+            localEncoder.dateEncodingStrategy = .iso8601
+            if let data = try? localEncoder.encode(value) {
+                try? data.write(to: url, options: .atomic)
+            }
+        }
+        pendingSaveWorkItems[filename] = workItem
+        saveQueue.asyncAfter(deadline: .now() + 0.35, execute: workItem)
+    }
+
+    func flushPendingSaves() {
+        let items = pendingSaveWorkItems
+        pendingSaveWorkItems.removeAll()
+        for (_, item) in items {
+            item.cancel()
+            saveQueue.sync {
+                item.perform()
+            }
         }
     }
 

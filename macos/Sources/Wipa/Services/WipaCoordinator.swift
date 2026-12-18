@@ -1,6 +1,23 @@
 import Foundation
 import AppKit
 
+struct PendingAccidentalMeetingStop {
+    let title: String
+    let template: SummaryTemplate
+    let audioSource: MeetingAudioSource
+    let durationSeconds: TimeInterval
+    let audioFileName: String
+    let micAudioFileName: String?
+    let systemAudioFileName: String?
+    let micOnlyURL: URL?
+    let highlightTimestamps: [TimeInterval]
+    let slides: [MeetingSlideSnapshot]
+    let slideTimeline: [SlideTimelineEvent]
+    let transcript: [TranscriptSegment]
+    let liveDigests: [LiveMeetingBlockDigest]
+    let filesToDeleteOnDiscard: [URL]
+}
+
 @MainActor
 final class WipaCoordinator: ObservableObject {
     static let shared = WipaCoordinator()
@@ -11,6 +28,7 @@ final class WipaCoordinator: ObservableObject {
     @Published var draftMeetingTemplate: SummaryTemplate = .meetingNotes
     @Published var isConfirmingCancelMeeting: Bool = false
     @Published var isShowingSilenceGuardPrompt: Bool = false
+    @Published var pendingAccidentalMeetingStop: PendingAccidentalMeetingStop?
     @Published var continuousSilenceSeconds: Int = 0
     @Published var activeDictationContext: DictationContextSnapshot = .empty
     @Published var activeDictationTriggerIsHold: Bool = false
@@ -30,6 +48,7 @@ final class WipaCoordinator: ObservableObject {
     private var silenceGuardTimer: Timer?
     private var activeMeetingSource: MeetingAudioSource = .micAndSystem
     private var oneShotDictationStyleOverride: DictationStyle?
+    private var dictationStartTime: Date?
     private var meetingProcessingTasks: [UUID: Task<Void, Never>] = [:]
     @Published var activeProcessingMeetingIDs: Set<UUID> = []
     @Published var processingStatusByMeeting: [UUID: String] = [:]
@@ -176,6 +195,7 @@ final class WipaCoordinator: ObservableObject {
             do {
                 activeStreamingPurpose = .dictation
                 try await openThaiStream.startLiveStreaming(baseURL: store.settings.openThaiASRBaseURL)
+                dictationStartTime = Date()
                 armEscapeCancel()
                 setHUD(.recordingDictation)
                 return
@@ -192,6 +212,7 @@ final class WipaCoordinator: ObservableObject {
                 do {
                     activeStreamingPurpose = .dictation
                     try await openThaiStream.startLiveStreaming(baseURL: store.settings.openThaiASRBaseURL)
+                    dictationStartTime = Date()
                     WipaLogger.shared.info("Dictation", "Auto mode connected to live OpenThai 2.0 ASR Streaming")
                     armEscapeCancel()
                     setHUD(.recordingDictation)
@@ -207,6 +228,7 @@ final class WipaCoordinator: ObservableObject {
         let url = store.audioURL(for: fileName)
         do {
             try await recorder.startRecording(to: url, purpose: .dictation)
+            dictationStartTime = Date()
             WipaLogger.shared.info("Dictation", "Started file recording -> \(fileName)")
             armEscapeCancel()
             setHUD(.recordingDictation)
@@ -231,6 +253,7 @@ final class WipaCoordinator: ObservableObject {
         hotkeys.resetHoldToTalkState()
         activeDictationTriggerIsHold = false
         activeDictationIsHandsFreeLocked = false
+        dictationStartTime = nil
         var cancelled = false
         if openThaiStream.isStreaming {
             activeStreamingPurpose = nil
@@ -289,12 +312,23 @@ final class WipaCoordinator: ObservableObject {
         activeDictationIsHandsFreeLocked = false
         if openThaiStream.isStreaming && activeStreamingPurpose == .dictation {
             activeStreamingPurpose = nil
+            let elapsed = dictationStartTime.map { Date().timeIntervalSince($0) }
+            dictationStartTime = nil
             let streamed = await openThaiStream.stopLiveStreaming()
-            guard !streamed.text.isEmpty else {
-                let msg = "ไม่พบคำพูดจาก OpenThai 2.0 ASR Streaming (ระยะเวลา \(String(format: "%.1f", streamed.duration)) วินาที) กรุณาเช็กไมโครโฟน"
-                WipaLogger.shared.warning("Dictation", msg)
-                errorMessage = msg
-                showHUDTransient(.error(L10n.t("ไม่พบคำพูดจากไมโครโฟน", "No speech detected from microphone")))
+            let duration = streamed.duration > 0 ? streamed.duration : (elapsed ?? 0)
+            let trimmedRaw = streamed.text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if duration < 0.5 || trimmedRaw.isEmpty {
+                WipaSoundService.shared.playCancel()
+                if duration < 0.5 {
+                    WipaLogger.shared.info("Dictation", "Short-audio guard cancelled live dictation (duration=\(String(format: "%.2f", duration))s)")
+                    showHUDTransient(.completed(L10n.t("กดสั้นเกินไป — ยกเลิกอัตโนมัติ", "Too short — ignored")))
+                } else {
+                    let msg = "ไม่พบคำพูดจาก OpenThai 2.0 ASR Streaming (ระยะเวลา \(String(format: "%.1f", duration)) วินาที) กรุณาเช็กไมโครโฟน"
+                    WipaLogger.shared.warning("Dictation", msg)
+                    errorMessage = msg
+                    showHUDTransient(.error(L10n.t("ไม่พบคำพูดจากไมโครโฟน", "No speech detected from microphone")))
+                }
                 return
             }
 
@@ -433,8 +467,22 @@ final class WipaCoordinator: ObservableObject {
             return
         }
 
-        guard let capture = recorder.stopRecording() else { return }
-        WipaLogger.shared.info("Dictation", "Stopped file recording (duration=\(String(format: "%.1f", capture.duration))s)")
+        guard let capture = recorder.stopRecording() else {
+            dictationStartTime = nil
+            return
+        }
+        let elapsed = dictationStartTime.map { Date().timeIntervalSince($0) }
+        dictationStartTime = nil
+        let effectiveDuration = capture.duration > 0 ? capture.duration : (elapsed ?? 0)
+        WipaLogger.shared.info("Dictation", "Stopped file recording (duration=\(String(format: "%.2f", effectiveDuration))s)")
+
+        if effectiveDuration < 0.5 {
+            try? FileManager.default.removeItem(at: capture.url)
+            WipaSoundService.shared.playCancel()
+            WipaLogger.shared.info("Dictation", "Short-audio guard cancelled file dictation (duration=\(String(format: "%.2f", effectiveDuration))s)")
+            showHUDTransient(.completed(L10n.t("กดสั้นเกินไป — ยกเลิกอัตโนมัติ", "Too short — ignored")))
+            return
+        }
 
         let ctx = activeDictationContext
         let styleOverride = oneShotDictationStyleOverride
@@ -487,7 +535,7 @@ final class WipaCoordinator: ObservableObject {
                 ? (cleanedText: outputRaw, shouldSubmit: false)
                 : extractVoiceSubmitIntent(from: outputRaw)
             let finalPolished = store.applySnippets(to: store.applyDictionary(to: rawSubmitCheck.cleanedText)).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !finalPolished.isEmpty else {
+            guard !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !finalPolished.isEmpty else {
                 let preserved = preserveFailedAudio(capture.url)
                 let msg = "ถอดเสียงได้ค่าว่าง (อัดไป \(String(format: "%.1f", capture.duration)) วินาที) — เก็บไฟล์เสียงสำรองไว้ให้แล้วที่ \(preserved.lastPathComponent) กรุณาตรวจไมโครโฟนหรือเปิดใช้ OpenThai 2.0 ASR Streaming"
                 WipaLogger.shared.error("Dictation", msg)
@@ -865,6 +913,7 @@ final class WipaCoordinator: ObservableObject {
             ? "บันทึกการประชุม \(formattedDateNow())"
             : title
 
+        let pending: PendingAccidentalMeetingStop
         if source == .systemOnly {
             guard let sysCapture = await systemCapture.stopSystemAudioCapture() else {
                 systemCapture.clearCapturedSlides()
@@ -878,71 +927,122 @@ final class WipaCoordinator: ObservableObject {
             let actualDuration = VoiceIsolationService.shared.audioDuration(of: sysCapture.url)
             let finalDuration = actualDuration > 0 ? actualDuration : sysCapture.duration
 
-            let meeting = MeetingRecording(
+            pending = PendingAccidentalMeetingStop(
                 title: cleanTitle,
+                template: template,
+                audioSource: .systemOnly,
                 durationSeconds: finalDuration,
                 audioFileName: sysCapture.url.lastPathComponent,
                 micAudioFileName: nil,
                 systemAudioFileName: nil,
-                audioSource: .systemOnly,
+                micOnlyURL: nil,
                 highlightTimestamps: sysCapture.highlights,
                 slides: slides,
                 slideTimeline: timeline,
                 transcript: liveSegments,
-                fullTranscriptText: liveSegments.map { "[\($0.timestamp)] \($0.speaker): \($0.text)" }.joined(separator: "\n"),
                 liveDigests: liveDigests,
-                isProcessing: true
+                filesToDeleteOnDiscard: [sysCapture.url]
             )
-            store.meetings.insert(meeting, at: 0)
-            store.selectedMeetingID = meeting.id
-            WipaLogger.shared.info("Meeting", "Finished system-only recording (duration=\(String(format: "%.1f", finalDuration))s, slides=\(slides.count))")
-            await processMeeting(meetingID: meeting.id, template: template)
+        } else {
+            guard let capture = recorder.stopRecording() else { return }
+            let systemResult = await systemCapture.stopSystemAudioCapture()
+            let systemAudioURL = systemResult?.url
+            systemCapture.clearCapturedSlides()
+
+            var playbackFileName = capture.url.lastPathComponent
+            var savedMicFileName: String? = nil
+            var savedSystemFileName: String? = systemAudioURL?.lastPathComponent
+            var filesToDelete: [URL] = [capture.url]
+            if let sysURL = systemAudioURL {
+                filesToDelete.append(sysURL)
+                savedMicFileName = capture.url.lastPathComponent
+                let mixFileName = "meeting-\(UUID().uuidString)-mix.m4a"
+                let mixURL = store.audioURL(for: mixFileName)
+                if let merged = await systemCapture.mergeAudioTracks(micURL: capture.url, systemURL: sysURL, outputURL: mixURL) {
+                    playbackFileName = merged.lastPathComponent
+                    filesToDelete.append(merged)
+                }
+            } else {
+                savedSystemFileName = nil
+            }
+
+            let playbackURL = store.audioURL(for: playbackFileName)
+            let actualDuration = VoiceIsolationService.shared.audioDuration(of: playbackURL)
+            let finalDuration = actualDuration > 0 ? actualDuration : capture.duration
+
+            pending = PendingAccidentalMeetingStop(
+                title: cleanTitle,
+                template: template,
+                audioSource: systemAudioURL != nil ? .micAndSystem : .micOnly,
+                durationSeconds: finalDuration,
+                audioFileName: playbackFileName,
+                micAudioFileName: savedMicFileName,
+                systemAudioFileName: savedSystemFileName,
+                micOnlyURL: systemAudioURL != nil ? capture.url : nil,
+                highlightTimestamps: capture.highlights,
+                slides: slides,
+                slideTimeline: timeline,
+                transcript: liveSegments,
+                liveDigests: liveDigests,
+                filesToDeleteOnDiscard: filesToDelete
+            )
+        }
+
+        let liveWordCount = countWords(in: pending.transcript)
+        if pending.durationSeconds < 15 && liveWordCount < 5 && pending.slides.isEmpty {
+            pendingAccidentalMeetingStop = pending
+            WipaLogger.shared.info("Meeting", "Accidental start guard triggered (duration=\(String(format: "%.1f", pending.durationSeconds))s, words=\(liveWordCount), slides=0)")
             return
         }
 
-        guard let capture = recorder.stopRecording() else { return }
-        let systemResult = await systemCapture.stopSystemAudioCapture()
-        let systemAudioURL = systemResult?.url
-        systemCapture.clearCapturedSlides()
+        await commitAndProcessMeeting(pending)
+    }
 
-        var playbackFileName = capture.url.lastPathComponent
-        var savedMicFileName: String? = nil
-        var savedSystemFileName: String? = systemAudioURL?.lastPathComponent
+    func confirmKeepPendingMeeting() async {
+        guard let pending = pendingAccidentalMeetingStop else { return }
+        pendingAccidentalMeetingStop = nil
+        WipaLogger.shared.info("Meeting", "User chose to keep short meeting (duration=\(String(format: "%.1f", pending.durationSeconds))s)")
+        await commitAndProcessMeeting(pending)
+    }
 
-        if let sysURL = systemAudioURL {
-            savedMicFileName = capture.url.lastPathComponent
-            let mixFileName = "meeting-\(UUID().uuidString)-mix.m4a"
-            let mixURL = store.audioURL(for: mixFileName)
-            if let merged = await systemCapture.mergeAudioTracks(micURL: capture.url, systemURL: sysURL, outputURL: mixURL) {
-                playbackFileName = merged.lastPathComponent
-            }
-        } else {
-            savedSystemFileName = nil
+    func discardPendingMeeting() {
+        guard let pending = pendingAccidentalMeetingStop else { return }
+        pendingAccidentalMeetingStop = nil
+        for url in pending.filesToDeleteOnDiscard {
+            try? FileManager.default.removeItem(at: url)
         }
+        store.lastStatusBanner = L10n.t("ยกเลิกการอัดเสียงแล้ว (ไม่ได้บันทึก)", "Recording discarded")
+        WipaLogger.shared.info("Meeting", "User discarded accidental meeting recording (duration=\(String(format: "%.1f", pending.durationSeconds))s)")
+    }
 
-        let playbackURL = store.audioURL(for: playbackFileName)
-        let actualDuration = VoiceIsolationService.shared.audioDuration(of: playbackURL)
-        let finalDuration = actualDuration > 0 ? actualDuration : capture.duration
+    private func countWords(in segments: [TranscriptSegment]) -> Int {
+        segments
+            .map(\.text)
+            .joined(separator: " ")
+            .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+            .count
+    }
 
+    private func commitAndProcessMeeting(_ pending: PendingAccidentalMeetingStop) async {
         let meeting = MeetingRecording(
-            title: cleanTitle,
-            durationSeconds: finalDuration,
-            audioFileName: playbackFileName,
-            micAudioFileName: savedMicFileName,
-            systemAudioFileName: savedSystemFileName,
-            audioSource: systemAudioURL != nil ? .micAndSystem : .micOnly,
-            highlightTimestamps: capture.highlights,
-            slides: slides,
-            slideTimeline: timeline,
-            transcript: liveSegments,
-            fullTranscriptText: liveSegments.map { "[\($0.timestamp)] \($0.speaker): \($0.text)" }.joined(separator: "\n"),
-            liveDigests: liveDigests,
+            title: pending.title,
+            durationSeconds: pending.durationSeconds,
+            audioFileName: pending.audioFileName,
+            micAudioFileName: pending.micAudioFileName,
+            systemAudioFileName: pending.systemAudioFileName,
+            audioSource: pending.audioSource,
+            highlightTimestamps: pending.highlightTimestamps,
+            slides: pending.slides,
+            slideTimeline: pending.slideTimeline,
+            transcript: pending.transcript,
+            fullTranscriptText: pending.transcript.map { "[\($0.timestamp)] \($0.speaker): \($0.text)" }.joined(separator: "\n"),
+            liveDigests: pending.liveDigests,
             isProcessing: true
         )
         store.meetings.insert(meeting, at: 0)
         store.selectedMeetingID = meeting.id
-
-        await processMeeting(meetingID: meeting.id, template: template, micOnlyURL: systemAudioURL != nil ? capture.url : nil)
+        WipaLogger.shared.info("Meeting", "Committed meeting recording (source=\(pending.audioSource.rawValue), duration=\(String(format: "%.1f", pending.durationSeconds))s, slides=\(pending.slides.count))")
+        await processMeeting(meetingID: meeting.id, template: pending.template, micOnlyURL: pending.micOnlyURL)
     }
 
     func importMeetingAudio(from sourceURL: URL, template: SummaryTemplate) async {

@@ -1001,12 +1001,25 @@ final class AIService {
             { "title": "Action description", "owner": "Person or blank", "dueDate": "Date or blank" }
           ],
           "mindMap": {
-            "title": "Main Topic",
+            "title": "Core Meeting / Session Theme",
             "children": [
-              { "title": "Branch 1", "children": [{ "title": "Leaf 1", "children": [] }] }
+              {
+                "title": "Major Theme / Section (4–7 branches)",
+                "children": [
+                  {
+                    "title": "Sub-topic or Workflow",
+                    "children": [
+                      { "title": "Concrete takeaway, tool, metric, or decision (why it matters)", "children": [] }
+                    ]
+                  }
+                ]
+              }
             ]
           }
         }
+        MIND MAP QUALITY RULES:
+        - Build a 3-level hierarchy (Root → 4–7 major themes → sub-topics/workflows → concrete takeaways, tools, or decisions).
+        - Every node must be self-contained and informative (avoid vague 1–2 word stubs like "Skills" or "Overview"; include the key insight, e.g., "C2R2 Framework: Capture → Critique → Redesign → Rebuild").
         """
 
         let summaryOnlySchemaInstruction = """
@@ -1027,12 +1040,25 @@ final class AIService {
             { "title": "Action description", "owner": "Person or blank", "dueDate": "Date or blank" }
           ],
           "mindMap": {
-            "title": "Main Topic",
+            "title": "Core Meeting / Session Theme",
             "children": [
-              { "title": "Branch 1", "children": [{ "title": "Leaf 1", "children": [] }] }
+              {
+                "title": "Major Theme / Section (4–7 branches)",
+                "children": [
+                  {
+                    "title": "Sub-topic or Workflow",
+                    "children": [
+                      { "title": "Concrete takeaway, tool, metric, or decision (why it matters)", "children": [] }
+                    ]
+                  }
+                ]
+              }
             ]
           }
         }
+        MIND MAP QUALITY RULES:
+        - Build a 3-level hierarchy (Root → 4–7 major themes → sub-topics/workflows → concrete takeaways, tools, or decisions).
+        - Every node must be self-contained and informative (avoid vague 1–2 word stubs like "Skills" or "Overview"; include the key insight, e.g., "C2R2 Framework: Capture → Critique → Redesign → Rebuild").
         """
 
         let summarySettings = effectiveSettings.settings(for: .meetingSummary)
@@ -1072,8 +1098,16 @@ final class AIService {
             prepared = (raw, [])
 
         case .appleSpeech:
-            onStatusUpdate?(L10n.t("กำลังถอดเสียงด้วย Apple Speech...", "Transcribing with Apple Speech..."))
-            let raw = try await SpeechService.shared.transcribeAudioFile(url: workingAudioURL, language: effectiveSettings.language)
+            onStatusUpdate?(L10n.t("กำลังเตรียมและถอดเสียงด้วย Apple Speech...", "Preparing & transcribing with Apple Speech..."))
+            let raw = try await SpeechService.shared.transcribeAudioFile(
+                url: workingAudioURL,
+                language: effectiveSettings.language,
+                onProgress: { current, total in
+                    if total > 1 {
+                        onStatusUpdate?(L10n.t("กำลังถอดเสียงด้วย Apple Speech (\(current)/\(total))...", "Transcribing with Apple Speech (\(current)/\(total))..."))
+                    }
+                }
+            )
             prepared = (raw, [])
 
         case .openThaiDiarized, .auto:
@@ -1217,6 +1251,7 @@ final class AIService {
             settings: settings,
             onStatusUpdate: onStatusUpdate
         )
+        try Task.checkCancellation()
 
         // Apply highlight proximity flags
         let finalSegments: [TranscriptSegment] = alignedSegments.map { seg in
@@ -1272,12 +1307,25 @@ final class AIService {
             { "title": "Action description", "owner": "Person or blank", "dueDate": "Date or blank" }
           ],
           "mindMap": {
-            "title": "Main Topic",
+            "title": "Core Meeting / Session Theme",
             "children": [
-              { "title": "Branch 1", "children": [{ "title": "Leaf 1", "children": [] }] }
+              {
+                "title": "Major Theme / Section (4–7 branches)",
+                "children": [
+                  {
+                    "title": "Sub-topic or Workflow",
+                    "children": [
+                      { "title": "Concrete takeaway, tool, metric, or decision (why it matters)", "children": [] }
+                    ]
+                  }
+                ]
+              }
             ]
           }
         }
+        MIND MAP QUALITY RULES:
+        - Build a 3-level hierarchy (Root → 4–7 major themes → sub-topics/workflows → concrete takeaways, tools, or decisions).
+        - Every node must be self-contained and informative (avoid vague 1–2 word stubs like "Skills" or "Overview"; include the key insight, e.g., "C2R2 Framework: Capture → Critique → Redesign → Rebuild").
         """
 
         // If Phase 3 Rolling Block Digests exist, merge them directly (Map-Reduce reuse = ~70-80% fewer input tokens!)
@@ -1362,6 +1410,7 @@ final class AIService {
             var completedChunks = 0
 
             for batchStart in stride(from: 0, to: chunks.count, by: batchConcurrency) {
+                try Task.checkCancellation()
                 let batchEnd = min(batchStart + batchConcurrency, chunks.count)
                 onStatusUpdate?(L10n.t(
                     "กำลังสรุปเนื้อหาประชุมแบบแบ่งช่วง (\(batchStart + 1)–\(batchEnd)/\(chunks.count))...",
@@ -1374,7 +1423,7 @@ final class AIService {
                         let chunkNum = idx + 1
                         let totalChunks = chunks.count
                         group.addTask {
-                            let mapSystem = "You are a concise meeting note extractor. Summarize the given meeting section in the same language as the transcript without inventing facts."
+                            let mapSystem = "You are a concise meeting note extractor. Summarize the given meeting section in the same language as the transcript without inventing facts, preserving named frameworks, tools, workflows, and concrete takeaways."
                             let mapUser = """
                             Meeting title: "\(title)" (Part \(chunkNum) of \(totalChunks)).
                             Extract concise structured notes covering:
@@ -1404,6 +1453,7 @@ final class AIService {
                 .map { "### Part \($0.offset + 1)/\(chunks.count)\n\($0.element)" }
                 .joined(separator: "\n\n")
 
+            try Task.checkCancellation()
             onStatusUpdate?(L10n.t("กำลังรวมสรุปภาพรวมการประชุม...", "Synthesizing final meeting summary..."))
             WipaLogger.shared.info("MeetingAI", "Running Reduce pass on \(combinedPartials.count) chars of section summaries")
             finalUserPrompt = summarySchemaInstruction + "\n\nSection-by-section meeting notes (covering the entire recording):\n" + combinedPartials

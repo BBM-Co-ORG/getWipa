@@ -731,27 +731,28 @@ final class SlideOCRService: ObservableObject {
                     continuation.resume(returning: (text, false))
                 } catch {
                     let firstErr = error.localizedDescription
-                    Task { @MainActor in
-                        WipaLogger.shared.warning("SlideOCR", "Apple Vision (.accurate) failed for \(fileName) (\(firstErr)) — retrying (.accurate CPU/explicit-lang)")
+                    let isCRImageReaderError = firstErr.contains("CRImageReaderError")
+                    if !isCRImageReaderError {
+                        Task { @MainActor in
+                            WipaLogger.shared.warning("SlideOCR", "Apple Vision (.accurate) failed for \(fileName) (\(firstErr)) — retrying (.accurate CPU/explicit-lang)")
+                        }
+                        if let recoveredText = try? runVision(level: .accurate, autoDetectLanguage: false, useNormalizedImage: false, preferCPU: true) {
+                            continuation.resume(returning: (recoveredText, false))
+                            return
+                        }
                     }
                     do {
-                        let recoveredText = try runVision(level: .accurate, autoDetectLanguage: false, useNormalizedImage: false, preferCPU: true)
-                        continuation.resume(returning: (recoveredText, false))
-                    } catch {
-                        let secondErr = error.localizedDescription
+                        let fallbackText = try runVision(level: .fast, autoDetectLanguage: false, useNormalizedImage: true, preferCPU: false)
                         Task { @MainActor in
-                            WipaLogger.shared.warning("SlideOCR", "Apple Vision (.accurate CPU retry) failed for \(fileName) (\(secondErr)) — falling back to (.fast + langCorrection)")
+                            WipaLogger.shared.info("SlideOCR", "Apple Vision (.accurate) unavailable for \(fileName) (\(firstErr)) — used (.fast + langCorrection) fallback")
                         }
-                        do {
-                            let fallbackText = try runVision(level: .fast, autoDetectLanguage: false, useNormalizedImage: true, preferCPU: false)
-                            continuation.resume(returning: (fallbackText, true))
-                        } catch {
-                            let thirdErr = error.localizedDescription
-                            Task { @MainActor in
-                                WipaLogger.shared.warning("SlideOCR", "Apple Vision (.fast) also failed for \(fileName): \(thirdErr)")
-                            }
-                            continuation.resume(returning: ("", true))
+                        continuation.resume(returning: (fallbackText, true))
+                    } catch {
+                        let thirdErr = error.localizedDescription
+                        Task { @MainActor in
+                            WipaLogger.shared.warning("SlideOCR", "Apple Vision (.fast) also failed for \(fileName): \(thirdErr)")
                         }
+                        continuation.resume(returning: ("", true))
                     }
                 }
             }

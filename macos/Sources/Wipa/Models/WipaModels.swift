@@ -812,6 +812,8 @@ struct AppSettings: Codable, Equatable {
     var enableSilenceGuard: Bool = true
     var silenceGuardMinutes: Int = 5
     var ignoredMeetingApps: [String] = []
+    var mcpServerEnabled: Bool = true
+    var mcpServerPort: Int = 38490
 
     enum CodingKeys: String, CodingKey {
         case appLanguage, appearance, glassFinish, dictationHotkey, agentHotkey, slideCaptureHotkey, holdToTalkKey, enableDoubleTapHandsFree
@@ -830,6 +832,7 @@ struct AppSettings: Codable, Equatable {
         case webhookURL, workspaceNotesPath, defaultShortcutName
         case toolboxPinnedToolIDs, toolboxRecentToolIDs, toolboxLibraryIsGrid, taskGroups
         case enableAutoMeetingDetection, enableSilenceGuard, silenceGuardMinutes, ignoredMeetingApps
+        case mcpServerEnabled, mcpServerPort
     }
 
     init() {}
@@ -916,6 +919,9 @@ struct AppSettings: Codable, Equatable {
         enableSilenceGuard = try c.decodeIfPresent(Bool.self, forKey: .enableSilenceGuard) ?? true
         silenceGuardMinutes = max(1, try c.decodeIfPresent(Int.self, forKey: .silenceGuardMinutes) ?? 5)
         ignoredMeetingApps = try c.decodeIfPresent([String].self, forKey: .ignoredMeetingApps) ?? []
+        mcpServerEnabled = try c.decodeIfPresent(Bool.self, forKey: .mcpServerEnabled) ?? true
+        let rawMCPPort = try c.decodeIfPresent(Int.self, forKey: .mcpServerPort) ?? 38490
+        mcpServerPort = (1024...65535).contains(rawMCPPort) ? rawMCPPort : 38490
     }
 
     func route(for task: AITaskType) -> TaskAIRoute {

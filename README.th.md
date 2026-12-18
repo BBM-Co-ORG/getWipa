@@ -8,7 +8,7 @@
 
 ---
 
-## ความสามารถหลัก (v0.4.0-preview.2)
+## ความสามารถหลัก (v0.4.0-preview.3)
 
 ### 1. พิมพ์เสียงทันที (Quick Dictate — `⌥ ขวา` กดค้าง / `⌥D`)
 - **Hold-to-Talk & Hands-Free Lock:** กด `⌥ ขวา` (หรือ `Fn` / `⌘ ขวา` / `⌃ ขวา`) ค้างไว้แล้วพูด ปล่อยมือปุ๊บวางข้อความทันที หรือแตะ 2 ทีเพื่อล็อกโหมดแฮนด์ฟรี และกด `Esc` ยกเลิกได้ตลอดเวลา
@@ -41,7 +41,7 @@
 
 | แพลตฟอร์ม | สถานะ | ดาวน์โหลด |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon, macOS 14+) | **เปิดให้ทดลองแล้ว (`v0.4.0-preview.2`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
+| **macOS** (Apple Silicon, macOS 14+) | **เปิดให้ทดลองแล้ว (`v0.4.0-preview.3`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
 | **Windows / Android / iOS** | อยู่ในแผนพัฒนา | เร็วๆ นี้ |
 
 ### วิธีติดตั้งบน macOS

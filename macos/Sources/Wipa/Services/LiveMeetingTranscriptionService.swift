@@ -320,11 +320,21 @@ final class LiveMeetingTranscriptionService: ObservableObject {
         }
     }
 
-    /// Prefers free local ASR (OpenThai 2.0 local server -> Apple Speech On-Device) so live transcription
-    /// never unexpectedly burns Cloud API quota or fails on Gemini audio limits when local ASR is available.
+    /// Prefers free local ASR (OpenThai 2.0 local server for Thai/Auto -> Apple Speech On-Device) so live transcription
+    /// never unexpectedly burns Cloud API quota, and skips Thai-focused OpenThai when language is English.
     private func transcribeLiveChunkLocalFirst(wavURL: URL, settings: AppSettings) async throws -> String {
-        if settings.asrEngine == .appleSpeech {
-            return try await SpeechService.shared.transcribeAudioFile(url: wavURL, language: settings.language)
+        if settings.asrEngine == .appleSpeech || settings.language == .english {
+            do {
+                return try await SpeechService.shared.transcribeAudioFile(
+                    url: wavURL,
+                    language: settings.language,
+                    treatNoSpeechAsEmpty: true
+                )
+            } catch {
+                // Only fall back to Cloud API if Apple Speech is unavailable/unauthorized, not for empty/silent chunks
+                WipaLogger.shared.warning("LiveMeetingASR", "Apple Speech live chunk failed, falling back to configured ASR: \(error.localizedDescription)")
+                return try await AIService.shared.transcribeAudioOnly(audioURL: wavURL, settings: settings)
+            }
         }
         let openThai = OpenThaiStreamingService.shared
         let reachable = openThai.serverReachable ? true : await openThai.pingASRServer(baseURL: settings.openThaiASRBaseURL)
@@ -339,7 +349,11 @@ final class LiveMeetingTranscriptionService: ObservableObject {
             }
         }
         do {
-            return try await SpeechService.shared.transcribeAudioFile(url: wavURL, language: settings.language)
+            return try await SpeechService.shared.transcribeAudioFile(
+                url: wavURL,
+                language: settings.language,
+                treatNoSpeechAsEmpty: true
+            )
         } catch {
             return try await AIService.shared.transcribeAudioOnly(audioURL: wavURL, settings: settings)
         }

@@ -20,6 +20,7 @@ final class WipaAppDelegate: NSObject, NSApplicationDelegate {
         FloatingHUDController.shared.startObserving()
         FloatingMeetingBarController.shared.startObserving()
         MeetingDetectionService.shared.startMonitoring()
+        WipaMCPServerService.shared.startIfEnabled(settings: WipaStore.shared.settings)
         NSApp.activate(ignoringOtherApps: true)
         handleLaunchAssistantCommandIfRequested()
     }
@@ -51,10 +52,12 @@ final class WipaAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        WipaStore.shared.flushPendingSaves()
         MeetingDetectionService.shared.stopMonitoring()
         HotkeyAndPasteService.shared.unregisterHotkeys()
         OpenThaiStreamingService.shared.stopLocalSidecar()
         WipaToolboxService.shared.cleanupOnTerminate()
+        WipaMCPServerService.shared.stop()
     }
 }
 
