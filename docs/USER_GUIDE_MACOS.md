@@ -2,7 +2,7 @@
 
 # Wipa — Complete User Guide (English)
 
-**Wipa** (`v0.4.0-preview.3`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and an 18-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
+**Wipa** (`v0.4.0-preview.4`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and an 18-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
 
 ---
 

@@ -111,7 +111,7 @@ enum SimpleSettingsPreset: String, CaseIterable, Identifiable {
         }
 
         if settings.provider != .onDevice
-            && settings.asrEngine == .openThaiStreaming
+            && (settings.asrEngine == .auto || settings.asrEngine == .openThaiStreaming)
             && settings.openThaiASRLatency == .ultraFast80
             && settings.slideOCREngine == .appleVision
             && settings.dictationPolishSpeed == .fast {
@@ -150,7 +150,7 @@ enum SimpleSettingsPreset: String, CaseIterable, Identifiable {
             draft.dictationPolishSpeed = .balanced
         case .fastest:
             draft.provider = draft.provider.isRealLLM ? draft.provider : preferredCloudOrCLIProvider
-            draft.asrEngine = .openThaiStreaming
+            draft.asrEngine = .auto
             draft.openThaiASRLatency = .ultraFast80
             draft.slideOCREngine = .appleVision
             draft.dictationPolishSpeed = .fast

@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+## [0.4.0-preview.4] - 2026-12-19
+
+### Fixed
+- **Low-Latency Gemini Dictation Polish:** Disabled Gemini thinking (`thinkingConfig`) for Quick Dictate polishing and voice-command text edits on Flash models (`gemini-2.5-flash`, `gemini-2.5-flash-lite`, `gemini-flash-latest`, `gemini-3-*`), eliminating 10–30 second post-release pauses.
+- **Hold-to-Talk (`Right ⌥`) Short-Press Race Condition:** Added `isStartingDictation` / `pendingHoldToTalkRelease` synchronization in `WipaCoordinator` so releasing Push-to-Talk while OpenThai ASR WebSocket or mic capture is still initializing immediately stops and finalizes cleanly.
+- **Fastest Preset First-Run Safety:** Updated the 1-click **Fastest ⚡** preset in `SimpleSettingsPresetView` to use `Auto` ASR (`80ms` OpenThai Streaming when installed, automatic fallback to on-device Apple Speech for fresh installs without Python `.venv`).
+
+### Security
+- **Local MCP Server Hardening:** Removed wildcard `Access-Control-Allow-Origin: *` and enforced strict localhost-only `Host` and `Origin` header validation (`127.0.0.1`, `localhost`, `::1`) in `WipaMCPServerService` to prevent DNS rebinding and cross-origin browser exfiltration.
+
+### Added
+- **Automated Unit Tests (`WipaTests`):** Added `macos/Tests/WipaTests/WipaCoreTests.swift` covering MCP localhost `Host`/`Origin` validation, Simple Settings presets & first-run defaults, and Fast Polish eligibility.
+
 ## [0.4.0-preview.3] - 2026-12-19
 
 ### Added

@@ -28,6 +28,11 @@ let package = Package(
                 .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("CoreMedia")
             ]
+        ),
+        .testTarget(
+            name: "WipaTests",
+            dependencies: ["Wipa"],
+            path: "Tests/WipaTests"
         )
     ]
 )

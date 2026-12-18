@@ -709,7 +709,7 @@ final class AIService {
             Spoken transcript:
             \(rawText)
             """
-            return try await callGeminiText(prompt: prompt, settings: settings).trimmingCharacters(in: .whitespacesAndNewlines)
+            return try await callGeminiText(prompt: prompt, settings: settings, disableThinking: true).trimmingCharacters(in: .whitespacesAndNewlines)
         case .openAI:
             return try await callOpenAIChat(system: system, user: rawText, settings: settings).trimmingCharacters(in: .whitespacesAndNewlines)
         case .claudeAPI:
@@ -788,7 +788,7 @@ final class AIService {
 
         switch settings.provider {
         case .gemini:
-            return try await callGeminiText(prompt: system + "\n\n" + userPayload, settings: settings)
+            return try await callGeminiText(prompt: system + "\n\n" + userPayload, settings: settings, disableThinking: true)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         case .openAI:
             return try await callOpenAIChat(system: system, user: userPayload, settings: settings)
@@ -2585,7 +2585,20 @@ final class AIService {
         return try await executeGeminiRequest(body: body, settings: settings)
     }
 
-    private func callGeminiText(prompt: String, settings: AppSettings) async throws -> String {
+    private func callGeminiText(prompt: String, settings: AppSettings, disableThinking: Bool = false) async throws -> String {
+        var generationConfig: [String: Any] = [
+            "temperature": 0.2
+        ]
+        if disableThinking {
+            let model = (settings.geminiModel.isEmpty ? "gemini-2.5-flash" : settings.geminiModel).lowercased()
+            if !model.contains("pro") {
+                if model.contains("gemini-3") {
+                    generationConfig["thinkingConfig"] = ["thinkingLevel": "minimal"]
+                } else if model.contains("2.5") || model == "gemini-flash-latest" {
+                    generationConfig["thinkingConfig"] = ["thinkingBudget": 0]
+                }
+            }
+        }
         let body: [String: Any] = [
             "contents": [
                 [
@@ -2594,9 +2607,7 @@ final class AIService {
                     ]
                 ]
             ],
-            "generationConfig": [
-                "temperature": 0.2
-            ]
+            "generationConfig": generationConfig
         ]
         return try await executeGeminiRequest(body: body, settings: settings)
     }

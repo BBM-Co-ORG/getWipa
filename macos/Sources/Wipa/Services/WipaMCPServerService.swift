@@ -168,17 +168,21 @@ final class WipaMCPServerService: ObservableObject {
     }
 
     private nonisolated func sendHTTPResponse(_ payload: HTTPResponsePayload, on connection: NWConnection) {
-        let header = [
+        var headerLines = [
             "HTTP/1.1 \(payload.statusCode) \(payload.statusText)",
             "Content-Type: \(payload.contentType)",
-            "Content-Length: \(payload.body.count)",
-            "Access-Control-Allow-Origin: *",
-            "Access-Control-Allow-Methods: GET, POST, OPTIONS",
-            "Access-Control-Allow-Headers: Content-Type, Accept, Mcp-Session-Id",
-            "Connection: close",
-            "",
-            ""
-        ].joined(separator: "\r\n")
+            "Content-Length: \(payload.body.count)"
+        ]
+        if let allowedOrigin = payload.allowedOrigin {
+            headerLines.append("Access-Control-Allow-Origin: \(allowedOrigin)")
+            headerLines.append("Vary: Origin")
+            headerLines.append("Access-Control-Allow-Methods: GET, POST, OPTIONS")
+            headerLines.append("Access-Control-Allow-Headers: Content-Type, Accept, Mcp-Session-Id")
+        }
+        headerLines.append("Connection: close")
+        headerLines.append("")
+        headerLines.append("")
+        let header = headerLines.joined(separator: "\r\n")
 
         var raw = Data(header.utf8)
         raw.append(payload.body)
@@ -191,28 +195,79 @@ final class WipaMCPServerService: ObservableObject {
     // MARK: - HTTP Routing
 
     private func routeHTTPRequest(_ request: ParsedHTTPRequest) -> HTTPResponsePayload {
+        // Defense against DNS rebinding and cross-origin browser exfiltration (MCP Streamable HTTP spec)
+        if let host = request.host, !Self.isAllowedLocalHost(host) {
+            WipaLogger.shared.warning("MCP", "Rejected request with disallowed Host header: \(host)")
+            return HTTPResponsePayload(
+                statusCode: 403,
+                statusText: "Forbidden",
+                body: Data(#"{"error":"Forbidden host"}"#.utf8)
+            )
+        }
+
+        var allowedOrigin: String?
+        if let origin = request.origin, !origin.isEmpty {
+            guard Self.isAllowedLocalOrigin(origin) else {
+                WipaLogger.shared.warning("MCP", "Rejected request with disallowed Origin header: \(origin)")
+                return HTTPResponsePayload(
+                    statusCode: 403,
+                    statusText: "Forbidden",
+                    body: Data(#"{"error":"Forbidden origin"}"#.utf8)
+                )
+            }
+            allowedOrigin = origin
+        }
+
         let pathOnly = request.path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? request.path
 
         if request.method == "OPTIONS" {
-            return HTTPResponsePayload(statusCode: 204, statusText: "No Content", body: Data())
+            return HTTPResponsePayload(statusCode: 204, statusText: "No Content", body: Data(), allowedOrigin: allowedOrigin)
         }
 
         if request.method == "GET" && pathOnly == "/health" {
             let body = Data(#"{"status":"ok","server":"wipa-mcp"}"#.utf8)
-            return HTTPResponsePayload(statusCode: 200, statusText: "OK", body: body)
+            return HTTPResponsePayload(statusCode: 200, statusText: "OK", body: body, allowedOrigin: allowedOrigin)
         }
 
         if request.method == "POST" && pathOnly == "/mcp" {
-            return handleMCPPost(body: request.body)
+            let res = handleMCPPost(body: request.body)
+            return HTTPResponsePayload(statusCode: res.statusCode, statusText: res.statusText, body: res.body, allowedOrigin: allowedOrigin)
         }
 
         if pathOnly == "/mcp" {
             let body = Data(#"{"error":"Method Not Allowed"}"#.utf8)
-            return HTTPResponsePayload(statusCode: 405, statusText: "Method Not Allowed", body: body)
+            return HTTPResponsePayload(statusCode: 405, statusText: "Method Not Allowed", body: body, allowedOrigin: allowedOrigin)
         }
 
         let body = Data(#"{"error":"Not Found"}"#.utf8)
-        return HTTPResponsePayload(statusCode: 404, statusText: "Not Found", body: body)
+        return HTTPResponsePayload(statusCode: 404, statusText: "Not Found", body: body, allowedOrigin: allowedOrigin)
+    }
+
+    nonisolated static func isAllowedLocalHost(_ rawHost: String) -> Bool {
+        let trimmed = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return false }
+        let hostOnly: String
+        if trimmed.hasPrefix("[") {
+            if let closing = trimmed.firstIndex(of: "]") {
+                hostOnly = String(trimmed[trimmed.index(after: trimmed.startIndex)..<closing])
+            } else {
+                return false
+            }
+        } else {
+            hostOnly = trimmed.split(separator: ":", maxSplits: 1).first.map(String.init) ?? trimmed
+        }
+        return hostOnly == "127.0.0.1" || hostOnly == "localhost" || hostOnly == "::1"
+    }
+
+    nonisolated static func isAllowedLocalOrigin(_ rawOrigin: String) -> Bool {
+        let trimmed = rawOrigin.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = url.host?.lowercased() else {
+            return false
+        }
+        return host == "127.0.0.1" || host == "localhost" || host == "::1"
     }
 
     // MARK: - JSON-RPC 2.0 & MCP Dispatch
@@ -692,12 +747,18 @@ final class WipaMCPServerService: ObservableObject {
         let path = String(parts[1])
 
         var contentLength = 0
+        var hostHeader: String?
+        var originHeader: String?
         for line in lines.dropFirst() {
             guard let colon = line.firstIndex(of: ":") else { continue }
             let key = line[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
             if key == "content-length" {
-                let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
                 contentLength = Int(value) ?? 0
+            } else if key == "host" {
+                hostHeader = value
+            } else if key == "origin" {
+                originHeader = value
             }
         }
 
@@ -711,13 +772,15 @@ final class WipaMCPServerService: ObservableObject {
             ? Data(data[bodyStart..<(bodyStart + contentLength)])
             : Data()
 
-        return ParsedHTTPRequest(method: method, path: path, body: body)
+        return ParsedHTTPRequest(method: method, path: path, host: hostHeader, origin: originHeader, body: body)
     }
 }
 
 private struct ParsedHTTPRequest: Sendable {
     let method: String
     let path: String
+    let host: String?
+    let origin: String?
     let body: Data
 }
 
@@ -726,4 +789,5 @@ private struct HTTPResponsePayload: Sendable {
     let statusText: String
     let contentType: String = "application/json; charset=utf-8"
     let body: Data
+    var allowedOrigin: String? = nil
 }

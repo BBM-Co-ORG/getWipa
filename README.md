@@ -8,7 +8,7 @@
 
 ---
 
-## Key Capabilities (v0.4.0-preview.3)
+## Key Capabilities (v0.4.0-preview.4)
 
 ### 1. Quick Dictate (`Right ⌥` Hold-to-Talk / `⌥D`)
 - **Hold-to-Talk & Hands-Free Lock:** Hold **Right `⌥`** (configurable to `Fn`, Right `⌘`, or Right `⌃`) to speak and release to polish & paste instantly — or double-tap to lock hands-free recording. Press `Esc` anytime to cancel.
@@ -41,7 +41,7 @@
 
 | Platform | Status | Download |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon, macOS 14+) | **Preview Available (`v0.4.0-preview.3`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
+| **macOS** (Apple Silicon, macOS 14+) | **Preview Available (`v0.4.0-preview.4`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
 | **Windows / Android / iOS** | Planned | Coming soon |
 
 ### Installing macOS Preview

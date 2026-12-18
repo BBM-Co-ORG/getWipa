@@ -49,6 +49,8 @@ final class WipaCoordinator: ObservableObject {
     private var activeMeetingSource: MeetingAudioSource = .micAndSystem
     private var oneShotDictationStyleOverride: DictationStyle?
     private var dictationStartTime: Date?
+    private var isStartingDictation: Bool = false
+    private var pendingHoldToTalkRelease: Bool = false
     private var meetingProcessingTasks: [UUID: Task<Void, Never>] = [:]
     @Published var activeProcessingMeetingIDs: Set<UUID> = []
     @Published var processingStatusByMeeting: [UUID: String] = [:]
@@ -100,6 +102,8 @@ final class WipaCoordinator: ObservableObject {
                     || (self.recorder.isRecording && self.recorder.activeMode == .dictation)
                 if isDictating {
                     await self.finishDictationRecording()
+                } else if self.isStartingDictation {
+                    self.pendingHoldToTalkRelease = true
                 }
             }
         }
@@ -156,7 +160,7 @@ final class WipaCoordinator: ObservableObject {
     }
 
     func startDictationRecording(isHold: Bool, isHandsFree: Bool, styleOverride: DictationStyle? = nil) async {
-        guard !openThaiStream.isStreaming && !recorder.isRecording else { return }
+        guard !openThaiStream.isStreaming && !recorder.isRecording && !isStartingDictation else { return }
 
         // Prevent race condition when user re-triggers while previous dictation is still processing
         if isBusy {
@@ -174,6 +178,10 @@ final class WipaCoordinator: ObservableObject {
             hotkeys.resetHoldToTalkState()
             return
         }
+
+        isStartingDictation = true
+        pendingHoldToTalkRelease = false
+        defer { isStartingDictation = false }
 
         oneShotDictationStyleOverride = styleOverride
         activeDictationTriggerIsHold = isHold
@@ -198,6 +206,10 @@ final class WipaCoordinator: ObservableObject {
                 dictationStartTime = Date()
                 armEscapeCancel()
                 setHUD(.recordingDictation)
+                if pendingHoldToTalkRelease {
+                    pendingHoldToTalkRelease = false
+                    await finishDictationRecording()
+                }
                 return
             } catch {
                 activeStreamingPurpose = nil
@@ -216,6 +228,10 @@ final class WipaCoordinator: ObservableObject {
                     WipaLogger.shared.info("Dictation", "Auto mode connected to live OpenThai 2.0 ASR Streaming")
                     armEscapeCancel()
                     setHUD(.recordingDictation)
+                    if pendingHoldToTalkRelease {
+                        pendingHoldToTalkRelease = false
+                        await finishDictationRecording()
+                    }
                     return
                 } catch {
                     activeStreamingPurpose = nil
@@ -232,6 +248,10 @@ final class WipaCoordinator: ObservableObject {
             WipaLogger.shared.info("Dictation", "Started file recording -> \(fileName)")
             armEscapeCancel()
             setHUD(.recordingDictation)
+            if pendingHoldToTalkRelease {
+                pendingHoldToTalkRelease = false
+                await finishDictationRecording()
+            }
         } catch {
             WipaLogger.shared.error("Dictation", "Mic recording failed: \(error.localizedDescription)")
             errorMessage = error.localizedDescription
@@ -249,6 +269,7 @@ final class WipaCoordinator: ObservableObject {
     }
 
     func cancelActiveVoiceRecording() async {
+        pendingHoldToTalkRelease = false
         hotkeys.stopEscapeCancelMonitor()
         hotkeys.resetHoldToTalkState()
         activeDictationTriggerIsHold = false
