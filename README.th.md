@@ -8,7 +8,7 @@
 
 ---
 
-## ความสามารถหลัก (v0.4.0-preview.4)
+## ความสามารถหลัก (v0.4.0-preview.5)
 
 ### 1. พิมพ์เสียงทันที (Quick Dictate — `⌥ ขวา` กดค้าง / `⌥D`)
 - **Hold-to-Talk & Hands-Free Lock:** กด `⌥ ขวา` (หรือ `Fn` / `⌘ ขวา` / `⌃ ขวา`) ค้างไว้แล้วพูด ปล่อยมือปุ๊บวางข้อความทันที หรือแตะ 2 ทีเพื่อล็อกโหมดแฮนด์ฟรี และกด `Esc` ยกเลิกได้ตลอดเวลา
@@ -25,13 +25,15 @@
 - **Local Speaker Diarization, Reprocess แบบไม่บล็อกจอ & Click-to-Seek:** แยกผู้พูดจากโทนเสียงจริงออฟไลน์ (Pyannote 3.0 + TitaNet), คลิกเปลี่ยนชื่อผู้พูดครั้งเดียวอัปเดตทั้งเทปและสรุป, ประมวลผลใหม่ในพื้นหลังพร้อมแถบสถานะด้านบนโดยยังเปิดอ่านเทป/สไลด์/สรุปเดิมได้ตลอด และคลิกปุ่มเวลาเพื่อกระโดดไฟล์เสียงไปฟังทันที
 - **ส่งออก 1 คลิก (`⌘⇧E`):** คัดลอกสำหรับ LINE/Slack, ส่งออก Markdown พร้อมรูปสไลด์ลง `~/Documents/WipaNotes`, และสร้างร่างอีเมล Follow-up ใน Apple Mail
 
-### 3. ผู้ช่วยวิภา (Wipa Assistant — `⌥A`)
+### 3. ผู้ช่วยวิภา (Wipa Assistant — `⌥A`), แดชบอร์ดค่าใช้จ่าย AI และปลั๊กอิน Wasm
 - สั่งงานด้วยเสียงหรือข้อความให้สร้างรายการงาน, เพิ่ม **Apple Reminders**, สร้างนัดใน **Apple Calendar**, ร่างอีเมลใน **Apple Mail**, บันทึกโน้ต Markdown, รัน **macOS Shortcuts** และส่ง **Webhook** (n8n / Make / Backend)
+- **แดชบอร์ดใช้งาน & ค่าใช้จ่าย AI (SQLite WAL):** ติดตามทุกการเรียก LLM, ASR, Slide OCR และ CLI (`API`, `Local ฟรี` พร้อมยอดประหยัด, `CLI Plan`) สลับ `THB / USD`, ตั้ง Soft Budget Guard รายเดือน, Export CSV และแสดงป้ายค่าใช้จ่ายรายประชุม
+- **ปลั๊กอิน Wasm แบบ Sandbox (`wasmi`):** รันปลั๊กอิน `.wasm` (ABI v1) ภายนอกพร้อมจำกัด Fuel และ RAM แบบไม่เข้าถึงไฟล์/อินเทอร์เน็ต ได้โดยตรงจาก **ตั้งค่า > เชื่อมต่อ > Wasm Plugins**
 
 ---
 
 ## เครื่องยนต์เสียงและ AI ที่รองรับ
-- **ถอดเสียง & แยกผู้พูด (ASR + Diarization):** OpenThai 2.0 ASR Streaming (WebSocket `/v1/live` + Pyannote/TitaNet Diarization `/v1/transcribe_diarized`), Apple Speech On-Device (รองรับไฟล์ยาวอัตโนมัติ), Gemini Multimodal, OpenAI Whisper
+- **ถอดเสียง & แยกผู้พูด (ASR + Diarization):** **OpenThai 2.0 ASR Streaming** (WebSocket `/v1/live` + Pyannote/TitaNet Diarization `/v1/transcribe_diarized`), **Local Whisper Multilingual** (`sherpa-onnx-whisper-turbo` สำหรับไทยปนอังกฤษออฟไลน์ 100% พร้อมปุ่ม 1-Click Install / Update / Delete ในหน้าตั้งค่า), Apple Speech On-Device (รองรับไฟล์ยาวอัตโนมัติ), Gemini Audio API, OpenAI Whisper
 - **อ่านข้อความบนสไลด์ (Slide OCR):** OpenThai OCR (`iapp/openthai2.0-ocr-markdown`, `2.1`), Typhoon OCR (`scb10x/typhoon-ocr-7b`, `1.5-2b`) ผ่าน Ollama / llama.cpp / vLLM, **Gemini Vision**, **Claude Vision** และ **Apple Vision On-Device** ออฟไลน์
 - **ประมวลผล/เกลาคำ/สรุป (LLM & Per-Task Routing):** เลือกโมเดลแยกอิสระสำหรับ **Quick Text**, **สรุปประชุม**, และ **ผู้ช่วยวิภา** รองรับ **Antigravity CLI (`agy`)**, **Claude Code CLI (`claude -p`)**, **Codex CLI (`codex exec`)**, **OpenThai 2.0 (Ollama / vLLM)**, **Google Gemini API**, **Anthropic Claude API**, **OpenAI API**, **OpenAI/Anthropic-Compatible API** และโหมด **On-Device** ออฟไลน์
 
@@ -41,7 +43,7 @@
 
 | แพลตฟอร์ม | สถานะ | ดาวน์โหลด |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon, macOS 14+) | **เปิดให้ทดลองแล้ว (`v0.4.0-preview.4`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
+| **macOS** (Apple Silicon, macOS 14+) | **เปิดให้ทดลองแล้ว (`v0.4.0-preview.5`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
 | **Windows / Android / iOS** | อยู่ในแผนพัฒนา | เร็วๆ นี้ |
 
 ### วิธีติดตั้งบน macOS
@@ -62,11 +64,13 @@
 open build/Wipa.app
 ```
 
-### ติดตั้งและรัน OpenThai 2.0 ASR + Local Speaker Diarization (เก็บโมเดลแยกนอกแอป)
+### ติดตั้งโมเดล Local ASR ออฟไลน์ (OpenThai 2.0 + Local Whisper Multilingual — เก็บโมเดลแยกนอกแอป)
+ติดตั้ง อัปเดต หรือลบโมเดลได้แบบ 1-Click ใน **ตั้งค่า (`⌘,`) > AI & โมเดล > Speech (ASR)** หรือรันสคริปต์ด้านล่าง:
 
 ```bash
-./scripts/setup-openthai-asr.sh
-./scripts/run-openthai-asr.sh
+./scripts/setup-openthai-asr.sh      # OpenThai 2.0 Streaming (ไทยล้วน + แยกผู้พูด, ~650 MB)
+./scripts/setup-local-whisper.sh     # Local Whisper Multilingual (ไทย+อังกฤษ ออฟไลน์, ~550 MB)
+./scripts/run-openthai-asr.sh        # รันเซิร์ฟเวอร์เอง (ปกติ Wipa เปิด/ปิดให้อัตโนมัติ)
 ```
 
 > ข้อมูลผู้ใช้ API Key ไฟล์เสียง และไฟล์โมเดลทั้งหมดเก็บแยกนอกโปรเจกต์ที่ `~/Library/Application Support/Wipa/` เพื่อไม่ให้ไฟล์ขนาดใหญ่หรือความลับติดขึ้น Git
@@ -77,6 +81,7 @@ open build/Wipa.app
 - **[คู่มือการใช้งาน macOS ฉบับสมบูรณ์ (ภาษาไทย)](docs/USER_GUIDE_MACOS.th.md)**
 - **[Complete macOS User Guide (English)](docs/USER_GUIDE_MACOS.md)**
 - [Brand Identity & UI Design Guide (Quiet Luminance)](docs/BRAND_GUIDE.md)
+- [สถาปัตยกรรมและแผน Cross-Platform Core / Wasm (Architecture Guide)](docs/ARCHITECTURE.md)
 - [Platform Capability Matrix](docs/PLATFORM_MATRIX.md)
 - [Product Backlog](docs/BACKLOG.md)
 - [Versioning & Release Policy](docs/RELEASE_POLICY.md)

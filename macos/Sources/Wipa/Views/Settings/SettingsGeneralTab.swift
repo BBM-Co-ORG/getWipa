@@ -5,55 +5,61 @@ extension SettingsView {
 
     var generalTabContent: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SimpleSettingsPresetView(
-                draft: $draft,
-                showAdvancedRouting: $showAdvancedRouting,
-                hasUnsavedChanges: hasUnsavedPreset,
-                preferredCloudOrCLIProvider: preferredPresetCloudProvider,
-                showAdvancedToggle: false,
-                onSave: savePresetChanges,
-                onRevert: revertPresetChanges,
-                onOpenAdvancedTab: {
-                    showAdvancedRouting = true
-                    store.openSettings(tab: .aiModels, aiSubTab: .llm)
-                }
-            )
+            collapsiblePresetBar
+
+            if showPresetPicker {
+                SimpleSettingsPresetView(
+                    draft: $draft,
+                    showAdvancedRouting: $showAdvancedRouting,
+                    hasUnsavedChanges: isPresetStaged && hasUnsavedPreset,
+                    preferredCloudOrCLIProvider: preferredPresetCloudProvider,
+                    showAdvancedToggle: false,
+                    showSaveBar: false,
+                    onSave: saveAllAIModelChanges,
+                    onRevert: revertAllAIModelChanges,
+                    onSelectPreset: { isPresetStaged = true },
+                    onOpenAdvancedTab: {
+                        showAdvancedRouting = true
+                        store.openSettings(tab: .aiModels, aiSubTab: .llm)
+                    }
+                )
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
 
             settingsCard(title: L10n.t("ภาพรวมความพร้อมระบบ", "System Readiness Overview"), icon: "checkmark.shield.fill") {
                 let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
                 LazyVGrid(columns: columns, spacing: 10) {
-                    let aiIssue = WipaReadinessService.shared.aiConfigIssue
                     readinessTile(
-                        title: L10n.t("ตัวประมวลผล AI", "AI Provider"),
-                        value: store.settings.provider.shortName,
-                        isOK: aiIssue == nil,
-                        note: aiIssue == nil
-                            ? (store.settings.provider == .onDevice
-                               ? L10n.t("ออฟไลน์ (Voice Edit/แปล ต้องเลือก AI)", "Offline (Voice Edit/Translate need AI)")
-                               : L10n.t("พร้อมใช้งาน", "Ready"))
-                            : L10n.t("ตั้งค่ายังไม่ครบ", "Needs setup")
-                    ) {
-                        store.openSettings(tab: .aiModels, aiSubTab: .llm)
-                    }
-
-                    let asrOK = store.settings.asrEngine != .openThaiStreaming || openThai.serverReachable
-                    readinessTile(
-                        title: L10n.t("ถอดเสียง (ASR)", "Speech (ASR)"),
-                        value: openThai.serverReachable ? "OpenThai 2.0" : "Apple Speech",
-                        isOK: asrOK,
-                        note: openThai.serverReachable
-                            ? (openThai.diarizationReady ? L10n.t("Streaming + แยกผู้พูดพร้อม", "Streaming + Diarization ready") : L10n.t("Streaming พร้อม", "Streaming ready"))
-                            : L10n.t("ใช้ Apple Speech ออฟไลน์", "Apple Speech fallback")
+                        title: L10n.t("1. ถอดเสียง (ASR)", "1. Speech (ASR)"),
+                        value: activeASRSummary,
+                        isOK: isDraftASRReady,
+                        note: isDraftASRReady
+                            ? L10n.t("พร้อมใช้งาน • คลิกเพื่อปรับแต่ง", "Ready • click to configure")
+                            : L10n.t("ยังไม่พร้อม • คลิกเพื่อตรวจสอบ", "Needs setup • click to check")
                     ) {
                         store.openSettings(tab: .aiModels, aiSubTab: .asr)
                     }
 
-                    let ocrOK = store.settings.slideOCREngine != .openThaiOCR || slideOCR.isServerReachable
                     readinessTile(
-                        title: L10n.t("อ่านสไลด์ (OCR)", "Slide OCR"),
-                        value: slideOCR.isServerReachable && !slideOCR.availableOCRModels.isEmpty ? "OpenThai OCR" : "Apple Vision",
-                        isOK: ocrOK,
-                        note: ocrOK ? L10n.t("พร้อมอ่านไทย–อังกฤษ", "Thai & English ready") : L10n.t("OCR Server ยังไม่พร้อม", "OCR server offline")
+                        title: L10n.t("2. เกลาคำ & คิด (LLM)", "2. AI (LLM)"),
+                        value: activeLLMSummary,
+                        isOK: isDraftLLMReady,
+                        note: isDraftLLMReady
+                            ? L10n.t("พร้อมใช้งาน • คลิกเพื่อปรับแต่ง", "Ready • click to configure")
+                            : (draft.provider == .openThai
+                               ? L10n.t("Ollama ปิดอยู่หรือยังไม่พร้อม", "Ollama offline or unreachable")
+                               : L10n.t("ตั้งค่ายังไม่ครบ", "Needs setup"))
+                    ) {
+                        store.openSettings(tab: .aiModels, aiSubTab: .llm)
+                    }
+
+                    readinessTile(
+                        title: L10n.t("3. อ่านสไลด์ (OCR)", "3. Slide OCR"),
+                        value: activeOCRSummary,
+                        isOK: isDraftOCRReady,
+                        note: isDraftOCRReady
+                            ? L10n.t("พร้อมอ่านไทย–อังกฤษ", "Thai & English ready")
+                            : L10n.t("OCR ยังไม่พร้อม", "Needs setup")
                     ) {
                         store.openSettings(tab: .aiModels, aiSubTab: .ocr)
                     }

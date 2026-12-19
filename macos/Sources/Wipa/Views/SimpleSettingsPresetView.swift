@@ -1,29 +1,39 @@
 import SwiftUI
 
 enum SimpleSettingsPreset: String, CaseIterable, Identifiable {
-    case localPrivate = "local_private"
+    case bilingualCloud = "bilingual_cloud"
+    case hybridBilingual = "hybrid_bilingual"
     case balanced = "balanced"
+    case localPrivate = "local_private"
     case fastest = "fastest"
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .localPrivate:
-            return L10n.t("Local / ส่วนตัว 100%", "Local / Private")
+        case .bilingualCloud:
+            return L10n.t("ไทย + อังกฤษ แม่นสุด", "Thai + English Best")
+        case .hybridBilingual:
+            return L10n.t("ไทย + อังกฤษ ประหยัด & ไว (Hybrid)", "Thai + English Hybrid")
         case .balanced:
-            return L10n.t("สมดุล (แนะนำ)", "Balanced")
+            return L10n.t("สมดุล (ใช้ทั่วไป)", "Balanced")
+        case .localPrivate:
+            return L10n.t("ออฟไลน์ 100% (ส่วนตัว)", "Local / Private")
         case .fastest:
-            return L10n.t("เร็วที่สุด ⚡", "Fastest ⚡")
+            return L10n.t("ไทยล้วน เร็วที่สุด ⚡", "Fastest Thai ⚡")
         }
     }
 
     var badgeText: String {
         switch self {
-        case .localPrivate:
-            return L10n.t("ออฟไลน์", "On-Device")
+        case .bilingualCloud:
+            return L10n.t("Cloud แม่นสุด", "Best Cloud")
+        case .hybridBilingual:
+            return L10n.t("คุ้มค่า • ออฟไลน์+Cloud", "Best Value")
         case .balanced:
             return L10n.t("แนะนำ", "Recommended")
+        case .localPrivate:
+            return L10n.t("ออฟไลน์", "On-Device")
         case .fastest:
             return L10n.t("ความหน่วงต่ำ", "Low Latency")
         }
@@ -31,42 +41,64 @@ enum SimpleSettingsPreset: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .localPrivate:
+        case .bilingualCloud:
             return L10n.t(
-                "ประมวลผลบนเครื่องทั้งหมดด้วย OpenThai / Apple Speech, Ollama และ Apple Vision OCR",
-                "Keeps everything on-device with OpenThai / Apple Speech ASR, local OpenThai LLM, and Apple Vision OCR."
+                "พูดไทยปนอังกฤษหรืออังกฤษล้วนได้แม่นที่สุดด้วย Gemini Audio (2.5 Flash) + AI เกลาคำ",
+                "Best accuracy for mixed Thai-English or English speech via Gemini Audio (2.5 Flash) + AI polish."
+            )
+        case .hybridBilingual:
+            return L10n.t(
+                "ฟังเสียงฟรีบนเครื่องด้วย Local Whisper Multilingual (ไม่ติดลูป) + เกลาคำไวด้วย Cloud/CLI LLM",
+                "Free offline Local Whisper Multilingual ASR (no audio loops) paired with fast Cloud/CLI LLM polishing."
             )
         case .balanced:
             return L10n.t(
-                "ผสมผสานความแม่นยำและความเร็ว: ASR อัตโนมัติ, Slide OCR อัตโนมัติ และ AI เกลาข้อความสมดุล",
-                "Everyday mix: Auto ASR, Auto Slide OCR, and balanced AI polish with your configured LLM."
+                "ใช้งานทั่วไปทุกวัน: ฟังเสียงอัตโนมัติ (ใช้ Local Whisper ถ้าติดตั้งไว้), OCR อัตโนมัติ และ AI เกลาคำสมดุล",
+                "Everyday mix: Smart Auto ASR (uses Local Whisper if installed), Auto OCR, and balanced AI polish."
+            )
+        case .localPrivate:
+            return L10n.t(
+                "ประมวลผลบนเครื่องทั้งหมดด้วย Local Whisper / OpenThai / Apple Speech, Ollama และ Apple Vision OCR",
+                "100% on-device privacy with Local Whisper / OpenThai / Apple Speech, local Ollama LLM, and Apple Vision OCR."
             )
         case .fastest:
             return L10n.t(
-                "เน้นความไวสูงสุด: OpenThai Streaming 80ms, Fast Polish และ Apple Vision OCR ทันที",
-                "Lowest latency: 80 ms OpenThai Streaming ASR, Fast Polish, and instant Apple Vision OCR."
+                "เน้นพูดไทยไวสุด: OpenThai Streaming 80ms, Fast Polish (คำสั้นวางทันที) และ Apple Vision OCR",
+                "Lowest latency for Thai: 80 ms OpenThai Streaming, Fast Polish, and instant Apple Vision OCR."
             )
         }
     }
 
     var summaryChips: [String] {
         switch self {
-        case .localPrivate:
+        case .bilingualCloud:
             return [
-                L10n.t("LLM: OpenThai Local", "LLM: OpenThai Local"),
-                L10n.t("ASR: Auto (บนเครื่อง)", "ASR: Auto (On-Device)"),
+                L10n.t("ฟังเสียง: Gemini Audio (2.5 Flash)", "ASR: Gemini Audio (2.5 Flash)"),
+                L10n.t("เกลาคำ: Cloud / CLI", "LLM: Cloud / CLI"),
+                L10n.t("OCR: อัตโนมัติ", "OCR: Auto")
+            ]
+        case .hybridBilingual:
+            return [
+                L10n.t("ฟังเสียง: Local Whisper (ฟรี/ออฟไลน์)", "ASR: Local Whisper (Free/Offline)"),
+                L10n.t("เกลาคำ: Cloud / CLI (ไวและถูก)", "LLM: Cloud / CLI (Fast & Low Cost)"),
                 L10n.t("OCR: Apple Vision", "OCR: Apple Vision")
             ]
         case .balanced:
             return [
-                L10n.t("LLM: Cloud / CLI", "LLM: Cloud / CLI"),
-                L10n.t("ASR: Auto (560ms)", "ASR: Auto (560ms)"),
-                L10n.t("OCR: Auto", "OCR: Auto")
+                L10n.t("ฟังเสียง: อัตโนมัติ (Whisper/OpenThai)", "ASR: Smart Auto"),
+                L10n.t("เกลาคำ: Cloud / CLI", "LLM: Cloud / CLI"),
+                L10n.t("OCR: อัตโนมัติ", "OCR: Auto")
+            ]
+        case .localPrivate:
+            return [
+                L10n.t("ฟังเสียง: ออฟไลน์ (บนเครื่อง)", "ASR: Auto (On-Device)"),
+                L10n.t("เกลาคำ: OpenThai Local", "LLM: OpenThai Local"),
+                L10n.t("OCR: Apple Vision", "OCR: Apple Vision")
             ]
         case .fastest:
             return [
-                L10n.t("LLM: Fast Polish ⚡", "LLM: Fast Polish ⚡"),
-                L10n.t("ASR: Streaming 80ms", "ASR: Streaming 80ms"),
+                L10n.t("ฟังเสียง: Streaming 80ms", "ASR: Streaming 80ms"),
+                L10n.t("เกลาคำ: Fast Polish ⚡", "LLM: Fast Polish ⚡"),
                 L10n.t("OCR: Apple Vision", "OCR: Apple Vision")
             ]
         }
@@ -74,24 +106,30 @@ enum SimpleSettingsPreset: String, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
-        case .localPrivate: return "lock.shield.fill"
+        case .bilingualCloud: return "globe"
+        case .hybridBilingual: return "cpu"
         case .balanced: return "sparkles"
+        case .localPrivate: return "lock.shield.fill"
         case .fastest: return "bolt.fill"
         }
     }
 
     var accentInk: Color {
         switch self {
-        case .localPrivate: return WipaTheme.statusReady
+        case .bilingualCloud: return WipaTheme.aiInk
+        case .hybridBilingual: return WipaTheme.dictationInk
         case .balanced: return WipaTheme.prismCobalt
+        case .localPrivate: return WipaTheme.statusReady
         case .fastest: return WipaTheme.agentIcon
         }
     }
 
     var accentSoft: Color {
         switch self {
-        case .localPrivate: return WipaTheme.statusReadySoft
+        case .bilingualCloud: return WipaTheme.aiSoft
+        case .hybridBilingual: return WipaTheme.dictationSoft
         case .balanced: return WipaTheme.dictationSoft
+        case .localPrivate: return WipaTheme.statusReadySoft
         case .fastest: return WipaTheme.agentSoft
         }
     }
@@ -101,6 +139,22 @@ enum SimpleSettingsPreset: String, CaseIterable, Identifiable {
             && settings.meetingSummaryRoute.useDefault
             && settings.agentRoute.useDefault
         guard usesUniformDefaultRoutes else { return nil }
+
+        if settings.provider != .openThai
+            && settings.provider != .onDevice
+            && settings.asrEngine == .geminiAudio
+            && settings.slideOCREngine == .auto
+            && settings.dictationPolishSpeed == .balanced {
+            return .bilingualCloud
+        }
+
+        if settings.provider != .openThai
+            && settings.provider != .onDevice
+            && settings.asrEngine == .localWhisper
+            && settings.slideOCREngine == .appleVision
+            && settings.dictationPolishSpeed == .balanced {
+            return .hybridBilingual
+        }
 
         if settings.provider == .openThai
             && settings.asrEngine == .auto
@@ -136,6 +190,23 @@ enum SimpleSettingsPreset: String, CaseIterable, Identifiable {
             : preferredCloudOrCLIProvider
 
         switch self {
+        case .bilingualCloud:
+            let hasGeminiKey = !draft.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            draft.provider = hasGeminiKey ? .gemini : resolvedCloudOrCLI
+            draft.asrEngine = .geminiAudio
+            draft.language = .auto
+            if draft.geminiModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || draft.geminiModel.lowercased().contains("lite") {
+                draft.geminiModel = "gemini-2.5-flash"
+            }
+            draft.slideOCREngine = .auto
+            draft.dictationPolishSpeed = .balanced
+        case .hybridBilingual:
+            draft.provider = resolvedCloudOrCLI
+            draft.asrEngine = .localWhisper
+            draft.language = .auto
+            draft.slideOCREngine = .appleVision
+            draft.dictationPolishSpeed = .balanced
         case .localPrivate:
             draft.provider = .openThai
             draft.asrEngine = .auto
@@ -168,8 +239,11 @@ struct SimpleSettingsPresetView: View {
     var hasUnsavedChanges: Bool
     var preferredCloudOrCLIProvider: AIProvider = .gemini
     var showAdvancedToggle: Bool = true
+    var showSaveBar: Bool = true
     var onSave: () -> Void
     var onRevert: () -> Void
+    var onSelectPreset: (() -> Void)? = nil
+    var onToggleAdvanced: ((Bool) -> Void)? = nil
     var onOpenAdvancedTab: (() -> Void)? = nil
 
     private var activePreset: SimpleSettingsPreset? {
@@ -184,13 +258,14 @@ struct SimpleSettingsPresetView: View {
         VStack(alignment: .leading, spacing: 14) {
             headerRow
 
-            HStack(alignment: .top, spacing: 10) {
+            let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
                 ForEach(SimpleSettingsPreset.allCases) { preset in
                     presetCard(preset)
                 }
             }
 
-            if hasUnsavedChanges {
+            if showSaveBar && hasUnsavedChanges {
                 unsavedBar
             }
 
@@ -246,6 +321,7 @@ struct SimpleSettingsPresetView: View {
         return Button {
             withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                 preset.apply(to: &draft, preferredCloudOrCLIProvider: preferredCloudOrCLIProvider)
+                onSelectPreset?()
             }
         } label: {
             VStack(alignment: .leading, spacing: 8) {
@@ -345,6 +421,7 @@ struct SimpleSettingsPresetView: View {
             Button {
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                     showAdvancedRouting.toggle()
+                    onToggleAdvanced?(showAdvancedRouting)
                 }
             } label: {
                 HStack(spacing: 6) {

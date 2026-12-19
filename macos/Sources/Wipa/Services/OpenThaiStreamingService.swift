@@ -1,6 +1,43 @@
 import Foundation
 import AVFoundation
 
+enum LocalASRModelKind: String, CaseIterable, Identifiable {
+    case openThaiStreaming = "openthai_streaming"
+    case whisperMultilingual = "whisper_multilingual"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .openThaiStreaming:
+            return L10n.t("OpenThai 2.0 ASR Streaming (ไทยล้วน + แยกผู้พูด)", "OpenThai 2.0 ASR Streaming (Thai + Diarization)")
+        case .whisperMultilingual:
+            return L10n.t("Local Whisper Multilingual (ไทย+อังกฤษ ออฟไลน์)", "Local Whisper Multilingual (Offline TH + EN)")
+        }
+    }
+
+    var directoryName: String {
+        switch self {
+        case .openThaiStreaming: return "openthai2.0-asr-streaming"
+        case .whisperMultilingual: return "whisper-multilingual"
+        }
+    }
+
+    var setupScriptName: String {
+        switch self {
+        case .openThaiStreaming: return "setup-openthai-asr.sh"
+        case .whisperMultilingual: return "setup-local-whisper.sh"
+        }
+    }
+
+    var approxSizeHint: String {
+        switch self {
+        case .openThaiStreaming: return "~650 MB"
+        case .whisperMultilingual: return "~550 MB"
+        }
+    }
+}
+
 @MainActor
 final class OpenThaiStreamingService: ObservableObject {
     static let shared = OpenThaiStreamingService()
@@ -8,6 +45,7 @@ final class OpenThaiStreamingService: ObservableObject {
     @Published var isStreaming: Bool = false
     @Published var liveTranscript: String = ""
     @Published var serverReachable: Bool = false
+    @Published var whisperReady: Bool = false
     @Published var diarizationReady: Bool = false
     @Published var voiceprintsReady: Bool = false
     @Published var voiceprints: [VoiceprintProfile] = []
@@ -15,12 +53,17 @@ final class OpenThaiStreamingService: ObservableObject {
     @Published var availableLLMModels: [String] = []
     @Published var statusNote: String = ""
     @Published var isLocalServerManaged: Bool = false
+    @Published var activeModelOperation: LocalASRModelKind? = nil
+    @Published var modelOperationStatus: String = ""
+    @Published var modelOperationError: String? = nil
+    @Published var modelInventoryRevision: Int = 0
 
     private var audioEngine: AVAudioEngine?
     private var webSocketTask: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
     private var streamStartDate: Date?
     private var sidecarProcess: Process?
+    private var modelOperationProcess: Process?
 
     private init() {}
 
@@ -37,6 +80,21 @@ final class OpenThaiStreamingService: ObservableObject {
         let modelDir = externalModelsDirectory.appendingPathComponent("openthai2.0-asr-streaming", isDirectory: true)
         let contents = (try? FileManager.default.contentsOfDirectory(atPath: modelDir.path)) ?? []
         return contents.contains { $0.hasSuffix(".onnx") || $0.hasSuffix(".nemo") }
+    }
+
+    var isLocalWhisperModelDownloaded: Bool {
+        let whisperDir = externalModelsDirectory.appendingPathComponent("whisper-multilingual", isDirectory: true)
+        guard let items = try? FileManager.default.contentsOfDirectory(at: whisperDir, includingPropertiesForKeys: [.isDirectoryKey]) else {
+            return false
+        }
+        let dirs = [whisperDir] + items.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        for dir in dirs {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            let hasEncoder = names.contains { $0.contains("encoder") && $0.hasSuffix(".onnx") }
+            let hasDecoder = names.contains { $0.contains("decoder") && $0.hasSuffix(".onnx") }
+            if hasEncoder && hasDecoder { return true }
+        }
+        return false
     }
 
     // MARK: - Health Checks
@@ -89,6 +147,31 @@ final class OpenThaiStreamingService: ObservableObject {
                     success: false,
                     title: L10n.t("ไม่พบ OpenThai ASR Server", "OpenThai ASR Server Unreachable"),
                     detail: L10n.t("เชื่อมต่อ \(settings.openThaiASRBaseURL)/health ไม่สำเร็จ กรุณากด \"เปิด Local ASR\" หรือตรวจสอบ URL", "Could not reach \(settings.openThaiASRBaseURL)/health. Click Start Local ASR or check URL."),
+                    latencyMs: elapsedMs()
+                )
+            }
+
+        case .localWhisper:
+            let serverUp = await pingASRServer(baseURL: settings.openThaiASRBaseURL) || whisperReady
+            if serverUp && whisperReady {
+                return EngineTestResult(
+                    success: true,
+                    title: L10n.t("Local Whisper Multilingual พร้อมใช้งาน", "Local Whisper Multilingual Ready"),
+                    detail: L10n.t("\(settings.openThaiASRBaseURL) • รองรับไทยปนอังกฤษออฟไลน์ 100%", "\(settings.openThaiASRBaseURL) • Offline Thai + English code-switching ready."),
+                    latencyMs: elapsedMs()
+                )
+            } else if serverUp && !whisperReady {
+                return EngineTestResult(
+                    success: false,
+                    title: L10n.t("Local ASR Server เปิดอยู่ แต่ยังไม่พบโมเดล Whisper", "Local ASR Server Running — Whisper Model Missing"),
+                    detail: L10n.t("รัน ./scripts/setup-local-whisper.sh เพื่อดาวน์โหลดโมเดล Whisper Multilingual แล้วลองอีกครั้ง", "Run ./scripts/setup-local-whisper.sh to install Whisper Multilingual weights, then retry."),
+                    latencyMs: elapsedMs()
+                )
+            } else {
+                return EngineTestResult(
+                    success: false,
+                    title: L10n.t("ไม่พบ Local ASR Server", "Local ASR Server Unreachable"),
+                    detail: L10n.t("เชื่อมต่อ \(settings.openThaiASRBaseURL)/health ไม่สำเร็จ กรุณากด \"เปิด Local ASR\" หรือรัน ./scripts/setup-local-whisper.sh", "Could not reach \(settings.openThaiASRBaseURL)/health. Click Start Local ASR or run ./scripts/setup-local-whisper.sh."),
                     latencyMs: elapsedMs()
                 )
             }
@@ -160,6 +243,7 @@ final class OpenThaiStreamingService: ObservableObject {
         }
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let ready = json["ready"] as? Bool {
+            whisperReady = (json["whisper_ready"] as? Bool) ?? false
             diarizationReady = (json["diarization_ready"] as? Bool) ?? false
             voiceprintsReady = (json["voiceprints_ready"] as? Bool) ?? diarizationReady
             if !ready {
@@ -340,10 +424,15 @@ final class OpenThaiStreamingService: ObservableObject {
 
     // MARK: - HTTP Batch Transcription (POST /v1/transcribe)
 
-    func transcribeFile(audioURL: URL, baseURL: String) async throws -> String {
+    func transcribeFile(
+        audioURL: URL,
+        baseURL: String,
+        engine: String = "openthai",
+        language: String = "auto"
+    ) async throws -> String {
         let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: trimmed + "/v1/transcribe") else {
-            throw NSError(domain: "Wipa.OpenThai", code: 3, userInfo: [NSLocalizedDescriptionKey: "URL ของ OpenThai ASR ไม่ถูกต้อง"])
+            throw NSError(domain: "Wipa.OpenThai", code: 3, userInfo: [NSLocalizedDescriptionKey: "URL ของ Local ASR Server ไม่ถูกต้อง"])
         }
 
         let boundary = "Boundary-\(UUID().uuidString)"
@@ -354,6 +443,13 @@ final class OpenThaiStreamingService: ObservableObject {
 
         let audioData = try Data(contentsOf: audioURL)
         var body = Data()
+        func appendField(_ name: String, _ value: String) {
+            body.append("--\(boundary)\r\n".data(using: .utf8)!)
+            body.append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".data(using: .utf8)!)
+            body.append("\(value)\r\n".data(using: .utf8)!)
+        }
+        appendField("engine", engine)
+        appendField("language", language)
         body.append("--\(boundary)\r\n".data(using: .utf8)!)
         body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(audioURL.lastPathComponent)\"\r\n".data(using: .utf8)!)
         body.append("Content-Type: audio/mp4\r\n\r\n".data(using: .utf8)!)
@@ -935,7 +1031,220 @@ final class OpenThaiStreamingService: ObservableObject {
         sidecarProcess = nil
         isLocalServerManaged = false
         serverReachable = false
+        whisperReady = false
         statusNote = ""
+    }
+
+    // MARK: - 1-Click Local ASR Model Management (Install / Update / Delete)
+
+    func isModelInstalled(_ kind: LocalASRModelKind) -> Bool {
+        switch kind {
+        case .openThaiStreaming: return isLocalASRModelDownloaded
+        case .whisperMultilingual: return isLocalWhisperModelDownloaded
+        }
+    }
+
+    func modelDirectory(for kind: LocalASRModelKind) -> URL {
+        externalModelsDirectory.appendingPathComponent(kind.directoryName, isDirectory: true)
+    }
+
+    func installedSizeLabel(for kind: LocalASRModelKind) -> String? {
+        guard isModelInstalled(kind) else { return nil }
+        let dir = modelDirectory(for: kind)
+        let bytes = Self.directorySizeBytes(at: dir)
+        guard bytes > 0 else { return kind.approxSizeHint }
+        let formatter = ByteCountFormatter()
+        formatter.allowedUnits = [.useMB, .useGB]
+        formatter.countStyle = .file
+        return formatter.string(fromByteCount: bytes)
+    }
+
+    private func resolveSetupScriptURL(named scriptName: String) -> URL? {
+        var candidates: [URL] = []
+        if let resURL = Bundle.main.resourceURL {
+            candidates.append(resURL.appendingPathComponent(scriptName))
+        }
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        candidates.append(cwd.appendingPathComponent("scripts/\(scriptName)"))
+        candidates.append(cwd.deletingLastPathComponent().appendingPathComponent("scripts/\(scriptName)"))
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        candidates.append(home.appendingPathComponent("projects/Wipa/scripts/\(scriptName)"))
+        return candidates.first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    func installOrUpdateModel(_ kind: LocalASRModelKind, baseURL: String) async {
+        guard activeModelOperation == nil else { return }
+        guard let scriptURL = resolveSetupScriptURL(named: kind.setupScriptName) else {
+            modelOperationError = L10n.t(
+                "ไม่พบสคริปต์ติดตั้ง \(kind.setupScriptName) กรุณาอัปเดตหรือบิลด์ Wipa.app ใหม่",
+                "Setup script \(kind.setupScriptName) not found. Please rebuild or update Wipa.app."
+            )
+            return
+        }
+
+        let wasInstalled = isModelInstalled(kind)
+        activeModelOperation = kind
+        modelOperationError = nil
+        modelOperationStatus = wasInstalled
+            ? L10n.t("กำลังอัปเดต \(kind.displayName)...", "Updating \(kind.displayName)...")
+            : L10n.t("กำลังดาวน์โหลดและติดตั้ง \(kind.displayName) (\(kind.approxSizeHint))...", "Downloading & installing \(kind.displayName) (\(kind.approxSizeHint))...")
+
+        WipaLogger.shared.info("ASRModel", "Running \(scriptURL.path) for \(kind.rawValue)")
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/bash")
+        proc.arguments = [scriptURL.path]
+        var env = ProcessInfo.processInfo.environment
+        let extraPaths = ["/opt/homebrew/bin", "/usr/local/bin", "\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin"]
+        let existingPath = env["PATH"] ?? "/usr/bin:/bin"
+        env["PATH"] = (extraPaths + [existingPath]).joined(separator: ":")
+        proc.environment = env
+
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = pipe
+        modelOperationProcess = proc
+
+        final class OutputCollector: @unchecked Sendable {
+            private let lock = NSLock()
+            private var lines: [String] = []
+            func append(_ line: String) {
+                lock.lock()
+                lines.append(line)
+                if lines.count > 80 { lines.removeFirst(lines.count - 80) }
+                lock.unlock()
+            }
+            func tail(_ n: Int = 6) -> String {
+                lock.lock()
+                defer { lock.unlock() }
+                return lines.suffix(n).joined(separator: "\n")
+            }
+        }
+        let collector = OutputCollector()
+
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty, let chunk = String(data: data, encoding: .utf8) else { return }
+            let rawLines = chunk
+                .replacingOccurrences(of: "\r", with: "\n")
+                .split(separator: "\n")
+                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            for line in rawLines {
+                collector.append(line)
+            }
+            if let lastLine = rawLines.last {
+                Task { @MainActor in
+                    guard let self, self.activeModelOperation == kind else { return }
+                    self.modelOperationStatus = String(lastLine.prefix(110))
+                }
+            }
+        }
+
+        let exitCode: Int32 = await withCheckedContinuation { continuation in
+            proc.terminationHandler = { finished in
+                pipe.fileHandleForReading.readabilityHandler = nil
+                continuation.resume(returning: finished.terminationStatus)
+            }
+            do {
+                try proc.run()
+            } catch {
+                pipe.fileHandleForReading.readabilityHandler = nil
+                collector.append(error.localizedDescription)
+                continuation.resume(returning: -1)
+            }
+        }
+
+        let wasCancelled = (modelOperationProcess == nil)
+        modelOperationProcess = nil
+        activeModelOperation = nil
+        modelInventoryRevision += 1
+
+        if wasCancelled {
+            modelOperationStatus = L10n.t("ยกเลิกการติดตั้งแล้ว", "Model installation cancelled")
+            return
+        }
+
+        if exitCode == 0 {
+            WipaSoundService.shared.playSuccess()
+            modelOperationError = nil
+            modelOperationStatus = wasInstalled
+                ? L10n.t("อัปเดต \(kind.displayName) สำเร็จแล้ว", "Updated \(kind.displayName)")
+                : L10n.t("ติดตั้ง \(kind.displayName) สำเร็จแล้ว", "Installed \(kind.displayName)")
+            WipaLogger.shared.info("ASRModel", "Install/update succeeded for \(kind.rawValue)")
+
+            // Restart managed sidecar so newly downloaded weights are picked up immediately
+            if isLocalServerManaged || WipaStore.shared.settings.autoStartLocalASR {
+                startLocalSidecarIfAvailable(baseURL: baseURL)
+                await waitUntilSidecarReady(baseURL: baseURL)
+            } else {
+                _ = await pingASRServer(baseURL: baseURL)
+            }
+        } else {
+            let tail = collector.tail(5)
+            WipaLogger.shared.error("ASRModel", "Install/update failed for \(kind.rawValue) (exit=\(exitCode)): \(tail)")
+            modelOperationStatus = ""
+            modelOperationError = L10n.t(
+                "ติดตั้งไม่สำเร็จ (exit \(exitCode)): \(tail)",
+                "Installation failed (exit \(exitCode)): \(tail)"
+            )
+        }
+    }
+
+    func cancelModelOperation() {
+        if let proc = modelOperationProcess {
+            if proc.isRunning {
+                proc.terminate()
+            }
+        }
+        modelOperationProcess = nil
+        activeModelOperation = nil
+        modelOperationStatus = L10n.t("ยกเลิกการติดตั้งแล้ว", "Installation cancelled")
+    }
+
+    func deleteModel(_ kind: LocalASRModelKind, baseURL: String) async {
+        guard activeModelOperation == nil else { return }
+        let wasManaged = isLocalServerManaged
+        if wasManaged {
+            stopLocalSidecar()
+        }
+
+        let dir = modelDirectory(for: kind)
+        do {
+            if FileManager.default.fileExists(atPath: dir.path) {
+                try FileManager.default.removeItem(at: dir)
+            }
+            modelOperationError = nil
+            modelOperationStatus = L10n.t("ลบโมเดล \(kind.displayName) แล้ว", "Deleted \(kind.displayName)")
+            modelInventoryRevision += 1
+            WipaLogger.shared.info("ASRModel", "Deleted local model directory: \(dir.path)")
+
+            if wasManaged && (isLocalASRModelDownloaded || isLocalWhisperModelDownloaded) {
+                startLocalSidecarIfAvailable(baseURL: baseURL)
+                await waitUntilSidecarReady(baseURL: baseURL)
+            } else {
+                _ = await pingASRServer(baseURL: baseURL)
+            }
+        } catch {
+            modelOperationError = L10n.t("ลบโมเดลไม่สำเร็จ: \(error.localizedDescription)", "Failed to delete model: \(error.localizedDescription)")
+            WipaLogger.shared.error("ASRModel", "Failed to delete \(dir.path): \(error.localizedDescription)")
+        }
+    }
+
+    private static func directorySizeBytes(at url: URL) -> Int64 {
+        guard let enumerator = FileManager.default.enumerator(
+            at: url,
+            includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            guard let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+                  values.isRegularFile == true,
+                  let size = values.fileSize else { continue }
+            total += Int64(size)
+        }
+        return total
     }
 
     // MARK: - Helpers

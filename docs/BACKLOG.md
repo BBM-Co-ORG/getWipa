@@ -27,3 +27,19 @@ Tracked feature enhancements for future releases of **Wipa • วิภา** (m
 - **Status:** Backlog (`P2`)
 - **Goal:** Add an optional one-command installer script (`scripts/setup-openthai-ocr.sh`) to download `iapp/OpenThai2.0-OCR-Markdown-GGUF` (or `iapp/OpenThai2.1-OCR-Markdown`) externally into `~/Library/Application Support/Wipa/Models/` and run a local OpenAI-compatible Vision/OCR endpoint alongside `openthai_asr_server.py`.
 - **Note:** Wipa already supports connecting directly to any local Ollama / `llama-server` / vLLM OpenThai OCR or Typhoon OCR endpoint via Settings > Slide OCR, with automatic fallback to Apple Vision On-Device OCR.
+
+---
+
+## Cross-Platform Core, Wasm & Plugin Architecture
+
+### 5. Phase 1: Shared Usage Contracts, Metering Wrapper & Architecture Guardrails
+- **Status:** Implemented (`v0.4.0-preview.5`)
+- **Summary:** Added `shared/schemas/usage-event.schema.json`, `shared/pricing/pricing.json`, `AIUsageTracker`, macOS Usage & Cost Dashboard (`Settings > AI & Models > 4. Usage & Cost`), per-meeting cost badges, `docs/ARCHITECTURE.md`, `AGENTS.md`, and cross-platform `scripts/check-architecture.py`.
+
+### 6. Phase 2: Shared Rust Core (`shared/core` → Native FFI + Web Wasm)
+- **Status:** Implemented (`v0.4.0-preview.5`)
+- **Summary:** Created `shared/core` Rust workspace (`wipa-core`, `wipa-core-ffi` with `wipa_core.h`, `wipa-core-wasm` with `wasm-bindgen`) sharing Pricing/Usage Ledger, Fast Polish / Thai-EN Backtrack / Snippets / Dictionary / Auto-Submit, 64-bit `dHash` Slide Dedup, and Markdown/LINE Export, verified via `./scripts/build-core.sh`.
+
+### 7. Phase 3: Sandboxed Wasm Plugin Runtime
+- **Status:** Implemented (`v0.4.0-preview.5`)
+- **Summary:** Added canonical `shared/schemas/plugin-manifest.schema.json`, `wipa-plugin-host` (`wasmi` fuel-metered, memory-capped, zero-network sandbox + `wipa-plugin-cli`), working 60 KB example `.wasm` plugin (`shared/plugins/thai-meeting-formatter`), and macOS `WipaPluginService` + `Settings → Integrations → Wasm Plugins` UI with live sandbox Test Run.

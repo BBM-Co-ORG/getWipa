@@ -1,0 +1,211 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-19",
+  "usdToThb": 34.5,
+  "localBaseline": {
+    "llmInputPer1MUSD": 0.30,
+    "llmOutputPer1MUSD": 2.50,
+    "asrPerMinuteUSD": 0.006,
+    "ocrPerImageUSD": 0.0015
+  },
+  "models": [
+    {
+      "provider": "gemini",
+      "modelPattern": "gemini-2.5-flash-lite",
+      "inputPer1MUSD": 0.10,
+      "outputPer1MUSD": 0.40,
+      "cachedInputPer1MUSD": 0.025,
+      "audioPerMinuteUSD": 0.002,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "gemini",
+      "modelPattern": "gemini-2.5-flash",
+      "inputPer1MUSD": 0.30,
+      "outputPer1MUSD": 2.50,
+      "cachedInputPer1MUSD": 0.075,
+      "audioPerMinuteUSD": 0.003,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "gemini",
+      "modelPattern": "gemini-2.5-pro",
+      "inputPer1MUSD": 1.25,
+      "outputPer1MUSD": 10.00,
+      "cachedInputPer1MUSD": 0.3125,
+      "audioPerMinuteUSD": 0.006,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "gemini",
+      "modelPattern": "gemini-2.0-flash",
+      "inputPer1MUSD": 0.10,
+      "outputPer1MUSD": 0.40,
+      "cachedInputPer1MUSD": 0.025,
+      "audioPerMinuteUSD": 0.002,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "gemini",
+      "modelPattern": "gemini-3",
+      "inputPer1MUSD": 0.50,
+      "outputPer1MUSD": 3.00,
+      "cachedInputPer1MUSD": 0.125,
+      "audioPerMinuteUSD": 0.004,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "gemini",
+      "modelPattern": "*",
+      "inputPer1MUSD": 0.30,
+      "outputPer1MUSD": 2.50,
+      "cachedInputPer1MUSD": 0.075,
+      "audioPerMinuteUSD": 0.003,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "claude_api",
+      "modelPattern": "claude-opus-4",
+      "inputPer1MUSD": 15.00,
+      "outputPer1MUSD": 75.00,
+      "cachedInputPer1MUSD": 1.50,
+      "audioPerMinuteUSD": 0.0,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "claude_api",
+      "modelPattern": "claude-sonnet-4",
+      "inputPer1MUSD": 3.00,
+      "outputPer1MUSD": 15.00,
+      "cachedInputPer1MUSD": 0.30,
+      "audioPerMinuteUSD": 0.0,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "claude_api",
+      "modelPattern": "claude-3-5-sonnet",
+      "inputPer1MUSD": 3.00,
+      "outputPer1MUSD": 15.00,
+      "cachedInputPer1MUSD": 0.30,
+      "audioPerMinuteUSD": 0.0,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "claude_api",
+      "modelPattern": "claude-haiku",
+      "inputPer1MUSD": 0.80,
+      "outputPer1MUSD": 4.00,
+      "cachedInputPer1MUSD": 0.08,
+      "audioPerMinuteUSD": 0.0,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "claude_api",
+      "modelPattern": "claude-3-5-haiku",
+      "inputPer1MUSD": 0.80,
+      "outputPer1MUSD": 4.00,
+      "cachedInputPer1MUSD": 0.08,
+      "audioPerMinuteUSD": 0.0,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "claude_api",
+      "modelPattern": "*",
+      "inputPer1MUSD": 3.00,
+      "outputPer1MUSD": 15.00,
+      "cachedInputPer1MUSD": 0.30,
+      "audioPerMinuteUSD": 0.0,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "openai",
+      "modelPattern": "whisper-1",
+      "inputPer1MUSD": 0.0,
+      "outputPer1MUSD": 0.0,
+      "cachedInputPer1MUSD": 0.0,
+      "audioPerMinuteUSD": 0.006,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "openai",
+      "modelPattern": "gpt-4o-mini",
+      "inputPer1MUSD": 0.15,
+      "outputPer1MUSD": 0.60,
+      "cachedInputPer1MUSD": 0.075,
+      "audioPerMinuteUSD": 0.0,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "openai",
+      "modelPattern": "gpt-4o",
+      "inputPer1MUSD": 2.50,
+      "outputPer1MUSD": 10.00,
+      "cachedInputPer1MUSD": 1.25,
+      "audioPerMinuteUSD": 0.0,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "openai",
+      "modelPattern": "gpt-4.1-mini",
+      "inputPer1MUSD": 0.40,
+      "outputPer1MUSD": 1.60,
+      "cachedInputPer1MUSD": 0.10,
+      "audioPerMinuteUSD": 0.0,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "openai",
+      "modelPattern": "gpt-4.1-nano",
+      "inputPer1MUSD": 0.10,
+      "outputPer1MUSD": 0.40,
+      "cachedInputPer1MUSD": 0.025,
+      "audioPerMinuteUSD": 0.0,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "openai",
+      "modelPattern": "gpt-4.1",
+      "inputPer1MUSD": 2.00,
+      "outputPer1MUSD": 8.00,
+      "cachedInputPer1MUSD": 0.50,
+      "audioPerMinuteUSD": 0.0,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "openai",
+      "modelPattern": "o3-mini",
+      "inputPer1MUSD": 1.10,
+      "outputPer1MUSD": 4.40,
+      "cachedInputPer1MUSD": 0.55,
+      "audioPerMinuteUSD": 0.0,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "openai",
+      "modelPattern": "*",
+      "inputPer1MUSD": 0.50,
+      "outputPer1MUSD": 2.00,
+      "cachedInputPer1MUSD": 0.125,
+      "audioPerMinuteUSD": 0.006,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "openai_compatible",
+      "modelPattern": "*",
+      "inputPer1MUSD": 0.50,
+      "outputPer1MUSD": 2.00,
+      "cachedInputPer1MUSD": 0.125,
+      "audioPerMinuteUSD": 0.0,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "anthropic_compatible",
+      "modelPattern": "*",
+      "inputPer1MUSD": 3.00,
+      "outputPer1MUSD": 15.00,
+      "cachedInputPer1MUSD": 0.30,
+      "audioPerMinuteUSD": 0.0,
+      "imagePerUnitUSD": 0.0
+    }
+  ]
+}

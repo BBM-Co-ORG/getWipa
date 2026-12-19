@@ -243,7 +243,18 @@ final class SlideOCRService: ObservableObject {
 
         switch settings.slideOCREngine {
         case .appleVision:
+            let start = Date()
             let res = await recognizeWithAppleVision(imageURL: imageURL)
+            let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
+            AIUsageTracker.shared.record(
+                feature: .slideOCR,
+                provider: "apple_vision",
+                model: res.usedFastFallback ? "apple-vision-fast" : "apple-vision-accurate",
+                billingMode: .localFree,
+                imageCount: 1,
+                latencyMs: latency,
+                status: .success
+            )
             return (res.text, res.usedFastFallback ? "Apple Vision (Fast)" : "Apple Vision")
 
         case .openThaiOCR:
@@ -324,8 +335,10 @@ final class SlideOCRService: ObservableObject {
         }
         req.timeoutInterval = 45
 
+        let start = Date()
+        let resolvedModel = model.isEmpty ? "iapp/openthai2.0-ocr-markdown" : model
         let body: [String: Any] = [
-            "model": model.isEmpty ? "iapp/openthai2.0-ocr-markdown" : model,
+            "model": resolvedModel,
             "temperature": 0.0,
             "max_tokens": 1200,
             "messages": [
@@ -341,8 +354,12 @@ final class SlideOCRService: ObservableObject {
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, response) = try await URLSession.shared.data(for: req)
+        let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
+        let isLocal = base.lowercased().contains("127.0.0.1") || base.lowercased().contains("localhost") || base.lowercased().contains("[::1]")
+        let billing: AIBillingMode = isLocal ? .localFree : .apiMetered
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let errText = String(data: data, encoding: .utf8) ?? "HTTP error"
+            AIUsageTracker.shared.record(feature: .slideOCR, provider: "openthai_ocr", model: resolvedModel, billingMode: billing, imageCount: 1, latencyMs: latency, status: .failed, errorMessage: String(errText.prefix(200)))
             throw NSError(domain: "Wipa.SlideOCR", code: 3, userInfo: [NSLocalizedDescriptionKey: "OpenThai OCR error: \(errText)"])
         }
 
@@ -353,7 +370,22 @@ final class SlideOCRService: ObservableObject {
             throw NSError(domain: "Wipa.SlideOCR", code: 4, userInfo: [NSLocalizedDescriptionKey: "ไม่สามารถอ่านผลลัพธ์จาก OpenThai OCR ได้"])
         }
 
-        return content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let extracted = AIUsageTracker.extractOpenAIUsage(from: json)
+        AIUsageTracker.shared.record(
+            feature: .slideOCR,
+            provider: "openthai_ocr",
+            model: resolvedModel,
+            billingMode: billing,
+            inputTokens: extracted?.inputTokens ?? 0,
+            outputTokens: extracted?.outputTokens ?? AIUsageTracker.estimateTokens(for: trimmed),
+            cachedInputTokens: extracted?.cachedInputTokens ?? 0,
+            imageCount: 1,
+            latencyMs: latency,
+            status: .success,
+            isEstimated: extracted == nil
+        )
+        return trimmed
     }
 
     // MARK: - Engine 2: Gemini Vision API
@@ -405,9 +437,12 @@ final class SlideOCRService: ObservableObject {
         req.timeoutInterval = 45
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
+        let start = Date()
         let (data, response) = try await URLSession.shared.data(for: req)
+        let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let errText = String(data: data, encoding: .utf8) ?? "HTTP error"
+            AIUsageTracker.shared.record(feature: .slideOCR, provider: "gemini", model: model, billingMode: .apiMetered, imageCount: 1, latencyMs: latency, status: .failed, errorMessage: String(errText.prefix(200)))
             throw NSError(domain: "Wipa.SlideOCR", code: 12, userInfo: [NSLocalizedDescriptionKey: "Gemini Vision OCR error: \(String(errText.prefix(300)))"])
         }
 
@@ -417,7 +452,22 @@ final class SlideOCRService: ObservableObject {
               let parts = content["parts"] as? [[String: Any]] else {
             throw NSError(domain: "Wipa.SlideOCR", code: 13, userInfo: [NSLocalizedDescriptionKey: "ไม่สามารถอ่านผลลัพธ์จาก Gemini Vision OCR ได้"])
         }
-        return parts.compactMap { $0["text"] as? String }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = parts.compactMap { $0["text"] as? String }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let extracted = AIUsageTracker.extractGeminiUsage(from: json)
+        AIUsageTracker.shared.record(
+            feature: .slideOCR,
+            provider: "gemini",
+            model: model,
+            billingMode: .apiMetered,
+            inputTokens: extracted?.inputTokens ?? 0,
+            outputTokens: extracted?.outputTokens ?? AIUsageTracker.estimateTokens(for: text),
+            cachedInputTokens: extracted?.cachedInputTokens ?? 0,
+            imageCount: 1,
+            latencyMs: latency,
+            status: .success,
+            isEstimated: extracted == nil
+        )
+        return text
     }
 
     // MARK: - Engine 3: Anthropic Claude Vision API
@@ -474,9 +524,12 @@ final class SlideOCRService: ObservableObject {
         req.timeoutInterval = 45
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
+        let start = Date()
         let (data, response) = try await URLSession.shared.data(for: req)
+        let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let errText = String(data: data, encoding: .utf8) ?? "HTTP error"
+            AIUsageTracker.shared.record(feature: .slideOCR, provider: "claude_api", model: model, billingMode: .apiMetered, imageCount: 1, latencyMs: latency, status: .failed, errorMessage: String(errText.prefix(200)))
             throw NSError(domain: "Wipa.SlideOCR", code: 22, userInfo: [NSLocalizedDescriptionKey: "Claude Vision OCR error: \(String(errText.prefix(300)))"])
         }
 
@@ -484,9 +537,24 @@ final class SlideOCRService: ObservableObject {
               let contentBlocks = json["content"] as? [[String: Any]] else {
             throw NSError(domain: "Wipa.SlideOCR", code: 23, userInfo: [NSLocalizedDescriptionKey: "ไม่สามารถอ่านผลลัพธ์จาก Claude Vision OCR ได้"])
         }
-        return contentBlocks.compactMap { ($0["type"] as? String) == "text" ? ($0["text"] as? String) : nil }
+        let text = contentBlocks.compactMap { ($0["type"] as? String) == "text" ? ($0["text"] as? String) : nil }
             .joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let extracted = AIUsageTracker.extractAnthropicUsage(from: json)
+        AIUsageTracker.shared.record(
+            feature: .slideOCR,
+            provider: "claude_api",
+            model: model,
+            billingMode: .apiMetered,
+            inputTokens: extracted?.inputTokens ?? 0,
+            outputTokens: extracted?.outputTokens ?? AIUsageTracker.estimateTokens(for: text),
+            cachedInputTokens: extracted?.cachedInputTokens ?? 0,
+            imageCount: 1,
+            latencyMs: latency,
+            status: .success,
+            isEstimated: extracted == nil
+        )
+        return text
     }
 
     private func prepareVisionJPEG(from imageURL: URL, maxDimension: CGFloat) -> Data? {

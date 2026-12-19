@@ -40,6 +40,8 @@ struct EngineTestResult: Equatable {
 @MainActor
 final class AIService {
     static let shared = AIService()
+    /// Populated when local LLM polishing (e.g. Ollama / OpenThai) fails and falls back to raw local cleanup.
+    var lastPolishFallbackWarning: String?
     private init() {}
 
     // MARK: - Configuration Validation (Fail Loud & Clear — No Silent Fallbacks)
@@ -616,11 +618,18 @@ final class AIService {
                 audioURL: audioURL,
                 baseURL: routedSettings.openThaiASRBaseURL
             )
+        case .localWhisper:
+            raw = try await OpenThaiStreamingService.shared.transcribeFile(
+                audioURL: audioURL,
+                baseURL: routedSettings.openThaiASRBaseURL,
+                engine: "whisper",
+                language: routedSettings.language.rawValue
+            )
         case .appleSpeech:
             raw = try await SpeechService.shared.transcribeAudioFile(url: audioURL, language: routedSettings.language)
         case .geminiAudio:
             let prompt = "Transcribe this audio accurately in its original language (Thai, English, or mixed Thai-English). Return ONLY the transcript text."
-            raw = try await callGeminiAudio(audioURL: audioURL, prompt: prompt, settings: routedSettings).trimmingCharacters(in: .whitespacesAndNewlines)
+            raw = try await callGeminiAudio(audioURL: audioURL, prompt: prompt, settings: routedSettings, timeoutSeconds: 30).trimmingCharacters(in: .whitespacesAndNewlines)
         case .openAIWhisper:
             raw = try await callOpenAIWhisper(audioURL: audioURL, language: routedSettings.language, settings: routedSettings)
         case .auto:
@@ -680,6 +689,15 @@ final class AIService {
         if backtrackCues.contains(where: { lower.contains($0) }) {
             return false
         }
+
+        // Mixed Thai + Latin script often contains ASR phonetic mishearings ("แค้นอยู่ speak ไทย");
+        // route those through AI polishing instead of local bypass.
+        let hasThai = trimmed.unicodeScalars.contains { (0x0E00...0x0E7F).contains($0.value) }
+        let hasLatin = trimmed.unicodeScalars.contains { (0x0041...0x005A).contains($0.value) || (0x0061...0x007A).contains($0.value) }
+        if hasThai && hasLatin {
+            return false
+        }
+
         return true
     }
 
@@ -690,6 +708,7 @@ final class AIService {
         styleOverride: DictationStyle? = nil,
         extraContext: String = ""
     ) async throws -> String {
+        lastPolishFallbackWarning = nil
         let settings = settings.settings(for: .quickText)
         try ensureConfigurationValid(settings: settings)
         let style = styleOverride ?? settings.dictationStyle
@@ -709,7 +728,7 @@ final class AIService {
             Spoken transcript:
             \(rawText)
             """
-            return try await callGeminiText(prompt: prompt, settings: settings, disableThinking: true).trimmingCharacters(in: .whitespacesAndNewlines)
+            return try await callGeminiText(prompt: prompt, settings: settings, disableThinking: true, timeoutSeconds: 30).trimmingCharacters(in: .whitespacesAndNewlines)
         case .openAI:
             return try await callOpenAIChat(system: system, user: rawText, settings: settings).trimmingCharacters(in: .whitespacesAndNewlines)
         case .claudeAPI:
@@ -738,8 +757,16 @@ final class AIService {
             ).trimmingCharacters(in: .whitespacesAndNewlines)
         case .openThai:
             do {
-                return try await callOpenThaiLLMChat(system: system, user: rawText, settings: settings).trimmingCharacters(in: .whitespacesAndNewlines)
+                return try await callOpenThaiLLMChat(system: system, user: rawText, settings: settings, timeoutSeconds: 25).trimmingCharacters(in: .whitespacesAndNewlines)
             } catch {
+                WipaLogger.shared.warning(
+                    "AI",
+                    "OpenThai/Ollama LLM unreachable at \(settings.openThaiLLMBaseURL) (\(error.localizedDescription)) — falling back to local raw cleanup"
+                )
+                lastPolishFallbackWarning = L10n.t(
+                    "วางข้อความดิบแล้ว (เชื่อมต่อ Ollama ไม่ได้ — ไม่ได้เกลาด้วย AI)",
+                    "Pasted raw text (Ollama unreachable — skipped AI polish)"
+                )
                 return cleanDictationLocally(rawText, style: style)
             }
         case .claudeCLI:
@@ -1071,6 +1098,8 @@ final class AIService {
             case .openThaiStreaming:
                 // Avoid sending English-only audio into the Thai-focused OpenThai streaming model
                 return effectiveSettings.language == .english ? .appleSpeech : .openThaiDiarized
+            case .localWhisper:
+                return .localWhisper
             case .auto:
                 if effectiveSettings.language == .english {
                     return .appleSpeech
@@ -1095,6 +1124,16 @@ final class AIService {
             }
             onStatusUpdate?(L10n.t("กำลังถอดเสียงด้วย OpenAI Whisper...", "Transcribing with OpenAI Whisper..."))
             let raw = try await callOpenAIWhisper(audioURL: workingAudioURL, language: effectiveSettings.language, settings: effectiveSettings)
+            prepared = (raw, [])
+
+        case .localWhisper:
+            onStatusUpdate?(L10n.t("กำลังถอดเสียงด้วย Local Whisper Multilingual...", "Transcribing with Local Whisper Multilingual..."))
+            let raw = try await OpenThaiStreamingService.shared.transcribeFile(
+                audioURL: workingAudioURL,
+                baseURL: effectiveSettings.openThaiASRBaseURL,
+                engine: "whisper",
+                language: effectiveSettings.language.rawValue
+            )
             prepared = (raw, [])
 
         case .appleSpeech:
@@ -1703,16 +1742,68 @@ final class AIService {
         case .openThai:
             return try await callOpenThaiLLMChat(system: system, user: user, settings: settings)
         case .claudeCLI:
-            return try await LocalCLIService.shared.runClaude(system: system, user: user, settings: settings)
+            return try await meteredCLICall(provider: .claudeCLI, model: settings.claudeCLIModel.isEmpty ? "claude-cli" : settings.claudeCLIModel, promptChars: system + user) {
+                try await LocalCLIService.shared.runClaude(system: system, user: user, settings: settings)
+            }
         case .codexCLI:
-            return try await LocalCLIService.shared.runCodex(system: system, user: user, settings: settings)
+            return try await meteredCLICall(provider: .codexCLI, model: settings.codexCLIModel.isEmpty ? "codex-cli" : settings.codexCLIModel, promptChars: system + user) {
+                try await LocalCLIService.shared.runCodex(system: system, user: user, settings: settings)
+            }
         case .agyCLI:
-            return try await LocalCLIService.shared.runAgy(system: system, user: user, settings: settings)
+            return try await meteredCLICall(provider: .agyCLI, model: settings.agyCLIModel.isEmpty ? "agy-cli" : settings.agyCLIModel, promptChars: system + user) {
+                try await LocalCLIService.shared.runAgy(system: system, user: user, settings: settings)
+            }
         case .thClawsCLI:
-            return try await LocalCLIService.shared.runThClaws(system: system, user: user, settings: settings)
+            return try await meteredCLICall(provider: .thClawsCLI, model: settings.thClawsCLIModel.isEmpty ? "thclaws-cli" : settings.thClawsCLIModel, promptChars: system + user) {
+                try await LocalCLIService.shared.runThClaws(system: system, user: user, settings: settings)
+            }
         case .onDevice:
             throw NSError(domain: "Wipa.AI", code: 1, userInfo: [NSLocalizedDescriptionKey: "No AI provider configured"])
         }
+    }
+
+    private func meteredCLICall(
+        provider: AIProvider,
+        model: String,
+        promptChars: String,
+        work: () async throws -> String
+    ) async throws -> String {
+        let start = Date()
+        let inTok = AIUsageTracker.estimateTokens(for: promptChars)
+        do {
+            let output = try await work()
+            let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
+            let outTok = AIUsageTracker.estimateTokens(for: output)
+            AIUsageTracker.shared.record(
+                provider: provider.rawValue,
+                model: model,
+                billingMode: .cliSubscription,
+                inputTokens: inTok,
+                outputTokens: outTok,
+                latencyMs: latency,
+                status: .success,
+                isEstimated: true
+            )
+            return output
+        } catch {
+            let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
+            AIUsageTracker.shared.record(
+                provider: provider.rawValue,
+                model: model,
+                billingMode: .cliSubscription,
+                inputTokens: inTok,
+                latencyMs: latency,
+                status: .failed,
+                isEstimated: true,
+                errorMessage: error.localizedDescription
+            )
+            throw error
+        }
+    }
+
+    private func isLocalHostURL(_ rawURL: String) -> Bool {
+        let lower = rawURL.lowercased()
+        return lower.contains("127.0.0.1") || lower.contains("localhost") || lower.contains("[::1]")
     }
 
     private func transcribeMeetingWithOptionalDiarization(
@@ -2075,51 +2166,61 @@ final class AIService {
         question: String,
         settings: AppSettings
     ) async throws -> String {
-        switch provider {
-        case .gemini:
-            return try await callGeminiText(prompt: system + "\n\n" + user, settings: settings)
-        case .openAI:
-            return try await callOpenAIChat(system: system, user: user, settings: settings)
-        case .claudeAPI:
-            return try await callAnthropicMessages(
-                baseURL: "https://api.anthropic.com",
-                apiKey: settings.claudeAPIKey,
-                model: settings.claudeAPIModel.isEmpty ? "claude-sonnet-4-5" : settings.claudeAPIModel,
-                system: system,
-                user: user
-            )
-        case .openAICompatible:
-            return try await callOpenAICompatibleChat(
-                baseURL: settings.openAICompatBaseURL,
-                apiKey: settings.openAICompatAPIKey,
-                model: settings.openAICompatModel,
-                system: system,
-                user: user
-            )
-        case .anthropicCompatible:
-            return try await callAnthropicMessages(
-                baseURL: settings.anthropicCompatBaseURL,
-                apiKey: settings.anthropicCompatAPIKey,
-                model: settings.anthropicCompatModel,
-                system: system,
-                user: user
-            )
-        case .openThai:
-            do {
-                return try await callOpenThaiLLMChat(system: system, user: user, settings: settings)
-            } catch {
+        try await AIUsageContext.$current.withValue(AIUsageContext(feature: .askWipa, meetingID: meeting.id)) {
+            switch provider {
+            case .gemini:
+                return try await callGeminiText(prompt: system + "\n\n" + user, settings: settings)
+            case .openAI:
+                return try await callOpenAIChat(system: system, user: user, settings: settings)
+            case .claudeAPI:
+                return try await callAnthropicMessages(
+                    baseURL: "https://api.anthropic.com",
+                    apiKey: settings.claudeAPIKey,
+                    model: settings.claudeAPIModel.isEmpty ? "claude-sonnet-4-5" : settings.claudeAPIModel,
+                    system: system,
+                    user: user
+                )
+            case .openAICompatible:
+                return try await callOpenAICompatibleChat(
+                    baseURL: settings.openAICompatBaseURL,
+                    apiKey: settings.openAICompatAPIKey,
+                    model: settings.openAICompatModel,
+                    system: system,
+                    user: user
+                )
+            case .anthropicCompatible:
+                return try await callAnthropicMessages(
+                    baseURL: settings.anthropicCompatBaseURL,
+                    apiKey: settings.anthropicCompatAPIKey,
+                    model: settings.anthropicCompatModel,
+                    system: system,
+                    user: user
+                )
+            case .openThai:
+                do {
+                    return try await callOpenThaiLLMChat(system: system, user: user, settings: settings)
+                } catch {
+                    return answerMeetingLocally(question: question, meeting: meeting)
+                }
+            case .claudeCLI:
+                return try await meteredCLICall(provider: .claudeCLI, model: settings.claudeCLIModel.isEmpty ? "claude-cli" : settings.claudeCLIModel, promptChars: system + user) {
+                    try await LocalCLIService.shared.runClaude(system: system, user: user, settings: settings)
+                }
+            case .codexCLI:
+                return try await meteredCLICall(provider: .codexCLI, model: settings.codexCLIModel.isEmpty ? "codex-cli" : settings.codexCLIModel, promptChars: system + user) {
+                    try await LocalCLIService.shared.runCodex(system: system, user: user, settings: settings)
+                }
+            case .agyCLI:
+                return try await meteredCLICall(provider: .agyCLI, model: settings.agyCLIModel.isEmpty ? "agy-cli" : settings.agyCLIModel, promptChars: system + user) {
+                    try await LocalCLIService.shared.runAgy(system: system, user: user, settings: settings)
+                }
+            case .thClawsCLI:
+                return try await meteredCLICall(provider: .thClawsCLI, model: settings.thClawsCLIModel.isEmpty ? "thclaws-cli" : settings.thClawsCLIModel, promptChars: system + user) {
+                    try await LocalCLIService.shared.runThClaws(system: system, user: user, settings: settings)
+                }
+            case .onDevice:
                 return answerMeetingLocally(question: question, meeting: meeting)
             }
-        case .claudeCLI:
-            return try await LocalCLIService.shared.runClaude(system: system, user: user, settings: settings)
-        case .codexCLI:
-            return try await LocalCLIService.shared.runCodex(system: system, user: user, settings: settings)
-        case .agyCLI:
-            return try await LocalCLIService.shared.runAgy(system: system, user: user, settings: settings)
-        case .thClawsCLI:
-            return try await LocalCLIService.shared.runThClaws(system: system, user: user, settings: settings)
-        case .onDevice:
-            return answerMeetingLocally(question: question, meeting: meeting)
         }
     }
 
@@ -2340,85 +2441,95 @@ final class AIService {
         Set requiresConfirmation to true for external/system side effects like calendar_event, draft_email, run_shortcut, run_thclaws, manage_thclaws_bot, trigger_webhook.
         """
 
-        switch effectiveProvider(settings: settings) {
-        case .gemini:
-            let jsonText = try await callGeminiText(prompt: prompt, settings: settings)
-            return parseAgentJSON(jsonText, fallbackCommand: command)
-        case .openAI:
-            let jsonText = try await callOpenAIChat(
-                system: "You are Wipa AI Agent on macOS. Output strict valid JSON only.",
-                user: prompt,
-                settings: settings
-            )
-            return parseAgentJSON(jsonText, fallbackCommand: command)
-        case .claudeAPI:
-            let jsonText = try await callAnthropicMessages(
-                baseURL: "https://api.anthropic.com",
-                apiKey: settings.claudeAPIKey,
-                model: settings.claudeAPIModel.isEmpty ? "claude-sonnet-4-5" : settings.claudeAPIModel,
-                system: "You are Wipa AI Agent on macOS. Output strict valid JSON only without markdown fences.",
-                user: prompt
-            )
-            return parseAgentJSON(jsonText, fallbackCommand: command)
-        case .openAICompatible:
-            let jsonText = try await callOpenAICompatibleChat(
-                baseURL: settings.openAICompatBaseURL,
-                apiKey: settings.openAICompatAPIKey,
-                model: settings.openAICompatModel,
-                system: "You are Wipa AI Agent on macOS. Output strict valid JSON only without markdown fences.",
-                user: prompt
-            )
-            return parseAgentJSON(jsonText, fallbackCommand: command)
-        case .anthropicCompatible:
-            let jsonText = try await callAnthropicMessages(
-                baseURL: settings.anthropicCompatBaseURL,
-                apiKey: settings.anthropicCompatAPIKey,
-                model: settings.anthropicCompatModel,
-                system: "You are Wipa AI Agent on macOS. Output strict valid JSON only without markdown fences.",
-                user: prompt
-            )
-            return parseAgentJSON(jsonText, fallbackCommand: command)
-        case .openThai:
-            do {
-                let jsonText = try await callOpenThaiLLMChat(
+        return try await AIUsageContext.$current.withValue(AIUsageContext(feature: .assistant, meetingID: nil)) {
+            switch effectiveProvider(settings: settings) {
+            case .gemini:
+                let jsonText = try await callGeminiText(prompt: prompt, settings: settings)
+                return parseAgentJSON(jsonText, fallbackCommand: command)
+            case .openAI:
+                let jsonText = try await callOpenAIChat(
                     system: "You are Wipa AI Agent on macOS. Output strict valid JSON only.",
                     user: prompt,
                     settings: settings
                 )
                 return parseAgentJSON(jsonText, fallbackCommand: command)
-            } catch {
+            case .claudeAPI:
+                let jsonText = try await callAnthropicMessages(
+                    baseURL: "https://api.anthropic.com",
+                    apiKey: settings.claudeAPIKey,
+                    model: settings.claudeAPIModel.isEmpty ? "claude-sonnet-4-5" : settings.claudeAPIModel,
+                    system: "You are Wipa AI Agent on macOS. Output strict valid JSON only without markdown fences.",
+                    user: prompt
+                )
+                return parseAgentJSON(jsonText, fallbackCommand: command)
+            case .openAICompatible:
+                let jsonText = try await callOpenAICompatibleChat(
+                    baseURL: settings.openAICompatBaseURL,
+                    apiKey: settings.openAICompatAPIKey,
+                    model: settings.openAICompatModel,
+                    system: "You are Wipa AI Agent on macOS. Output strict valid JSON only without markdown fences.",
+                    user: prompt
+                )
+                return parseAgentJSON(jsonText, fallbackCommand: command)
+            case .anthropicCompatible:
+                let jsonText = try await callAnthropicMessages(
+                    baseURL: settings.anthropicCompatBaseURL,
+                    apiKey: settings.anthropicCompatAPIKey,
+                    model: settings.anthropicCompatModel,
+                    system: "You are Wipa AI Agent on macOS. Output strict valid JSON only without markdown fences.",
+                    user: prompt
+                )
+                return parseAgentJSON(jsonText, fallbackCommand: command)
+            case .openThai:
+                do {
+                    let jsonText = try await callOpenThaiLLMChat(
+                        system: "You are Wipa AI Agent on macOS. Output strict valid JSON only.",
+                        user: prompt,
+                        settings: settings
+                    )
+                    return parseAgentJSON(jsonText, fallbackCommand: command)
+                } catch {
+                    return planAgentLocally(command: command)
+                }
+            case .claudeCLI:
+                let jsonText = try await meteredCLICall(provider: .claudeCLI, model: settings.claudeCLIModel.isEmpty ? "claude-cli" : settings.claudeCLIModel, promptChars: prompt) {
+                    try await LocalCLIService.shared.runClaude(
+                        system: "You are Wipa Assistant on macOS. Output strict valid JSON only without markdown fences.",
+                        user: prompt,
+                        settings: settings
+                    )
+                }
+                return parseAgentJSON(jsonText, fallbackCommand: command)
+            case .codexCLI:
+                let jsonText = try await meteredCLICall(provider: .codexCLI, model: settings.codexCLIModel.isEmpty ? "codex-cli" : settings.codexCLIModel, promptChars: prompt) {
+                    try await LocalCLIService.shared.runCodex(
+                        system: "You are Wipa Assistant on macOS. Output strict valid JSON only without markdown fences.",
+                        user: prompt,
+                        settings: settings
+                    )
+                }
+                return parseAgentJSON(jsonText, fallbackCommand: command)
+            case .agyCLI:
+                let jsonText = try await meteredCLICall(provider: .agyCLI, model: settings.agyCLIModel.isEmpty ? "agy-cli" : settings.agyCLIModel, promptChars: prompt) {
+                    try await LocalCLIService.shared.runAgy(
+                        system: "You are Wipa Assistant on macOS. Output strict valid JSON only without markdown fences.",
+                        user: prompt,
+                        settings: settings
+                    )
+                }
+                return parseAgentJSON(jsonText, fallbackCommand: command)
+            case .thClawsCLI:
+                let jsonText = try await meteredCLICall(provider: .thClawsCLI, model: settings.thClawsCLIModel.isEmpty ? "thclaws-cli" : settings.thClawsCLIModel, promptChars: prompt) {
+                    try await LocalCLIService.shared.runThClaws(
+                        system: "You are Wipa Assistant on macOS. Output strict valid JSON only without markdown fences.",
+                        user: prompt,
+                        settings: settings
+                    )
+                }
+                return parseAgentJSON(jsonText, fallbackCommand: command)
+            case .onDevice:
                 return planAgentLocally(command: command)
             }
-        case .claudeCLI:
-            let jsonText = try await LocalCLIService.shared.runClaude(
-                system: "You are Wipa Assistant on macOS. Output strict valid JSON only without markdown fences.",
-                user: prompt,
-                settings: settings
-            )
-            return parseAgentJSON(jsonText, fallbackCommand: command)
-        case .codexCLI:
-            let jsonText = try await LocalCLIService.shared.runCodex(
-                system: "You are Wipa Assistant on macOS. Output strict valid JSON only without markdown fences.",
-                user: prompt,
-                settings: settings
-            )
-            return parseAgentJSON(jsonText, fallbackCommand: command)
-        case .agyCLI:
-            let jsonText = try await LocalCLIService.shared.runAgy(
-                system: "You are Wipa Assistant on macOS. Output strict valid JSON only without markdown fences.",
-                user: prompt,
-                settings: settings
-            )
-            return parseAgentJSON(jsonText, fallbackCommand: command)
-        case .thClawsCLI:
-            let jsonText = try await LocalCLIService.shared.runThClaws(
-                system: "You are Wipa Assistant on macOS. Output strict valid JSON only without markdown fences.",
-                user: prompt,
-                settings: settings
-            )
-            return parseAgentJSON(jsonText, fallbackCommand: command)
-        case .onDevice:
-            return planAgentLocally(command: command)
         }
     }
 
@@ -2426,11 +2537,18 @@ final class AIService {
         switch settings.asrEngine {
         case .openThaiStreaming:
             return try await OpenThaiStreamingService.shared.transcribeFile(audioURL: audioURL, baseURL: settings.openThaiASRBaseURL)
+        case .localWhisper:
+            return try await OpenThaiStreamingService.shared.transcribeFile(
+                audioURL: audioURL,
+                baseURL: settings.openThaiASRBaseURL,
+                engine: "whisper",
+                language: settings.language.rawValue
+            )
         case .appleSpeech:
             return try await SpeechService.shared.transcribeAudioFile(url: audioURL, language: settings.language)
         case .geminiAudio:
             let prompt = "Transcribe this audio accurately in its original language (Thai, English, or mixed Thai-English). Return ONLY the transcript text."
-            return try await callGeminiAudio(audioURL: audioURL, prompt: prompt, settings: settings).trimmingCharacters(in: .whitespacesAndNewlines)
+            return try await callGeminiAudio(audioURL: audioURL, prompt: prompt, settings: settings, timeoutSeconds: 30).trimmingCharacters(in: .whitespacesAndNewlines)
         case .openAIWhisper:
             return try await callOpenAIWhisper(audioURL: audioURL, language: settings.language, settings: settings)
         case .auto:
@@ -2474,16 +2592,69 @@ final class AIService {
     }
 
     private func transcribeWithOpenThaiOrApple(audioURL: URL, settings: AppSettings) async throws -> String {
-        if settings.asrEngine != .appleSpeech,
-           await OpenThaiStreamingService.shared.pingASRServer(baseURL: settings.openThaiASRBaseURL) {
-            return try await OpenThaiStreamingService.shared.transcribeFile(audioURL: audioURL, baseURL: settings.openThaiASRBaseURL)
+        let start = Date()
+        let audioSecs = await AIUsageTracker.audioDurationSeconds(for: audioURL)
+        if settings.asrEngine != .appleSpeech {
+            let openThaiReady = await OpenThaiStreamingService.shared.pingASRServer(baseURL: settings.openThaiASRBaseURL)
+            if settings.language != .thai && OpenThaiStreamingService.shared.whisperReady {
+                let text = try await OpenThaiStreamingService.shared.transcribeFile(
+                    audioURL: audioURL,
+                    baseURL: settings.openThaiASRBaseURL,
+                    engine: "whisper",
+                    language: settings.language.rawValue
+                )
+                let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
+                AIUsageTracker.shared.record(
+                    feature: .asrTranscription,
+                    provider: "local_whisper",
+                    model: "sherpa-onnx-whisper-turbo",
+                    billingMode: .localFree,
+                    audioSeconds: audioSecs,
+                    latencyMs: latency,
+                    status: .success
+                )
+                return text
+            }
+            if openThaiReady {
+                let text = try await OpenThaiStreamingService.shared.transcribeFile(
+                    audioURL: audioURL,
+                    baseURL: settings.openThaiASRBaseURL
+                )
+                let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
+                AIUsageTracker.shared.record(
+                    feature: .asrTranscription,
+                    provider: "openthai_asr",
+                    model: "openthai-2.0-asr",
+                    billingMode: .localFree,
+                    audioSeconds: audioSecs,
+                    latencyMs: latency,
+                    status: .success
+                )
+                return text
+            }
         }
-        return try await SpeechService.shared.transcribeAudioFile(url: audioURL, language: settings.language)
+        let text = try await SpeechService.shared.transcribeAudioFile(url: audioURL, language: settings.language)
+        let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
+        AIUsageTracker.shared.record(
+            feature: .asrTranscription,
+            provider: "apple_speech",
+            model: "apple-speech-on-device",
+            billingMode: .localFree,
+            audioSeconds: audioSecs,
+            latencyMs: latency,
+            status: .success
+        )
+        return text
     }
 
     // MARK: - OpenThai 2.0 OpenAI-Compatible LLM API (Ollama / vLLM / Custom Server)
 
-    private func callOpenThaiLLMChat(system: String, user: String, settings: AppSettings) async throws -> String {
+    private func callOpenThaiLLMChat(
+        system: String,
+        user: String,
+        settings: AppSettings,
+        timeoutSeconds: TimeInterval = 120
+    ) async throws -> String {
         let base = settings.openThaiLLMBaseURL
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -2498,10 +2669,12 @@ final class AIService {
         if !settings.openThaiLLMAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             request.setValue("Bearer \(settings.openThaiLLMAPIKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
         }
-        request.timeoutInterval = 120
+        request.timeoutInterval = timeoutSeconds
 
+        let start = Date()
+        let resolvedModel = model.isEmpty ? "openthai2.0" : model
         let body: [String: Any] = [
-            "model": model.isEmpty ? "openthai2.0" : model,
+            "model": resolvedModel,
             "temperature": 0.2,
             "messages": [
                 ["role": "system", "content": system],
@@ -2511,8 +2684,11 @@ final class AIService {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, response) = try await URLSession.shared.data(for: request)
+        let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
+        let billing: AIBillingMode = isLocalHostURL(base) ? .localFree : .apiMetered
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let errBody = String(data: data, encoding: .utf8) ?? "Unknown error"
+            AIUsageTracker.shared.record(provider: "openthai", model: resolvedModel, billingMode: billing, latencyMs: latency, status: .failed, errorMessage: String(errBody.prefix(200)))
             throw NSError(domain: "Wipa.OpenThaiLLM", code: 2, userInfo: [NSLocalizedDescriptionKey: "OpenThai LLM error: \(errBody)"])
         }
 
@@ -2522,6 +2698,21 @@ final class AIService {
               let content = message["content"] as? String else {
             throw NSError(domain: "Wipa.OpenThaiLLM", code: 3, userInfo: [NSLocalizedDescriptionKey: "ไม่สามารถอ่านผลลัพธ์จาก OpenThai LLM ได้"])
         }
+
+        let extracted = AIUsageTracker.extractOpenAIUsage(from: json)
+        let inTok = extracted?.inputTokens ?? AIUsageTracker.estimateTokens(for: system + user)
+        let outTok = extracted?.outputTokens ?? AIUsageTracker.estimateTokens(for: content)
+        AIUsageTracker.shared.record(
+            provider: "openthai",
+            model: resolvedModel,
+            billingMode: billing,
+            inputTokens: inTok,
+            outputTokens: outTok,
+            cachedInputTokens: extracted?.cachedInputTokens ?? 0,
+            latencyMs: latency,
+            status: .success,
+            isEstimated: extracted == nil
+        )
 
         return content
     }
@@ -2556,10 +2747,27 @@ final class AIService {
         return DictationResult(rawText: fallback, polishedText: fallback, providerUsed: .gemini)
     }
 
-    private func callGeminiAudio(audioURL: URL, prompt: String, settings: AppSettings) async throws -> String {
+    private func callGeminiAudio(
+        audioURL: URL,
+        prompt: String,
+        settings: AppSettings,
+        timeoutSeconds: TimeInterval = 180
+    ) async throws -> String {
         let audioData = try Data(contentsOf: audioURL)
         let base64 = audioData.base64EncodedString()
         let mimeType = mimeTypeForURL(audioURL)
+
+        var generationConfig: [String: Any] = [
+            "temperature": 0.2
+        ]
+        let model = (settings.geminiModel.isEmpty ? "gemini-2.5-flash" : settings.geminiModel).lowercased()
+        if timeoutSeconds <= 45 && !model.contains("pro") {
+            if model.contains("gemini-3") {
+                generationConfig["thinkingConfig"] = ["thinkingLevel": "minimal"]
+            } else if model.contains("2.5") || model == "gemini-flash-latest" {
+                generationConfig["thinkingConfig"] = ["thinkingBudget": 0]
+            }
+        }
 
         let body: [String: Any] = [
             "contents": [
@@ -2577,15 +2785,19 @@ final class AIService {
                     ]
                 ]
             ],
-            "generationConfig": [
-                "temperature": 0.2
-            ]
+            "generationConfig": generationConfig
         ]
 
-        return try await executeGeminiRequest(body: body, settings: settings)
+        let audioSecs = await AIUsageTracker.audioDurationSeconds(for: audioURL)
+        return try await executeGeminiRequest(body: body, settings: settings, timeoutSeconds: timeoutSeconds, audioSeconds: audioSecs)
     }
 
-    private func callGeminiText(prompt: String, settings: AppSettings, disableThinking: Bool = false) async throws -> String {
+    private func callGeminiText(
+        prompt: String,
+        settings: AppSettings,
+        disableThinking: Bool = false,
+        timeoutSeconds: TimeInterval = 180
+    ) async throws -> String {
         var generationConfig: [String: Any] = [
             "temperature": 0.2
         ]
@@ -2609,10 +2821,15 @@ final class AIService {
             ],
             "generationConfig": generationConfig
         ]
-        return try await executeGeminiRequest(body: body, settings: settings)
+        return try await executeGeminiRequest(body: body, settings: settings, timeoutSeconds: timeoutSeconds)
     }
 
-    private func executeGeminiRequest(body: [String: Any], settings: AppSettings) async throws -> String {
+    private func executeGeminiRequest(
+        body: [String: Any],
+        settings: AppSettings,
+        timeoutSeconds: TimeInterval = 180,
+        audioSeconds: Double = 0
+    ) async throws -> String {
         let apiKey = settings.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = settings.geminiModel.isEmpty ? "gemini-2.5-flash" : settings.geminiModel
         guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(apiKey)") else {
@@ -2622,12 +2839,15 @@ final class AIService {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 180
+        request.timeoutInterval = timeoutSeconds
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
+        let start = Date()
         let (data, response) = try await URLSession.shared.data(for: request)
+        let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let errBody = String(data: data, encoding: .utf8) ?? "Unknown error"
+            AIUsageTracker.shared.record(provider: "gemini", model: model, billingMode: .apiMetered, audioSeconds: audioSeconds, latencyMs: latency, status: .failed, errorMessage: String(errBody.prefix(200)))
             throw NSError(domain: "Wipa.Gemini", code: 2, userInfo: [NSLocalizedDescriptionKey: "Gemini API error: \(errBody)"])
         }
 
@@ -2638,7 +2858,21 @@ final class AIService {
             throw NSError(domain: "Wipa.Gemini", code: 3, userInfo: [NSLocalizedDescriptionKey: "ไม่สามารถอ่านผลลัพธ์จาก Gemini API ได้"])
         }
 
-        return parts.compactMap { $0["text"] as? String }.joined(separator: "\n")
+        let text = parts.compactMap { $0["text"] as? String }.joined(separator: "\n")
+        let extracted = AIUsageTracker.extractGeminiUsage(from: json)
+        AIUsageTracker.shared.record(
+            provider: "gemini",
+            model: model,
+            billingMode: .apiMetered,
+            inputTokens: extracted?.inputTokens ?? 0,
+            outputTokens: extracted?.outputTokens ?? AIUsageTracker.estimateTokens(for: text),
+            cachedInputTokens: extracted?.cachedInputTokens ?? 0,
+            audioSeconds: audioSeconds,
+            latencyMs: latency,
+            status: .success,
+            isEstimated: extracted == nil
+        )
+        return text
     }
 
     // MARK: - OpenAI REST API
@@ -2688,14 +2922,19 @@ final class AIService {
 
         request.httpBody = data
 
+        let start = Date()
+        let audioSecs = await AIUsageTracker.audioDurationSeconds(for: audioURL)
         let (respData, response) = try await URLSession.shared.data(for: request)
+        let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let errBody = String(data: respData, encoding: .utf8) ?? "Unknown error"
+            AIUsageTracker.shared.record(feature: .asrTranscription, provider: "openai", model: "whisper-1", billingMode: .apiMetered, audioSeconds: audioSecs, latencyMs: latency, status: .failed, errorMessage: String(errBody.prefix(200)))
             throw NSError(domain: "Wipa.OpenAI", code: 2, userInfo: [NSLocalizedDescriptionKey: "OpenAI Whisper error: \(errBody)"])
         }
 
         if let obj = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
            let text = obj["text"] as? String {
+            AIUsageTracker.shared.record(feature: .asrTranscription, provider: "openai", model: "whisper-1", billingMode: .apiMetered, audioSeconds: audioSecs, latencyMs: latency, status: .success)
             return text
         }
         throw NSError(domain: "Wipa.OpenAI", code: 3, userInfo: [NSLocalizedDescriptionKey: "ไม่สามารถอ่านผลลัพธ์จาก Whisper ได้"])
@@ -2724,9 +2963,12 @@ final class AIService {
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
+        let start = Date()
         let (data, response) = try await URLSession.shared.data(for: request)
+        let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let errBody = String(data: data, encoding: .utf8) ?? "Unknown error"
+            AIUsageTracker.shared.record(provider: "openai", model: model, billingMode: .apiMetered, latencyMs: latency, status: .failed, errorMessage: String(errBody.prefix(200)))
             throw NSError(domain: "Wipa.OpenAI", code: 2, userInfo: [NSLocalizedDescriptionKey: "OpenAI Chat error: \(errBody)"])
         }
 
@@ -2736,6 +2978,19 @@ final class AIService {
               let content = message["content"] as? String else {
             throw NSError(domain: "Wipa.OpenAI", code: 3, userInfo: [NSLocalizedDescriptionKey: "ไม่สามารถอ่านผลลัพธ์จาก OpenAI ได้"])
         }
+
+        let extracted = AIUsageTracker.extractOpenAIUsage(from: json)
+        AIUsageTracker.shared.record(
+            provider: "openai",
+            model: model,
+            billingMode: .apiMetered,
+            inputTokens: extracted?.inputTokens ?? AIUsageTracker.estimateTokens(for: system + user),
+            outputTokens: extracted?.outputTokens ?? AIUsageTracker.estimateTokens(for: content),
+            cachedInputTokens: extracted?.cachedInputTokens ?? 0,
+            latencyMs: latency,
+            status: .success,
+            isEstimated: extracted == nil
+        )
 
         return content
     }
@@ -2783,9 +3038,14 @@ final class AIService {
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
+        let start = Date()
+        let resolvedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let billing: AIBillingMode = isLocalHostURL(cleanBase) ? .localFree : .apiMetered
         let (data, response) = try await URLSession.shared.data(for: request)
+        let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let errBody = String(data: data, encoding: .utf8) ?? "Unknown error"
+            AIUsageTracker.shared.record(provider: "openai_compatible", model: resolvedModel, billingMode: billing, latencyMs: latency, status: .failed, errorMessage: String(errBody.prefix(200)))
             throw NSError(domain: "Wipa.OpenAICompat", code: 2, userInfo: [NSLocalizedDescriptionKey: "OpenAI-Compatible API error: \(String(errBody.prefix(400)))"])
         }
 
@@ -2795,6 +3055,19 @@ final class AIService {
               let content = message["content"] as? String else {
             throw NSError(domain: "Wipa.OpenAICompat", code: 3, userInfo: [NSLocalizedDescriptionKey: "ไม่สามารถอ่านผลลัพธ์จาก OpenAI-Compatible API ได้"])
         }
+
+        let extracted = AIUsageTracker.extractOpenAIUsage(from: json)
+        AIUsageTracker.shared.record(
+            provider: "openai_compatible",
+            model: resolvedModel,
+            billingMode: billing,
+            inputTokens: extracted?.inputTokens ?? AIUsageTracker.estimateTokens(for: system + user),
+            outputTokens: extracted?.outputTokens ?? AIUsageTracker.estimateTokens(for: content),
+            cachedInputTokens: extracted?.cachedInputTokens ?? 0,
+            latencyMs: latency,
+            status: .success,
+            isEstimated: extracted == nil
+        )
 
         return content
     }
@@ -2846,9 +3119,15 @@ final class AIService {
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
+        let start = Date()
+        let resolvedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let providerKey = cleanBase.lowercased().contains("anthropic.com") ? "claude_api" : "anthropic_compatible"
+        let billing: AIBillingMode = isLocalHostURL(cleanBase) ? .localFree : .apiMetered
         let (data, response) = try await URLSession.shared.data(for: request)
+        let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let errBody = String(data: data, encoding: .utf8) ?? "Unknown error"
+            AIUsageTracker.shared.record(provider: providerKey, model: resolvedModel, billingMode: billing, latencyMs: latency, status: .failed, errorMessage: String(errBody.prefix(200)))
             throw NSError(domain: "Wipa.Anthropic", code: 2, userInfo: [NSLocalizedDescriptionKey: "Anthropic API error: \(String(errBody.prefix(400)))"])
         }
 
@@ -2867,6 +3146,19 @@ final class AIService {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw NSError(domain: "Wipa.Anthropic", code: 4, userInfo: [NSLocalizedDescriptionKey: "Anthropic API ไม่ได้ส่งข้อความตอบกลับ"])
         }
+
+        let extracted = AIUsageTracker.extractAnthropicUsage(from: json)
+        AIUsageTracker.shared.record(
+            provider: providerKey,
+            model: resolvedModel,
+            billingMode: billing,
+            inputTokens: extracted?.inputTokens ?? AIUsageTracker.estimateTokens(for: system + user),
+            outputTokens: extracted?.outputTokens ?? AIUsageTracker.estimateTokens(for: text),
+            cachedInputTokens: extracted?.cachedInputTokens ?? 0,
+            latencyMs: latency,
+            status: .success,
+            isEstimated: extracted == nil
+        )
         return text
     }
 

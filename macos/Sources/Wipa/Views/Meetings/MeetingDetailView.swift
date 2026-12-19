@@ -222,6 +222,17 @@ extension MeetingsView {
                     } else if let tpl = meeting.summary?.templateUsed {
                         Text("• \(tpl.displayName)")
                     }
+                    let meetingUsage = AIUsageTracker.shared.summary(forMeetingID: meeting.id)
+                    if meetingUsage.totalCalls > 0 {
+                        let costLabel = meetingUsage.totalCostUSD > 0
+                            ? AIUsageTracker.shared.formatCurrency(meetingUsage.totalCostUSD)
+                            : L10n.t("Local ฟรี", "Local Free")
+                        let tokSuffix = meetingUsage.totalTokens > 0
+                            ? " · \(AIUsageTracker.formatTokenCount(meetingUsage.totalTokens)) tok"
+                            : ""
+                        Text("• \(costLabel)\(tokSuffix)")
+                            .foregroundStyle(meetingUsage.totalCostUSD > 0 ? WipaTheme.aiInk : WipaTheme.statusReady)
+                    }
                 }
                 .font(.system(size: 11.5))
                 .foregroundStyle(WipaTheme.textSecondary)

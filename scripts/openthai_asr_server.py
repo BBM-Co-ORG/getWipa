@@ -63,6 +63,12 @@ MODEL_DIR = Path(
         MODELS_ROOT / "openthai2.0-asr-streaming",
     )
 )
+WHISPER_DIR = Path(
+    os.environ.get(
+        "WIPA_WHISPER_ASR_DIR",
+        MODELS_ROOT / "whisper-multilingual",
+    )
+)
 DIARIZATION_DIR = Path(
     os.environ.get(
         "WIPA_DIARIZATION_DIR",
@@ -101,6 +107,9 @@ def _require_http_auth(authorization: Optional[str] = Header(default=None)):
 
 _recognizer = None
 _load_error: Optional[str] = None
+_whisper_recognizers: dict[str, object] = {}
+_whisper_lock = threading.Lock()
+_whisper_error: Optional[str] = None
 _diarizer = None
 _diarization_error: Optional[str] = None
 _embedding_extractor = None
@@ -157,6 +166,82 @@ def get_recognizer():
     _load_error = None
     logger.info("OpenThai 2.0 ASR Streaming recognizer ready!")
     return _recognizer
+
+
+def _resolve_whisper_models() -> tuple[Optional[Path], Optional[Path], Optional[Path]]:
+    if not WHISPER_DIR.exists():
+        return None, None, None
+    search_dirs = [WHISPER_DIR] + [p for p in sorted(WHISPER_DIR.iterdir()) if p.is_dir()]
+    for directory in search_dirs:
+        encoder = _find_file(directory, ["*encoder*.int8.onnx", "*encoder*.onnx"])
+        decoder = _find_file(directory, ["*decoder*.int8.onnx", "*decoder*.onnx"])
+        tokens = _find_file(directory, ["*tokens.txt", "tokens.txt"])
+        if encoder and decoder and tokens:
+            return encoder, decoder, tokens
+    return None, None, None
+
+
+def _normalize_whisper_language(language: Optional[str]) -> str:
+    raw = (language or "").strip().lower()
+    if not raw or raw == "auto":
+        return ""
+    if raw.startswith("th"):
+        return "th"
+    if raw.startswith("en"):
+        return "en"
+    return raw.split("-")[0]
+
+
+def get_whisper_recognizer(language: str = ""):
+    global _whisper_error
+    lang = _normalize_whisper_language(language)
+    with _whisper_lock:
+        if lang in _whisper_recognizers:
+            return _whisper_recognizers[lang]
+        if sherpa_onnx is None or not hasattr(sherpa_onnx.OfflineRecognizer, "from_whisper"):
+            _whisper_error = "sherpa-onnx Whisper support is not installed. Run scripts/setup-local-whisper.sh first."
+            raise RuntimeError(_whisper_error)
+        encoder, decoder, tokens = _resolve_whisper_models()
+        if not all([encoder, decoder, tokens]):
+            _whisper_error = (
+                f"Local Whisper multilingual models not found in {WHISPER_DIR}. "
+                "Run scripts/setup-local-whisper.sh first."
+            )
+            raise RuntimeError(_whisper_error)
+        logger.info("Loading Local Whisper Multilingual ONNX model (lang=%r) from %s ...", lang or "auto", encoder.parent)
+        rec = sherpa_onnx.OfflineRecognizer.from_whisper(
+            encoder=str(encoder),
+            decoder=str(decoder),
+            tokens=str(tokens),
+            language=lang,
+            task="transcribe",
+            num_threads=int(os.environ.get("WIPA_WHISPER_THREADS", os.environ.get("WIPA_ASR_THREADS", "4"))),
+            decoding_method="greedy_search",
+            provider="cpu",
+        )
+        _whisper_recognizers[lang] = rec
+        _whisper_error = None
+        logger.info("Local Whisper Multilingual recognizer ready (lang=%r)!", lang or "auto")
+        return rec
+
+
+def _decode_whisper_samples(recognizer, samples: np.ndarray) -> str:
+    if len(samples) == 0:
+        return ""
+    # Whisper processes up to 30s per window; chunk longer audio into 28s windows cleanly.
+    window = 16000 * 28
+    parts: list[str] = []
+    for start in range(0, len(samples), window):
+        chunk = samples[start : start + window]
+        if len(chunk) < 160:
+            continue
+        stream = recognizer.create_stream()
+        stream.accept_waveform(16000, chunk)
+        recognizer.decode_stream(stream)
+        piece = stream.result.text.strip()
+        if piece:
+            parts.append(piece)
+    return " ".join(parts).strip()
 
 
 def _resolve_diarization_models() -> tuple[Optional[Path], Optional[Path]]:
@@ -484,6 +569,15 @@ app = FastAPI(title="Wipa OpenThai 2.0 ASR + Diarization Server", lifespan=lifes
 def health():
     files_present = MODEL_DIR.exists() and any(MODEL_DIR.glob("*.onnx"))
     ready = _recognizer is not None
+    w_enc, w_dec, w_tok = _resolve_whisper_models()
+    whisper_ready = (
+        len(_whisper_recognizers) > 0
+        or (
+            all([w_enc, w_dec, w_tok])
+            and sherpa_onnx is not None
+            and hasattr(sherpa_onnx.OfflineRecognizer, "from_whisper")
+        )
+    )
     seg, emb = _resolve_diarization_models()
     diarization_ready = _diarizer is not None or (seg is not None and emb is not None)
     voiceprints_ready = _embedding_extractor is not None or (
@@ -492,8 +586,9 @@ def health():
     with _voiceprints_lock:
         vp_count = len(_load_voiceprints_unlocked())
     return {
-        "status": "ok" if ready else ("error" if _load_error else "loading"),
+        "status": "ok" if (ready or whisper_ready) else ("error" if _load_error else "loading"),
         "ready": ready,
+        "whisper_ready": whisper_ready,
         "diarization_ready": diarization_ready,
         "voiceprints_ready": voiceprints_ready,
         "voiceprint_count": vp_count,
@@ -501,9 +596,11 @@ def health():
         "files_present": files_present,
         "auth_required": bool(API_TOKEN),
         "model_dir": str(MODEL_DIR),
+        "whisper_dir": str(WHISPER_DIR),
         "diarization_dir": str(DIARIZATION_DIR),
         "sherpa_onnx_installed": sherpa_onnx is not None,
         "error": _load_error,
+        "whisper_error": _whisper_error,
         "diarization_error": _diarization_error,
     }
 
@@ -765,15 +862,25 @@ def _diarize_and_transcribe(
 
 
 @app.post("/v1/transcribe", dependencies=[Depends(_require_http_auth)])
-async def transcribe_file(file: UploadFile = File(...)):
+async def transcribe_file(
+    file: UploadFile = File(...),
+    engine: str = Form("openthai"),
+    language: str = Form("auto"),
+):
     try:
-        recognizer = await asyncio.to_thread(get_recognizer)
         raw = await file.read()
         suffix = Path(file.filename or "audio.m4a").suffix or ".m4a"
         samples = await asyncio.to_thread(_decode_audio_to_float32_16k, raw, suffix)
+        engine_norm = (engine or "openthai").strip().lower()
+        if engine_norm == "whisper":
+            whisper_rec = await asyncio.to_thread(get_whisper_recognizer, language)
+            text = await asyncio.to_thread(_decode_whisper_samples, whisper_rec, samples)
+            logger.info("POST /v1/transcribe (whisper, lang=%s) -> %d samples -> %d chars", language, len(samples), len(text))
+            return {"text": text, "engine": "whisper"}
+        recognizer = await asyncio.to_thread(get_recognizer)
         text = await asyncio.to_thread(_decode_full_samples, recognizer, samples)
-        logger.info("POST /v1/transcribe -> %d samples -> %d chars", len(samples), len(text))
-        return {"text": text}
+        logger.info("POST /v1/transcribe (openthai) -> %d samples -> %d chars", len(samples), len(text))
+        return {"text": text, "engine": "openthai"}
     except Exception as exc:
         logger.exception("POST /v1/transcribe failed")
         return JSONResponse(status_code=500, content={"error": str(exc)})

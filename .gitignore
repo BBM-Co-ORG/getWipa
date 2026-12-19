@@ -51,3 +51,9 @@ android/captures/
 *.jks
 *.apk
 *.aab
+
+# Rust / WebAssembly Core Build Artifacts
+shared/core/target/
+shared/core/pkg/
+shared/core/dist/
+shared/plugins/*/target/

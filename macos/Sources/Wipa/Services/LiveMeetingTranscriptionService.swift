@@ -320,9 +320,34 @@ final class LiveMeetingTranscriptionService: ObservableObject {
         }
     }
 
-    /// Prefers free local ASR (OpenThai 2.0 local server for Thai/Auto -> Apple Speech On-Device) so live transcription
-    /// never unexpectedly burns Cloud API quota, and skips Thai-focused OpenThai when language is English.
+    /// Prefers free local ASR (Local Whisper Multilingual for bilingual/English when installed,
+    /// OpenThai 2.0 for Thai-only, -> Apple Speech On-Device) so live transcription never unexpectedly
+    /// burns Cloud API quota and handles mixed Thai-English accurately.
     private func transcribeLiveChunkLocalFirst(wavURL: URL, settings: AppSettings) async throws -> String {
+        let openThai = OpenThaiStreamingService.shared
+        if !openThai.serverReachable && !openThai.whisperReady {
+            _ = await openThai.pingASRServer(baseURL: settings.openThaiASRBaseURL)
+        }
+
+        let preferWhisper = (settings.asrEngine == .localWhisper && openThai.whisperReady)
+            || (settings.asrEngine == .auto && settings.language != .thai && openThai.whisperReady)
+
+        if preferWhisper {
+            do {
+                let text = try await openThai.transcribeFile(
+                    audioURL: wavURL,
+                    baseURL: settings.openThaiASRBaseURL,
+                    engine: "whisper",
+                    language: settings.language.rawValue
+                )
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return text
+                }
+            } catch {
+                WipaLogger.shared.warning("LiveMeetingASR", "Local Whisper chunk failed, falling back: \(error.localizedDescription)")
+            }
+        }
+
         if settings.asrEngine == .appleSpeech || settings.language == .english {
             do {
                 return try await SpeechService.shared.transcribeAudioFile(
@@ -336,9 +361,8 @@ final class LiveMeetingTranscriptionService: ObservableObject {
                 return try await AIService.shared.transcribeAudioOnly(audioURL: wavURL, settings: settings)
             }
         }
-        let openThai = OpenThaiStreamingService.shared
-        let reachable = openThai.serverReachable ? true : await openThai.pingASRServer(baseURL: settings.openThaiASRBaseURL)
-        if reachable {
+
+        if openThai.serverReachable {
             do {
                 let text = try await openThai.transcribeFile(audioURL: wavURL, baseURL: settings.openThaiASRBaseURL)
                 if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

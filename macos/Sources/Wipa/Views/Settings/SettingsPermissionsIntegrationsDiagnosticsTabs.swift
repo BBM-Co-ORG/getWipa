@@ -340,6 +340,8 @@ extension SettingsView {
                 }
             }
 
+            SettingsWasmPluginsCard()
+
             settingsCard(title: L10n.t("โฟลเดอร์ข้อมูลและไฟล์โมเดล", "Data & External Model Folders"), icon: "folder.fill") {
                 HStack(spacing: 10) {
                     Button {

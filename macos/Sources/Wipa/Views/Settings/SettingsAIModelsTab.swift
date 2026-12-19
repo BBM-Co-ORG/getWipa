@@ -5,40 +5,304 @@ extension SettingsView {
 
     var aiModelsTabContent: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SimpleSettingsPresetView(
-                draft: $draft,
-                showAdvancedRouting: $showAdvancedRouting,
-                hasUnsavedChanges: hasUnsavedPreset,
-                preferredCloudOrCLIProvider: preferredPresetCloudProvider,
-                showAdvancedToggle: true,
-                onSave: savePresetChanges,
-                onRevert: revertPresetChanges
-            )
+            collapsiblePresetBar
 
-            Picker("", selection: $store.selectedSettingsAISubTab) {
-                Text(hasUnsavedAI ? "\(SettingsAISubTab.llm.title) •" : SettingsAISubTab.llm.title)
-                    .tag(SettingsAISubTab.llm)
-                Text(hasUnsavedASR ? "\(SettingsAISubTab.asr.title) •" : SettingsAISubTab.asr.title)
-                    .tag(SettingsAISubTab.asr)
-                Text(hasUnsavedOCR ? "\(SettingsAISubTab.ocr.title) •" : SettingsAISubTab.ocr.title)
-                    .tag(SettingsAISubTab.ocr)
+            if showPresetPicker {
+                SimpleSettingsPresetView(
+                    draft: $draft,
+                    showAdvancedRouting: $showAdvancedRouting,
+                    hasUnsavedChanges: isPresetStaged && hasUnsavedPreset,
+                    preferredCloudOrCLIProvider: preferredPresetCloudProvider,
+                    showAdvancedToggle: false,
+                    showSaveBar: false,
+                    onSave: saveAllAIModelChanges,
+                    onRevert: revertAllAIModelChanges,
+                    onSelectPreset: {
+                        isPresetStaged = true
+                    }
+                )
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+
+            livePipelineStrip
 
             switch store.selectedSettingsAISubTab {
-            case .llm:
-                VStack(alignment: .leading, spacing: 14) {
-                    aiProviderCard
-                    if showAdvancedRouting {
-                        taskRoutingCard
-                    }
-                }
             case .asr:
                 asrEngineCard
+            case .llm:
+                VStack(alignment: .leading, spacing: 14) {
+                    activeAIEngineCard
+                    aiProviderCard
+                }
             case .ocr:
                 ocrEngineCard
+            case .usage:
+                SettingsUsageCostView()
             }
+        }
+        .onChange(of: draft.provider) { _, newProvider in
+            if newProvider.isRealLLM {
+                editingConnectionProvider = newProvider
+            }
+            aiTestResult = nil
+        }
+        .onChange(of: editingConnectionProvider) { _, _ in
+            aiTestResult = nil
+        }
+    }
+
+    var collapsiblePresetBar: some View {
+        let matched = SimpleSettingsPreset.matchingPreset(for: draft)
+        return HStack(spacing: 10) {
+            Image(systemName: "wand.and.stars")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(WipaTheme.aiInk)
+
+            Text(L10n.t("โหมดตั้งค่าด่วน:", "Quick Mode:"))
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(WipaTheme.textPrimary)
+
+            if let matched {
+                WipaPillBadge(
+                    text: matched.title,
+                    icon: matched.icon,
+                    ink: matched.accentInk,
+                    tint: matched.accentSoft
+                )
+            } else {
+                WipaPillBadge(
+                    text: L10n.t("กำหนดเอง (Custom)", "Custom"),
+                    icon: "slider.horizontal.3",
+                    ink: WipaTheme.aiInk,
+                    tint: WipaTheme.aiSoft
+                )
+            }
+
+            Spacer()
+
+            Button {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    showPresetPicker.toggle()
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(showPresetPicker
+                         ? L10n.t("ซ่อนโหมดด่วน", "Hide Presets")
+                         : L10n.t("เปลี่ยนโหมดด่วน", "Change Preset"))
+                        .font(.system(size: 12, weight: .semibold))
+                    Image(systemName: showPresetPicker ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .wipaCard(cornerRadius: 12, padding: 0)
+    }
+
+    private var livePipelineStrip: some View {
+        HStack(spacing: 8) {
+            pipelineStepCard(
+                stepNumber: "1",
+                title: L10n.t("ฟังเสียง (ASR)", "Speech (ASR)"),
+                icon: "waveform",
+                activeSummary: activeASRSummary,
+                isReady: isDraftASRReady,
+                hasUnsaved: hasUnsavedASR,
+                isSelected: store.selectedSettingsAISubTab == .asr
+            ) {
+                store.selectedSettingsAISubTab = .asr
+            }
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(WipaTheme.textTertiary)
+
+            pipelineStepCard(
+                stepNumber: "2",
+                title: L10n.t("เกลาคำ & คิด (LLM)", "AI (LLM)"),
+                icon: "sparkles",
+                activeSummary: activeLLMSummary,
+                isReady: isDraftLLMReady,
+                hasUnsaved: hasUnsavedAI || draft.dictationPolishSpeed != store.settings.dictationPolishSpeed,
+                isSelected: store.selectedSettingsAISubTab == .llm
+            ) {
+                store.selectedSettingsAISubTab = .llm
+            }
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(WipaTheme.textTertiary)
+
+            pipelineStepCard(
+                stepNumber: "3",
+                title: L10n.t("อ่านสไลด์ (OCR)", "Slide OCR"),
+                icon: "doc.viewfinder",
+                activeSummary: activeOCRSummary,
+                isReady: isDraftOCRReady,
+                hasUnsaved: hasUnsavedOCR,
+                isSelected: store.selectedSettingsAISubTab == .ocr
+            ) {
+                store.selectedSettingsAISubTab = .ocr
+            }
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(WipaTheme.textTertiary)
+
+            let monthSummary = AIUsageTracker.shared.summary(for: .thisMonth)
+            let usageSummaryText: String = {
+                if monthSummary.totalCalls == 0 {
+                    return L10n.t("ยังไม่มีรายการเดือนนี้", "No calls this month")
+                }
+                if monthSummary.totalCostUSD > 0 {
+                    return "\(AIUsageTracker.shared.formatCurrency(monthSummary.totalCostUSD)) • \(monthSummary.totalCalls) \(L10n.t("ครั้ง", "calls"))"
+                }
+                return L10n.t("Local ฟรี • \(monthSummary.totalCalls) ครั้ง", "Local Free • \(monthSummary.totalCalls) calls")
+            }()
+            pipelineStepCard(
+                stepNumber: "4",
+                title: L10n.t("ใช้งาน & ค่าใช้จ่าย", "Usage & Cost"),
+                icon: "chart.bar.doc.horizontal",
+                activeSummary: usageSummaryText,
+                isReady: true,
+                hasUnsaved: false,
+                isSelected: store.selectedSettingsAISubTab == .usage
+            ) {
+                store.selectedSettingsAISubTab = .usage
+            }
+        }
+    }
+
+    private func pipelineStepCard(
+        stepNumber: String,
+        title: String,
+        icon: String,
+        activeSummary: String,
+        isReady: Bool,
+        hasUnsaved: Bool,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Image(systemName: icon)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(isSelected ? WipaTheme.aiInk : WipaTheme.textSecondary)
+                    Text("\(stepNumber). \(title)")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(isSelected ? WipaTheme.textPrimary : WipaTheme.textSecondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    if hasUnsaved {
+                        Circle()
+                            .fill(WipaTheme.agentIcon)
+                            .frame(width: 6, height: 6)
+                    }
+                    Circle()
+                        .fill(isReady ? WipaTheme.statusReady : Color.orange)
+                        .frame(width: 7, height: 7)
+                }
+
+                Text(activeSummary)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(WipaTheme.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(isSelected ? WipaTheme.aiSoft.opacity(0.75) : Color(nsColor: .controlBackgroundColor).opacity(0.65))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(isSelected ? WipaTheme.aiInk.opacity(0.65) : WipaTheme.borderHairline, lineWidth: isSelected ? 1.5 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    var activeASRSummary: String {
+        switch draft.asrEngine {
+        case .auto:
+            if draft.language != .thai && openThai.whisperReady {
+                return L10n.t("Auto → Local Whisper", "Auto → Local Whisper")
+            }
+            return openThai.serverReachable
+                ? L10n.t("Auto → OpenThai 2.0", "Auto → OpenThai 2.0")
+                : L10n.t("Auto → Apple Speech", "Auto → Apple Speech")
+        case .openThaiStreaming:
+            return "OpenThai 2.0 Streaming"
+        case .localWhisper:
+            return "Local Whisper (TH+EN)"
+        case .appleSpeech:
+            return "Apple Speech (\(draft.language.appleLocaleIdentifier))"
+        case .geminiAudio:
+            let m = draft.geminiModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "Gemini Audio (\(m.isEmpty ? "gemini-2.5-flash" : m))"
+        case .openAIWhisper:
+            return "OpenAI Whisper API"
+        }
+    }
+
+    var isDraftASRReady: Bool {
+        switch draft.asrEngine {
+        case .auto:
+            return openThai.serverReachable || openThai.whisperReady || SpeechService.shared.authorizationStatus == .authorized
+        case .openThaiStreaming:
+            return openThai.serverReachable
+        case .localWhisper:
+            return openThai.whisperReady
+        case .appleSpeech:
+            return SpeechService.shared.authorizationStatus == .authorized
+        case .geminiAudio:
+            return !draft.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .openAIWhisper:
+            return !draft.openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    var activeLLMSummary: String {
+        let overrides = [!draft.quickTextRoute.useDefault, !draft.meetingSummaryRoute.useDefault, !draft.agentRoute.useDefault].filter { $0 }.count
+        if overrides > 0 {
+            return L10n.t("\(draft.provider.shortName) • แยก \(overrides) งาน", "\(draft.provider.shortName) • \(overrides) override(s)")
+        }
+        let model = draft.defaultModel(for: draft.provider)
+        if !model.isEmpty {
+            return "\(draft.provider.shortName) • \(model)"
+        }
+        return draft.provider.shortName
+    }
+
+    var isDraftLLMReady: Bool {
+        if draft.provider == .openThai {
+            return openThai.llmReachable
+        }
+        return AIService.shared.configurationIssue(settings: draft) == nil
+    }
+
+    var activeOCRSummary: String {
+        switch draft.slideOCREngine {
+        case .auto: return L10n.t("Auto (OpenThai / Vision)", "Auto (OpenThai / Vision)")
+        case .openThaiOCR: return "OpenThai / Typhoon OCR"
+        case .appleVision: return "Apple Vision (Offline)"
+        case .geminiVision: return "Gemini Vision"
+        case .claudeVision: return "Claude Vision"
+        }
+    }
+
+    var isDraftOCRReady: Bool {
+        switch draft.slideOCREngine {
+        case .auto, .appleVision: return true
+        case .openThaiOCR: return !draft.openThaiOCRBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .geminiVision: return !draft.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .claudeVision: return !draft.claudeAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
 
@@ -75,11 +339,18 @@ extension SettingsView {
 
     private var aiProviderCard: some View {
         settingsCard(
-            title: L10n.t("1. การเชื่อมต่อ LLM (Connections — CLI / API Key / Endpoint)", "1. LLM Connections (CLI / API Keys / Custom Endpoints)"),
-            icon: "network",
+            title: L10n.t("2. ตั้งค่าการเชื่อมต่อ & API Keys (Provider Credentials)", "2. Provider Credentials & Endpoints (API Keys / CLI / Local)"),
+            icon: "key.horizontal.fill",
             hasUnsavedChanges: hasUnsavedConnections
         ) {
-            Picker(L10n.t("ตั้งค่าการเชื่อมต่อ", "Configure Connection"), selection: $editingConnectionProvider) {
+            Text(L10n.t(
+                "ส่วนนี้ใช้กรอก API Key, URL และชื่อโมเดลของแต่ละผู้ให้บริการ — การเลือกด้านล่างจะไม่เปลี่ยนโมเดลที่กำลังใช้งานจนกว่าจะเลือกในการ์ด \"โมเดลที่กำลังใช้งาน\" ด้านบน",
+                "Configure API keys, endpoints, and default model IDs here. Selecting a provider below edits its credentials without switching your active engine above."
+            ))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+            Picker(L10n.t("ตั้งค่าผู้ให้บริการ", "Configure Provider"), selection: $editingConnectionProvider) {
                 ForEach(AIProvider.llmProviders) { provider in
                     HStack {
                         Text(isConnectionReady(provider) ? "● \(provider.displayName)" : "○ \(provider.displayName)")
@@ -344,6 +615,20 @@ extension SettingsView {
                             .font(.caption2)
                             .foregroundStyle(fetchedGeminiModels.isEmpty ? Color.red : WipaTheme.statusReady)
                     }
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "info.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(WipaTheme.aiInk)
+                        Text(L10n.t(
+                            "API Key และชื่อโมเดลนี้ใช้ร่วมกันทั้ง Gemini LLM, Gemini Audio (ASR) และ Gemini Vision (OCR) — หากใช้ Gemini Audio แนะนำรุ่น gemini-2.5-flash",
+                            "This API Key and model are shared by Gemini LLM, Gemini Audio (ASR), and Gemini Vision (OCR). For Gemini Audio, gemini-2.5-flash is recommended."
+                        ))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(8)
+                    .background(WipaTheme.aiSoft.opacity(0.6))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     Text(L10n.t("Gemini รองรับไฟล์เสียงภาษาไทย-อังกฤษผสมกันโดยตรง ทั้งพิมพ์เสียง, สรุปประชุม/Mind Map และผู้ช่วยวิภาในคอลเดียว", "Gemini processes mixed Thai-English audio natively for dictation, meeting summaries, Mind Maps, and Wipa Assistant."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -521,21 +806,25 @@ extension SettingsView {
         }
     }
 
-    private var taskRoutingCard: some View {
-        settingsCard(
-            title: L10n.t("2. เลือก LLM & โมเดลแยกตามงาน (Task Routing)", "2. Task Routing — Pick Provider & Model per Task"),
-            icon: "arrow.triangle.branch",
-            hasUnsavedChanges: hasUnsavedRouting
+    private var activeAIEngineCard: some View {
+        let overridesCount = [!draft.quickTextRoute.useDefault, !draft.meetingSummaryRoute.useDefault, !draft.agentRoute.useDefault].filter { $0 }.count
+        return settingsCard(
+            title: L10n.t("1. โมเดลที่กำลังใช้งาน (Active AI Engine)", "1. Active AI Engine"),
+            icon: "sparkles",
+            hasUnsavedChanges: hasUnsavedRouting || draft.dictationPolishSpeed != store.settings.dictationPolishSpeed
         ) {
-            VStack(alignment: .leading, spacing: 6) {
-                Picker(L10n.t("LLM หลัก (Default)", "Default LLM"), selection: $draft.provider) {
+            VStack(alignment: .leading, spacing: 10) {
+                Picker(L10n.t("LLM หลักที่ใช้งาน (Active Provider)", "Active LLM Provider"), selection: $draft.provider) {
                     ForEach(AIProvider.allCases) { provider in
                         Text(provider.displayName).tag(provider)
                     }
                 }
-                Text(L10n.t("ใช้สำหรับงานที่เปิด \"ใช้ค่า Default\" (การถอดเสียง ASR แยกตั้งค่าอิสระในแท็บ ASR — Apple Speech ไม่ใช่ LLM)", "Used by tasks set to \"Use Default\". Speech-to-text (ASR) is configured separately in the ASR tab — Apple Speech is not an LLM."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+
+                Picker(L10n.t("ความเร็วในการเกลาคำ (Dictation Polish)", "Dictation Polish Speed"), selection: $draft.dictationPolishSpeed) {
+                    ForEach(DictationPolishSpeed.allCases) { speed in
+                        Text(speed.displayName).tag(speed)
+                    }
+                }
 
                 let anyUsingDefault = draft.quickTextRoute.useDefault || draft.meetingSummaryRoute.useDefault || draft.agentRoute.useDefault
                 if draft.provider == .onDevice && anyUsingDefault {
@@ -543,8 +832,22 @@ extension SettingsView {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                         Text(L10n.t(
-                            "Default LLM ถูกตั้งเป็น Off — งานที่เปิด \"ใช้ค่า Default\" จะใช้งานฟีเจอร์ AI ไม่ได้ (เช่น Voice Edit, แปลภาษา, Ask Wipa และผู้ช่วยวิภาจะถูกปิดเป็นสีเทา) กรุณาเลือก LLM Provider ด้านบนหรือกำหนดแยกแต่ละงาน",
-                            "Default LLM is Off — tasks using \"Use Default\" will have AI features disabled (Voice Edit, Translate, Ask Wipa, and Wipa Assistant will be greyed out). Pick an LLM Provider above or override each task."
+                            "LLM หลักถูกตั้งเป็น Off — ฟีเจอร์ AI (Voice Edit, แปลภาษา, Ask Wipa) จะถูกปิดไว้ กรุณาเลือก LLM Provider ด้านบน",
+                            "Active LLM is Off — AI features (Voice Edit, Translate, Ask Wipa) are disabled. Pick an LLM Provider above."
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(8)
+                    .background(Color.orange.opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                } else if draft.provider == .openThai && !openThai.llmReachable {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text(L10n.t(
+                            "เลือก OpenThai Local (Ollama) แต่เชื่อมต่อที่ \(draft.openThaiLLMBaseURL) ไม่ได้ — กรุณาเปิด Ollama (`ollama serve`) หรือสลับไปใช้ Cloud/CLI",
+                            "OpenThai Local (Ollama) is active, but \(draft.openThaiLLMBaseURL) is unreachable — start Ollama (`ollama serve`) or pick a Cloud/CLI provider."
                         ))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -569,22 +872,40 @@ extension SettingsView {
 
             Divider()
 
-            taskRouteRow(task: .quickText, route: $draft.quickTextRoute)
-            Divider()
-            taskRouteRow(task: .meetingSummary, route: $draft.meetingSummaryRoute)
-            Divider()
-            taskRouteRow(task: .agent, route: $draft.agentRoute)
-
-            if hasUnsavedRouting {
-                Divider()
-                HStack {
+            Button {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    showAdvancedRouting.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: showAdvancedRouting ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(WipaTheme.aiInk)
+                    Text(L10n.t("กำหนดโมเดลแยกตามงาน (Per-Task Routing)", "Per-Task Routing (Override per Workflow)"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(WipaTheme.textPrimary)
+                    if overridesCount > 0 {
+                        WipaPillBadge(
+                            text: L10n.t("กำหนดเอง \(overridesCount) งาน", "\(overridesCount) custom"),
+                            icon: "arrow.triangle.branch",
+                            ink: WipaTheme.aiInk,
+                            tint: WipaTheme.aiSoft
+                        )
+                    }
                     Spacer()
-                    Button(L10n.t("ยกเลิก", "Revert")) { revertRouting() }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    Button(L10n.t("บันทึก Task Routing", "Save Task Routing")) { saveRouting() }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showAdvancedRouting {
+                VStack(alignment: .leading, spacing: 10) {
+                    Divider()
+                    taskRouteRow(task: .quickText, route: $draft.quickTextRoute)
+                    Divider()
+                    taskRouteRow(task: .meetingSummary, route: $draft.meetingSummaryRoute)
+                    Divider()
+                    taskRouteRow(task: .agent, route: $draft.agentRoute)
                 }
             }
         }

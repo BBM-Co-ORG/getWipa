@@ -568,7 +568,7 @@ struct MenuBarContentView: View {
             // Category pills + Grid/List toggle
             HStack(spacing: 8) {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         ForEach(WipaToolboxCategory.allCases) { category in
                             let isSelected = selectedCategory == category
                             Button {
@@ -577,7 +577,7 @@ struct MenuBarContentView: View {
                                 }
                             } label: {
                                 Text(category.displayName)
-                                    .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                                    .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
                                     .foregroundStyle(isSelected ? .white : WipaTheme.textSecondary)
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 4.5)
@@ -718,11 +718,7 @@ struct MenuBarContentView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(WipaTheme.textPrimary)
 
-            WipaPillBadge(
-                text: AIService.shared.effectiveProvider(settings: store.settings).shortName,
-                ink: WipaTheme.dictationInk,
-                tint: WipaTheme.dictationSoft
-            )
+            footerPresetMenu
 
             Spacer()
 
@@ -746,6 +742,115 @@ struct MenuBarContentView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
+    }
+
+    private var menuBarShortASRLabel: String {
+        switch store.settings.asrEngine {
+        case .auto:
+            if store.settings.language != .thai && openThai.whisperReady {
+                return "Whisper"
+            }
+            return openThai.serverReachable ? "OpenThai" : "Apple Speech"
+        case .openThaiStreaming: return "OpenThai"
+        case .localWhisper: return "Whisper"
+        case .appleSpeech: return "Apple Speech"
+        case .geminiAudio: return "Gemini Audio"
+        case .openAIWhisper: return "Whisper API"
+        }
+    }
+
+    private var isMenuBarPipelineReady: Bool {
+        let llmOK = WipaReadinessService.shared.aiConfigIssue == nil
+        let asrOK: Bool
+        switch store.settings.asrEngine {
+        case .openThaiStreaming: asrOK = openThai.serverReachable
+        case .localWhisper: asrOK = openThai.whisperReady
+        case .geminiAudio: asrOK = !store.settings.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .openAIWhisper: asrOK = !store.settings.openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .appleSpeech: asrOK = speech.authorizationStatus == .authorized
+        case .auto: asrOK = openThai.serverReachable || openThai.whisperReady || speech.authorizationStatus == .authorized
+        }
+        return llmOK && asrOK
+    }
+
+    private var preferredCloudProviderForMenuPreset: AIProvider {
+        let candidates: [AIProvider] = [.gemini, .agyCLI, .claudeCLI, .codexCLI, .thClawsCLI, .claudeAPI, .openAI]
+        return candidates.first { p in
+            var s = store.settings
+            s.provider = p
+            return AIService.shared.configurationIssue(settings: s) == nil
+        } ?? .gemini
+    }
+
+    private var footerPresetMenu: some View {
+        let activePreset = SimpleSettingsPreset.matchingPreset(for: store.settings)
+        let llmLabel = AIService.shared.effectiveProvider(settings: store.settings).shortName
+        let pillLabel = "\(menuBarShortASRLabel) · \(llmLabel)"
+        let ready = isMenuBarPipelineReady
+
+        return Menu {
+            Text(L10n.t(
+                "ตอนนี้: \(menuBarShortASRLabel) → \(llmLabel)\(ready ? "" : " (ต้องตรวจสอบ)")",
+                "Active: \(menuBarShortASRLabel) → \(llmLabel)\(ready ? "" : " (Needs attention)")"
+            ))
+
+            Divider()
+
+            Section(L10n.t("สลับโหมดด่วน (Quick Presets)", "Switch Quick Preset")) {
+                ForEach(SimpleSettingsPreset.allCases) { preset in
+                    Button {
+                        var updated = store.settings
+                        preset.apply(to: &updated, preferredCloudOrCLIProvider: preferredCloudProviderForMenuPreset)
+                        store.settings = updated
+                        WipaSoundService.shared.playSuccess()
+                        WipaReadinessService.shared.refreshAllChecks()
+                        toolbox.lastFeedback = ToolboxActionFeedback(
+                            title: L10n.t("สลับโหมดด่วนแล้ว", "Switched Quick Preset"),
+                            badge: preset.badgeText,
+                            text: preset.title,
+                            isError: false
+                        )
+                    } label: {
+                        if activePreset == preset {
+                            Label(preset.title, systemImage: "checkmark")
+                        } else {
+                            Text(preset.title)
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            Button {
+                store.openSettings(tab: .aiModels, aiSubTab: .asr)
+                openMainWindow()
+            } label: {
+                Label(L10n.t("ตั้งค่า AI & โมเดล...", "Configure AI & Models..."), systemImage: "slider.horizontal.3")
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(ready ? WipaTheme.statusReady : Color.orange)
+                    .frame(width: 6, height: 6)
+                Text(pillLabel)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(ready ? WipaTheme.dictationInk : Color.orange)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle((ready ? WipaTheme.dictationInk : Color.orange).opacity(0.75))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(ready ? WipaTheme.dictationSoft : Color.orange.opacity(0.12))
+            .clipShape(Capsule())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize(horizontal: false, vertical: true)
+        .help(L10n.t("คลิกเพื่อสลับโหมดด่วน (ASR + LLM)", "Click to switch Quick Preset (ASR + LLM)"))
     }
 
     // MARK: - Helpers

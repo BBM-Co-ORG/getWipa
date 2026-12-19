@@ -43,6 +43,9 @@ struct SettingsView: View {
     @State var isFetchingOCRModels: Bool = false
     @State var editingConnectionProvider: AIProvider = .agyCLI
     @State var showAdvancedRouting: Bool = false
+    @State var isPresetStaged: Bool = false
+    @State var showPresetPicker: Bool = false
+    @State var pendingDeleteASRModel: LocalASRModelKind? = nil
 
     var aiDraftSignature: String {
         [
@@ -164,10 +167,25 @@ struct SettingsView: View {
         return candidates.first(where: { isConnectionReady($0) }) ?? .gemini
     }
 
+    var hasAnyUnsavedAIModelChanges: Bool {
+        hasUnsavedAI || hasUnsavedASR || hasUnsavedOCR || hasUnsavedPreset
+    }
+
+    var unsavedAIModelSectionNames: [String] {
+        var sections: [String] = []
+        if hasUnsavedASR { sections.append(L10n.t("ฟังเสียง (ASR)", "Speech (ASR)")) }
+        if hasUnsavedAI || draft.dictationPolishSpeed != store.settings.dictationPolishSpeed {
+            sections.append(L10n.t("เกลาคำ (LLM)", "AI (LLM)"))
+        }
+        if hasUnsavedOCR { sections.append(L10n.t("สไลด์ (OCR)", "Slide OCR")) }
+        return sections
+    }
+
     private var aiTabNeedsAttention: Bool {
         hasUnsavedAI || hasUnsavedASR || hasUnsavedOCR
             || WipaReadinessService.shared.aiConfigIssue != nil
             || (store.settings.asrEngine == .openThaiStreaming && !openThai.serverReachable)
+            || (store.settings.asrEngine == .localWhisper && !openThai.whisperReady)
     }
 
     private var permissionsTabNeedsAttention: Bool {
@@ -228,6 +246,39 @@ struct SettingsView: View {
                     }
                 }
                 .padding(24)
+            }
+
+            if (store.selectedSettingsTab == .aiModels || store.selectedSettingsTab == .general) && hasAnyUnsavedAIModelChanges {
+                Divider()
+                HStack(spacing: 12) {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(WipaTheme.agentIcon)
+                            .frame(width: 8, height: 8)
+                        let names = unsavedAIModelSectionNames.joined(separator: " • ")
+                        Text(L10n.t(
+                            "มีการเปลี่ยนแปลงที่ยังไม่บันทึก\(names.isEmpty ? "" : " (\(names))")",
+                            "Unsaved changes\(names.isEmpty ? "" : " (\(names))")"
+                        ))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(WipaTheme.textPrimary)
+                    }
+                    Spacer()
+                    Button(L10n.t("ยกเลิกทั้งหมด", "Revert All")) {
+                        revertAllAIModelChanges()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+
+                    Button(L10n.t("บันทึกการตั้งค่า", "Save Changes")) {
+                        saveAllAIModelChanges()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 12)
+                .background(.ultraThinMaterial)
             }
         }
         .onAppear {

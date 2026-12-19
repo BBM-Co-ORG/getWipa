@@ -2,7 +2,7 @@
 
 # Wipa (วิภา) — คู่มือการใช้งานฉบับสมบูรณ์ (ภาษาไทย)
 
-**Wipa (วิภา)** (`v0.4.0-preview.4`) คือแอป Native macOS ด้าน **Voice Intelligence** ที่รวมพิมพ์เสียงทันที, บันทึกและสรุปการประชุมไร้บอท, ผู้ช่วยวิภา, และ **Wipa Toolbox (18 เครื่องมือบนแถบเมนู)** ไว้ในแอปเดียว — รองรับภาษาไทย-อังกฤษแบบเนทีฟ สลับภาษาอินเทอร์เฟซได้ทั้ง **ภาษาไทย / English** และรันโมเดลเสียงแบบ Local ออฟไลน์ได้
+**Wipa (วิภา)** (`v0.4.0-preview.5`) คือแอป Native macOS ด้าน **Voice Intelligence** ที่รวมพิมพ์เสียงทันที, บันทึกและสรุปการประชุมไร้บอท, ผู้ช่วยวิภา, และ **Wipa Toolbox (18 เครื่องมือบนแถบเมนู)** ไว้ในแอปเดียว — รองรับภาษาไทย-อังกฤษแบบเนทีฟ สลับภาษาอินเทอร์เฟซได้ทั้ง **ภาษาไทย / English** และรันโมเดลเสียงแบบ Local ออฟไลน์ได้
 
 ---
 
@@ -59,7 +59,7 @@ open build/Wipa.app
    - เปลี่ยนปุ่ม Hold-to-Talk เป็น `Fn / Globe`, `⌘ ขวา`, หรือ `⌃ ขวา` ได้ในหน้า **ตั้งค่า (`⌘,`) > สิทธิ์ & คีย์ลัด**
 2. **Toggle Hotkey (กดสลับเปิด-ปิด):**
    - กด **`⌥D`** เพื่อเริ่มฟัง และกด **`⌥D`** อีกครั้งเพื่อหยุดและวางข้อความ
-3. **ยกเลิกทันที:** กด **`Esc`** หรือคลิกปุ่ม **`✕`** บนแถบลอย HUD เพื่อยกเลิกโดยไม่วางข้อความ
+3. **ยกเลิกทันที (ทั้งตอนอัดและตอนประมวลผล):** กด **`Esc`** หรือคลิกปุ่ม **`✕`** บนแถบลอย HUD ได้ตลอดเวลา ทั้งระหว่างอัดเสียงและระหว่างถอดเสียง/เกลาคำ เพื่อยกเลิกทันทีโดยไม่วางข้อความ (หากยกเลิกระหว่างประมวลผล ระบบจะสำรองไฟล์เสียงไว้ให้)
 
 ### ความสามารถเด่นใน Quick Dictate
 - **App-Aware Smart Tone + โหมดสั่งงาน AI Prompt:**
@@ -71,7 +71,9 @@ open build/Wipa.app
 - **Thai/English Backtrack & Self-Correction:** พูดเปลี่ยนใจกลางประโยคได้ตามธรรมชาติ เช่น *"เจอกันบ่ายสอง เอ้ย ไม่เอา เปลี่ยนเป็นบ่ายสามครึ่ง"* ระบบจะตัดส่วนที่ยกเลิกออกให้เอง
 - **Voice Edit Selection (สั่งแก้ข้อความที่คลุม):** คลุมข้อความเดิมในแอปใดก็ได้ แล้วกดพูดคำสั่ง เช่น *"แปลเป็นภาษาอังกฤษแบบสุภาพ"* หรือ *"สรุปเป็น 3 ข้อ"* -> วางทับข้อความเดิมทันที
 - **Voice Auto-Submit (`"ส่งเลย"` / `"send it"`):** พูดปิดท้ายว่า *"ส่งเลย"*, *"กดส่งเลย"*, หรือ *"send it"* ในแชท AI เพื่อวางข้อความและกด `Enter` ส่งให้อัตโนมัติ (เปิด/ปิดได้ในหน้า `พิมพ์เสียง`)
-- **Fast Polish Mode (`เร็วสุด ⚡`):** ประโยคสั้นที่ไม่มีคำเปลี่ยนใจจะเกลาและวางลงช่องทันทีใน **< 0.1 วินาที** ส่วนประโยคยาวจะส่งรุ่นเร็วช่วยเกลา
+- **ซ่อมคำเพี้ยนเสียงไทย-อังกฤษอัตโนมัติ (Phonetic ASR Repair):** ระบบเกลาคำด้วย AI ช่วยซ่อมคำอังกฤษที่ ASR ไทยฟังเพี้ยนเป็นอักษรไทย (เช่น `"แค้นอยู่ speak ไทย"` → `"Can you speak Thai?"`) และข้อความที่มีไทยปนอังกฤษจะถูกส่งให้ AI เกลาเสมอแม้เปิด Fast Polish
+- **Fast Polish Mode (`เร็วสุด ⚡`):** ประโยคสั้นภาษาเดียวที่ไม่มีคำเปลี่ยนใจจะเกลาและวางลงช่องทันทีใน **< 0.1 วินาที** ส่วนประโยคยาวหรือไทยปนอังกฤษจะส่งรุ่นเร็วช่วยเกลา
+- **แจ้งเตือนชัดเจนเมื่อ Local Ollama ปิดอยู่:** หากเลือก **OpenThai Local (Ollama)** แต่ไม่ได้เปิด Ollama ไว้ วิภาจะยังคงวางข้อความดิบให้ไม่เสียคำพูด พร้อมขึ้นข้อความแจ้งเตือนบน HUD และ Status Banner ว่าไม่ได้เกลาด้วย AI
 - **Preserve Clipboard:** คืนค่า Clipboard เดิมของผู้ใช้หลัง Auto-Paste เสร็จอัตโนมัติ ไม่ทับของที่ก๊อปไว้ก่อนหน้า
 - **คลังข้อมูล — คำศัพท์, Voice Snippets และ Voiceprints (`⌘4`):**
   - เปิด **ตั้งค่า > คลังข้อมูล** (`⌘4`) เพื่อเพิ่มศัพท์เฉพาะ/ชื่อคนให้สะกดตรงใจทุกครั้ง
@@ -158,8 +160,8 @@ open build/Wipa.app
 ## 6. การตั้งค่า คลังข้อมูล และโมเดล AI ภายนอก
 
 เปิด **ตั้งค่า (`⌘,`)** จะพบ 6 แท็บหลัก:
-1. **ทั่วไป (General):** ภาษา, ธีมสี, ระดับความใส Liquid Glass และภาพรวมความพร้อมของระบบ (Readiness)
-2. **AI & โมเดล (AI & Models):** แท็บย่อยสำหรับ **LLM** (รองรับ **Per-Task AI Routing** แยกโมเดลสำหรับ Quick Text, สรุปประชุม และผู้ช่วยวิภา ครอบคลุม Antigravity CLI, Claude CLI, Codex CLI, Gemini API, Claude API, OpenAI API, OpenAI/Anthropic-Compatible API และ OpenThai 2.0 Local), **ASR**, และ **Slide OCR** (OpenThai/Typhoon OCR, Gemini Vision, Claude Vision, Apple Vision) พร้อมระบบ **Draft -> Test -> Save / Revert** และ **Live Model Discovery**
+1. **ทั่วไป (General):** แถบ Quick Mode แบบพับ/กางได้ (**ไทย + อังกฤษ แม่นสุด**, **ไทย + อังกฤษ ประหยัด & ไว (Hybrid)**, **สมดุล**, **ออฟไลน์ 100%**, **ไทยล้วน เร็วที่สุด ⚡**), ภาพรวมความพร้อมระบบที่ดึงสถานะสดจาก Pipeline เดียวกับ AI & Models, ภาษา, ธีมสี และระดับความใส Liquid Glass
+2. **AI & โมเดล (AI & Models):** แถบ Quick Mode แบบพับ/กาง, **Live Pipeline Strip** (`1. ฟังเสียง (ASR)` → `2. เกลาคำ & คิด (LLM)` → `3. อ่านสไลด์ (OCR)`) แสดงชื่อโมเดลและสถานะสด, แยกชัดเจนระหว่าง **Active AI Engine** (พร้อมสวิตช์ **Per-Task Routing** ด้านใน) กับ **Provider Credentials & Endpoints**, คำแนะนำสลับ `gemini-2.5-flash` อัตโนมัติเมื่อใช้ Gemini Audio คู่กับ `lite`, **1-Click Local ASR Model Manager**, และ **Unified Sticky Save / Revert Bar** แถบเดียวด้านล่าง
 3. **คลังข้อมูล (Library — `⌘4`):** ศูนย์รวม **คำศัพท์ส่วนตัว**, **Voice Snippets**, และ **Voiceprint Profiles**
 4. **สิทธิ์ & คีย์ลัด (Permissions & Hotkeys):** ตรวจสอบสิทธิ์ macOS และปรับแต่งคีย์ลัดทั่วระบบ
 5. **เชื่อมต่อ (Integrations):** โฟลเดอร์บันทึกโน้ต, macOS Shortcuts และ Webhook
@@ -167,14 +169,19 @@ open build/Wipa.app
 
 ไฟล์โมเดลทั้งหมดเก็บแยกไว้นอก `Wipa.app` ที่ `~/Library/Application Support/Wipa/Models/` เพื่อให้ตัวแอปเบาและอัปเดตง่าย
 
-### 6.1 OpenThai 2.0 ASR Streaming + Local Speaker Diarization
+### 6.1 โมเดล Local ASR (OpenThai 2.0 Streaming + Local Whisper Multilingual + แยกผู้พูด)
+จัดการโมเดลได้ทันทีจากใน **ตั้งค่า (`⌘,`) > AI & โมเดล > Speech (ASR)** ด้วยปุ่ม **1-Click ติดตั้ง / อัปเดต / ลบ** (หรือรันผ่านสคริปต์):
 ```bash
-./scripts/setup-openthai-asr.sh
-./scripts/run-openthai-asr.sh
+./scripts/setup-openthai-asr.sh      # OpenThai 2.0 Streaming (ไทยล้วน + แยกผู้พูด, ~650 MB)
+./scripts/setup-local-whisper.sh     # Local Whisper Multilingual (ไทย+อังกฤษ ออฟไลน์, ~550 MB)
+./scripts/run-openthai-asr.sh        # รันเซิร์ฟเวอร์เอง (ไม่จำเป็นถ้าเปิด Auto-start)
 ```
+- **2 โมเดลใน Local ASR Server ตัวเดียว:**
+  - **OpenThai 2.0 ASR Streaming** (`openthai2.0-asr-streaming/`): สตรีมสด WebSocket `/v1/live` — ไวสุดสำหรับภาษาไทยล้วนและการประชุมไทยที่ต้องแยกผู้พูด
+  - **Local Whisper Multilingual** (`whisper-multilingual/`): โมเดล `sherpa-onnx-whisper-turbo` ผ่าน `POST /v1/transcribe` (`engine=whisper`) — แม่นสุดสำหรับพูดไทยปนอังกฤษหรืออังกฤษล้วนแบบออฟไลน์ 100% (โหลดเข้า RAM เฉพาะตอนเรียกใช้จริง)
+- **Smart Bilingual Auto-Routing:** เมื่อตั้ง ASR เป็น **อัตโนมัติ (Auto)** และภาษาเป็น **อัตโนมัติ (ไทย + อังกฤษ)** หรือ **English** หากติดตั้ง Local Whisper ไว้ ระบบจะสลับไปใช้ Local Whisper ให้อัตโนมัติ ส่วนภาษาไทยล้วนจะใช้ OpenThai 2.0 Streaming
 - **จัดการ Sidecar อัตโนมัติ:** เปิดตัวเลือก **เริ่ม Local ASR อัตโนมัติ** ในหน้าตั้งค่า เพื่อให้ `Wipa.app` สตาร์ตเซิร์ฟเวอร์ตอนเปิดแอปและปิดให้สะอาดตอนออกจากแอป
-- ตรวจสอบสถานะเองได้ที่ `http://127.0.0.1:18081/health` (จะรายงาน `"ready": true` และ `"diarization_ready": true`)
-- รองรับทั้ง Real-time WebSocket `/v1/live`, Batch `/v1/transcribe`, และ Voiceprint Diarization `/v1/transcribe_diarized`
+- ตรวจสอบสถานะเองได้ที่ `http://127.0.0.1:18081/health` (จะรายงาน `"ready": true`, `"whisper_ready": true`, `"diarization_ready": true`)
 
 ### 6.2 OpenThai OCR / Typhoon OCR สำหรับอ่านสไลด์
 ไปที่ **ตั้งค่า (`⌘,`) > AI & โมเดล > Slide OCR**:
@@ -182,6 +189,17 @@ open build/Wipa.app
 - โมเดลที่รองรับผ่าน Ollama / `llama-server` / vLLM (OpenAI-Compatible Vision API):
   - `iapp/openthai2.0-ocr-markdown` / `iapp/openthai2.1-ocr-markdown`
   - `scb10x/typhoon-ocr-7b` / `typhoon-ai/typhoon-ocr1.5-2b`
+
+### 6.3 แดชบอร์ดใช้งาน & ค่าใช้จ่าย AI (`ตั้งค่า ⌘,` > AI & โมเดล > 4. ใช้งาน & ค่าใช้จ่าย)
+- บันทึกทุกการเรียก LLM, ASR, Slide OCR และ CLI อัตโนมัติแบบ append-only ลง **SQLite3 WAL** (`~/Library/Application Support/Wipa/usage.db`)
+- แยกประเภทชัดเจนทั้ง **API** (คิดเงินตามโทเค็น/นาทีเสียงจริงจาก response), **Local ฟรี** (`฿0` พร้อมคำนวณยอดประหยัดเทียบ Cloud), และ **CLI Plan** (`agy`, `claude`, `codex`, `thClaws`)
+- มีตัวกรองช่วงเวลา (`วันนี้ / 7 วัน / เดือนนี้ / ทั้งหมด`), สลับสกุลเงิน `THB / USD`, **Soft Budget Guard** ตั้งงบเตือนรายเดือน, ตารางแยกตาม Provider/Model และฟีเจอร์, ปุ่ม **Export CSV**, และป้ายสรุปค่าใช้จ่าย/โทเค็นรายประชุมบนหน้า Meetings
+- อ้างอิงตารางราคาจาก `shared/pricing/pricing.json` และสามารถกำหนดราคาเองได้ที่ `~/Library/Application Support/Wipa/pricing_override.json`
+
+### 6.4 ปลั๊กอิน Wasm แบบ Sandbox (`ตั้งค่า ⌘,` > เชื่อมต่อ > Wasm Plugins)
+- รันปลั๊กอิน `.wasm` (ABI v1) ภายนอกใน **`wasmi` Sandbox** ที่จำกัด **Fuel** (กันวนลูปค้าง), จำกัด **RAM**, และ **ไม่ให้เข้าถึงไฟล์/อินเทอร์เน็ต/API Key** โดยค่าเริ่มต้น
+- วางโฟลเดอร์ปลั๊กอินที่มี `manifest.json` + `plugin.wasm` ลงใน `~/Library/Application Support/Wipa/Plugins/` แล้วกด **สแกนใหม่** หรือ **ทดลองรัน (Test Run)** จากหน้าตั้งค่าได้ทันที
+- มีปลั๊กอินตัวอย่าง **Thai Executive Brief Formatter (`plugin.wasm`, 60 KB)** ติดมากับแอปเมื่อบิลด์ด้วย `./scripts/build-core.sh && ./scripts/build-macos.sh`
 
 ---
 

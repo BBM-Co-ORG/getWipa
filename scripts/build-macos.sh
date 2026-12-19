@@ -36,6 +36,27 @@ fi
 if [ -f "${ROOT_DIR}/scripts/openthai_asr_server.py" ]; then
   cp "${ROOT_DIR}/scripts/openthai_asr_server.py" "${RESOURCES_DIR}/openthai_asr_server.py"
 fi
+for setup_script in setup-openthai-asr.sh setup-local-whisper.sh; do
+  if [ -f "${ROOT_DIR}/scripts/${setup_script}" ]; then
+    cp "${ROOT_DIR}/scripts/${setup_script}" "${RESOURCES_DIR}/${setup_script}"
+    chmod +x "${RESOURCES_DIR}/${setup_script}"
+  fi
+done
+if [ -f "${ROOT_DIR}/shared/core/target/release/wipa-plugin-cli" ]; then
+  cp "${ROOT_DIR}/shared/core/target/release/wipa-plugin-cli" "${RESOURCES_DIR}/wipa-plugin-cli"
+  chmod +x "${RESOURCES_DIR}/wipa-plugin-cli"
+fi
+if [ -d "${ROOT_DIR}/shared/plugins" ]; then
+  mkdir -p "${RESOURCES_DIR}/Plugins"
+  for plugin_dir in "${ROOT_DIR}/shared/plugins"/*; do
+    if [ -d "${plugin_dir}" ] && [ -f "${plugin_dir}/manifest.json" ] && [ -f "${plugin_dir}/plugin.wasm" ]; then
+      plugin_name="$(basename "${plugin_dir}")"
+      mkdir -p "${RESOURCES_DIR}/Plugins/${plugin_name}"
+      cp "${plugin_dir}/manifest.json" "${RESOURCES_DIR}/Plugins/${plugin_name}/manifest.json"
+      cp "${plugin_dir}/plugin.wasm" "${RESOURCES_DIR}/Plugins/${plugin_name}/plugin.wasm"
+    fi
+  done
+fi
 for resource_bundle in "${BIN_DIR}"/*.bundle; do
   if [ -d "${resource_bundle}" ]; then
     cp -R "${resource_bundle}" "${RESOURCES_DIR}/"

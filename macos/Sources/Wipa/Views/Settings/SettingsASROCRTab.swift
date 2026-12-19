@@ -133,18 +133,9 @@ extension SettingsView {
 
                     Divider()
 
+                    localASRModelsManagerSection
+
                     HStack(spacing: 10) {
-                        Label(
-                            openThai.isLocalASRModelDownloaded
-                                ? L10n.t("พบไฟล์โมเดลภายนอกแล้ว (~650MB)", "External ASR models installed (~650MB)")
-                                : L10n.t("ยังไม่ได้ดาวน์โหลดโมเดลลงเครื่อง (รัน scripts/setup-openthai-asr.sh)", "Models not downloaded yet (run scripts/setup-openthai-asr.sh)"),
-                            systemImage: openThai.isLocalASRModelDownloaded ? "checkmark.circle.fill" : "arrow.down.circle"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(openThai.isLocalASRModelDownloaded ? .green : .secondary)
-
-                        Spacer()
-
                         Button(openThai.isLocalServerManaged ? L10n.t("หยุด Local ASR", "Stop Local ASR") : L10n.t("เปิด Local ASR", "Start Local ASR")) {
                             if openThai.isLocalServerManaged {
                                 openThai.stopLocalSidecar()
@@ -164,6 +155,8 @@ extension SettingsView {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+
+                        Spacer()
                     }
 
                     if !openThai.statusNote.isEmpty {
@@ -172,8 +165,62 @@ extension SettingsView {
                             .foregroundStyle(.secondary)
                     }
 
-                    Text(L10n.t("ไฟล์โมเดล OpenThai 2.0 ASR (INT8 ~650MB) ถูกแยกเก็บไว้ที่ ~/Library/Application Support/Wipa/Models/ ไม่ได้ฝังใน Wipa.app", "External model weights live in ~/Library/Application Support/Wipa/Models/ (never bundled inside Wipa.app)."))
+                    Text(L10n.t("ไฟล์โมเดลทั้งหมดเก็บแยกไว้ที่ ~/Library/Application Support/Wipa/Models/ ไม่ได้ฝังใน Wipa.app", "External model weights live in ~/Library/Application Support/Wipa/Models/ (never bundled inside Wipa.app)."))
                         .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(12)
+                .background(Color.secondary.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            } else if draft.asrEngine == .localWhisper {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Circle()
+                            .fill(openThai.whisperReady ? Color.green : Color.orange)
+                            .frame(width: 8, height: 8)
+                        Text(openThai.whisperReady
+                             ? L10n.t("Local Whisper Multilingual พร้อมใช้งาน (ไทย+อังกฤษ ออฟไลน์ 100%)", "Local Whisper Multilingual Ready (Offline Thai + English)")
+                             : L10n.t("ยังไม่พบโมเดล Local Whisper หรือ Local ASR Server ปิดอยู่", "Local Whisper model missing or Local ASR Server not running"))
+                            .font(.caption.bold())
+                        Spacer()
+                    }
+
+                    TextField(L10n.t("Local ASR Server URL (http://127.0.0.1:18081)", "Local ASR Server URL (http://127.0.0.1:18081)"), text: $draft.openThaiASRBaseURL)
+                        .textFieldStyle(.roundedBorder)
+
+                    Toggle(L10n.t("เปิด Local ASR อัตโนมัติเมื่อเปิด Wipa (และปิดให้อัตโนมัติเมื่อออกจากแอป)", "Auto-start Local ASR when Wipa launches (stops cleanly on Quit)"), isOn: $draft.autoStartLocalASR)
+                        .font(.caption.bold())
+
+                    Divider()
+
+                    localASRModelsManagerSection
+
+                    HStack(spacing: 10) {
+                        Button(openThai.isLocalServerManaged ? L10n.t("หยุด Local ASR", "Stop Local ASR") : L10n.t("เปิด Local ASR", "Start Local ASR")) {
+                            if openThai.isLocalServerManaged {
+                                openThai.stopLocalSidecar()
+                            } else {
+                                openThai.startLocalSidecarIfAvailable(baseURL: draft.openThaiASRBaseURL)
+                                Task {
+                                    await openThai.waitUntilSidecarReady(baseURL: draft.openThaiASRBaseURL)
+                                    runASRTest()
+                                }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button(L10n.t("เปิดโฟลเดอร์โมเดล", "Open Models Folder")) {
+                            NSWorkspace.shared.open(openThai.externalModelsDirectory)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Spacer()
+                    }
+
+                    Text(L10n.t("เหมาะกับคนที่พูดไทยปนอังกฤษหรืออังกฤษล้วนแบบออฟไลน์ 100% — เก็บไฟล์โมเดลไว้ที่ ~/Library/Application Support/Wipa/Models/whisper-multilingual/", "Best for offline mixed Thai + English dictation — weights live in ~/Library/Application Support/Wipa/Models/whisper-multilingual/."))
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
                 .padding(12)
@@ -208,27 +255,52 @@ extension SettingsView {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             } else if draft.asrEngine == .geminiAudio {
                 let hasGeminiKey = !draft.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                HStack(spacing: 10) {
-                    Circle()
-                        .fill(hasGeminiKey ? Color.green : Color.orange)
-                        .frame(width: 8, height: 8)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(hasGeminiKey
-                             ? L10n.t("Gemini Audio API พร้อมใช้งาน (ใช้ Gemini API Key จากแท็บ LLM)", "Gemini Audio API Ready (uses Gemini API Key from LLM tab)")
-                             : L10n.t("ยังไม่ได้ใส่ Gemini API Key", "Gemini API Key missing"))
-                            .font(.caption.bold())
-                        Text(L10n.t("เหมาะกับเสียงไทยปนอังกฤษหรือมีเสียงเพลงประกอบ • จำกัดขนาดไฟล์ไม่เกิน ~15 MB (~15–20 นาที)", "Great for mixed Thai/English or audio with music • Limited to files under ~15 MB (~15–20 min)."))
+                let isLiteModel = draft.geminiModel.lowercased().contains("lite")
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(hasGeminiKey ? Color.green : Color.orange)
+                            .frame(width: 8, height: 8)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(hasGeminiKey
+                                 ? L10n.t("Gemini Audio API พร้อมใช้งาน (โมเดล: \(draft.geminiModel.isEmpty ? "gemini-2.5-flash" : draft.geminiModel))", "Gemini Audio API Ready (model: \(draft.geminiModel.isEmpty ? "gemini-2.5-flash" : draft.geminiModel))")
+                                 : L10n.t("ยังไม่ได้ใส่ Gemini API Key", "Gemini API Key missing"))
+                                .font(.caption.bold())
+                            Text(L10n.t("เหมาะกับเสียงไทยปนอังกฤษหรือมีเสียงเพลงประกอบ • จำกัดขนาดไฟล์ไม่เกิน ~15 MB (~15–20 นาที)", "Great for mixed Thai/English or audio with music • Limited to files under ~15 MB (~15–20 min)."))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if !hasGeminiKey {
+                            Button(L10n.t("ใส่ Gemini Key", "Set Gemini Key")) {
+                                editingConnectionProvider = .gemini
+                                store.selectedSettingsAISubTab = .llm
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+
+                    if isLiteModel {
+                        HStack(alignment: .center, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                            Text(L10n.t(
+                                "รุ่น \(draft.geminiModel) อาจเกิดอาการวนคำซ้ำเวลาถอดเสียง แนะนำสลับเป็น gemini-2.5-flash",
+                                "\(draft.geminiModel) may enter repetition loops on audio — gemini-2.5-flash is recommended."
+                            ))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if !hasGeminiKey {
-                        Button(L10n.t("ใส่ Gemini Key", "Set Gemini Key")) {
-                            editingConnectionProvider = .gemini
-                            store.selectedSettingsAISubTab = .llm
+                            Spacer()
+                            Button(L10n.t("สลับเป็น gemini-2.5-flash", "Switch to gemini-2.5-flash")) {
+                                draft.geminiModel = "gemini-2.5-flash"
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .padding(8)
+                        .background(Color.orange.opacity(0.08))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                 }
                 .padding(12)
@@ -475,5 +547,142 @@ extension SettingsView {
                 onSave: { saveOCR() }
             )
         }
+    }
+
+    var localASRModelsManagerSection: some View {
+        let _ = openThai.modelInventoryRevision
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.t("จัดการโมเดล Local ASR (1-Click Install / Update / Delete)", "Local ASR Models (1-Click Install / Update / Delete)"))
+                .font(.caption.bold())
+                .foregroundStyle(WipaTheme.textPrimary)
+
+            ForEach(LocalASRModelKind.allCases, id: \.self) { kind in
+                localASRModelRow(kind)
+            }
+
+            if !openThai.modelOperationStatus.isEmpty {
+                HStack(spacing: 6) {
+                    if openThai.activeModelOperation != nil {
+                        ProgressView()
+                            .controlSize(.mini)
+                    } else {
+                        Image(systemName: "info.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(WipaTheme.aiInk)
+                    }
+                    Text(openThai.modelOperationStatus)
+                        .font(.caption2)
+                        .foregroundStyle(WipaTheme.textSecondary)
+                        .lineLimit(2)
+                }
+            }
+
+            if let err = openThai.modelOperationError, !err.isEmpty {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                    Text(err)
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                        .lineLimit(4)
+                }
+                .padding(8)
+                .background(Color.red.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+        }
+        .alert(
+            L10n.t("ลบโมเดล Local ASR?", "Delete Local ASR Model?"),
+            isPresented: Binding(
+                get: { pendingDeleteASRModel != nil },
+                set: { if !$0 { pendingDeleteASRModel = nil } }
+            ),
+            presenting: pendingDeleteASRModel
+        ) { target in
+            Button(L10n.t("ยกเลิก", "Cancel"), role: .cancel) {
+                pendingDeleteASRModel = nil
+            }
+            Button(L10n.t("ลบโมเดล", "Delete Model"), role: .destructive) {
+                let baseURL = draft.openThaiASRBaseURL
+                pendingDeleteASRModel = nil
+                Task {
+                    await openThai.deleteModel(target, baseURL: baseURL)
+                }
+            }
+        } message: { target in
+            Text(L10n.t(
+                "จะลบไฟล์โมเดล \(target.displayName) ออกจาก ~/Library/Application Support/Wipa/Models/\(target.directoryName) คุณสามารถกดติดตั้งใหม่ได้ทุกเมื่อ",
+                "This removes \(target.displayName) weights from ~/Library/Application Support/Wipa/Models/\(target.directoryName). You can re-install anytime."
+            ))
+        }
+    }
+
+    @ViewBuilder
+    private func localASRModelRow(_ kind: LocalASRModelKind) -> some View {
+        let installed = openThai.isModelInstalled(kind)
+        let sizeText = openThai.installedSizeLabel(for: kind) ?? kind.approxSizeHint
+        let isThisBusy = openThai.activeModelOperation == kind
+        let isAnyBusy = openThai.activeModelOperation != nil
+
+        HStack(spacing: 10) {
+            Image(systemName: installed ? "checkmark.circle.fill" : "arrow.down.circle")
+                .font(.caption)
+                .foregroundStyle(installed ? Color.green : Color.secondary)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(kind.displayName)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(WipaTheme.textPrimary)
+                Text(installed
+                     ? L10n.t("ติดตั้งแล้ว • \(sizeText)", "Installed • \(sizeText)")
+                     : L10n.t("ยังไม่ได้ติดตั้ง • \(kind.approxSizeHint)", "Not installed • \(kind.approxSizeHint)"))
+                    .font(.caption2)
+                    .foregroundStyle(WipaTheme.textSecondary)
+            }
+
+            Spacer()
+
+            if isThisBusy {
+                ProgressView()
+                    .controlSize(.small)
+                Button(L10n.t("ยกเลิก", "Cancel")) {
+                    openThai.cancelModelOperation()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            } else if installed {
+                Button(L10n.t("อัปเดต", "Update")) {
+                    Task {
+                        await openThai.installOrUpdateModel(kind, baseURL: draft.openThaiASRBaseURL)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isAnyBusy)
+
+                Button(role: .destructive) {
+                    pendingDeleteASRModel = kind
+                } label: {
+                    Text(L10n.t("ลบ", "Delete"))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isAnyBusy)
+            } else {
+                Button(L10n.t("ติดตั้ง", "Install")) {
+                    Task {
+                        await openThai.installOrUpdateModel(kind, baseURL: draft.openThaiASRBaseURL)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(isAnyBusy)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }

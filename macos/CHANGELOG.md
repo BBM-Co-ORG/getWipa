@@ -4,6 +4,33 @@
 
 ## [Unreleased]
 
+## [0.4.0-preview.5] - 2026-12-19
+
+### Added
+- **AI Usage & Cost Metering (Phase 1 Cross-Platform Core):**
+  - Added canonical usage schema (`shared/schemas/usage-event.schema.json`) and reference pricing catalog (`shared/pricing/pricing.json`, bundled as `Resources/pricing.json` with optional `pricing_override.json` support).
+  - Added `AIUsageTracker` + `@TaskLocal AIUsageContext` metering across all LLM, ASR, Vision OCR, and CLI providers (`api_metered`, `local_free` with estimated cloud savings, and `cli_subscription`).
+  - Added **Usage & Cost Dashboard** (`Settings > AI & Models > 4. Usage & Cost`) with period filter, THB/USD currency toggle, 4 KPI cards, Monthly Soft Budget Guard, Provider/Model & Feature breakdowns, Recent Activity, and CSV export, plus per-meeting cost/token badges in `MeetingDetailView`.
+- **Shared Rust Core & Sandboxed Wasm Plugin Runtime (Phases 2 & 3):**
+  - Added `shared/core` Rust workspace (`wipa-core`, `wipa-core-ffi` with `wipa_core.h`, `wipa-core-wasm` targeting `wasm32-unknown-unknown`, and `wipa-plugin-host` using `wasmi` with fuel metering and memory limits) plus `./scripts/build-core.sh`.
+  - Added canonical `shared/schemas/plugin-manifest.schema.json`, example 60 KB `.wasm` plugin (`shared/plugins/thai-meeting-formatter`), and macOS `WipaPluginService` + **Wasm Plugins (Sandbox Runtime)** card in `Settings > Integrations` with live **Test Run** execution.
+- **Architecture Governance & Cross-Platform Guardrails:** Added `docs/ARCHITECTURE.md`, lean `AGENTS.md`, `scripts/check-architecture.py` (covering `shared/`, `macos/`, `android/`, and upcoming `ios/`/`windows/`/`web/`), and architecture guardrail unit tests in `WipaCoreTests.swift`.
+- **Local Whisper Multilingual ASR (`sherpa-onnx-whisper-turbo`):** Added offline Thai+English bilingual ASR support to the local sidecar (`scripts/openthai_asr_server.py`, `engine=whisper`, `language=auto|th|en`, automatic 28s chunking), setup script (`scripts/setup-local-whisper.sh`), and `ASREngine.localWhisper` / `MeetingTranscriptionMode.localWhisper` across the macOS app.
+- **1-Click Local ASR Model Manager in Settings:** Added inline **Install / Update / Delete** buttons (with live progress, Cancel, actual disk-size badges, and delete confirmation) for both OpenThai 2.0 ASR Streaming and Local Whisper Multilingual in `Settings > AI & Models > Speech (ASR)`. Both setup scripts are now bundled inside `Wipa.app/Contents/Resources/`.
+- **Redesigned Settings (`AI & Models` + Synced `General` Tab):**
+  - Replaced stacked preset + segmented controls with a collapsible **Quick Mode** bar, interactive **Live Pipeline Strip** (`1. Speech (ASR)` → `2. AI (LLM)` → `3. Slide OCR`) displaying real-time active models and readiness, and a **Unified Sticky Save / Revert Bar** shared across `General` and `AI & Models`.
+  - Separated **Active AI Engine** (with inline **Per-Task Routing** and live Ollama offline warning) from **Provider Credentials & Endpoints** (with shared Gemini Audio/Vision/LLM guidance).
+  - Added **Thai + English Best (Cloud)** (auto-upgrading `gemini-2.5-flash-lite` to `gemini-2.5-flash` to avoid audio repetition loops) and **Thai + English Hybrid** (free offline Local Whisper Multilingual + fast Cloud/CLI LLM) presets alongside **Balanced**, **Local / Private**, and **Fastest Thai ⚡**, plus smart bilingual auto-routing in `Auto` ASR mode.
+  - Added a 1-click **`Switch to gemini-2.5-flash`** guardrail in `Speech (ASR)` whenever `Gemini Audio` is paired with a `lite` Gemini model.
+  - Synced `General > System Readiness Overview` to use live active ASR/LLM/OCR summaries instead of hardcoded labels.
+- **Cancel-While-Processing HUD & Esc Support:** Added an `✕` cancel button on the Floating HUD during `.processing(...)` states and kept `Esc` cancel active through transcription/polishing so slow or stalled network requests can be aborted cleanly with audio backups preserved.
+
+### Fixed
+- **Mixed Thai-English Dictation Phonetic Repair:** Added Thai/English ASR phonetic mishearing repair rules to dictation prompts (`WipaModels.swift` & `shared/prompts/prompts.json`) and prevented `canFastLocalPolish` from bypassing LLM polish when mixed Thai + Latin script is detected.
+- **Visible Ollama/OpenThai LLM Offline Warning:** Replaced the silent fallback in `AIService.polishExistingText` (`.openThai`) with a logged warning plus HUD/Status Banner notice whenever local Ollama is unreachable, while still pasting raw text so no speech is lost.
+- **Quick Dictation Timeouts:** Tightened quick dictation timeouts to 30s (Gemini Audio/Text, with thinking disabled on 2.5 Flash) and 25s (OpenThai/Ollama) to prevent 3-minute hangs.
+- **Quick Setup Presets False Unsaved Banner:** Fixed `SimpleSettingsPresetView` popping up "Preset staged in draft / Save Preset" when editing individual sub-tab fields (`AI (LLM)`, `Speech (ASR)`, `Slide OCR`); the Preset save bar now appears only when a Preset card is actually selected.
+
 ## [0.4.0-preview.4] - 2026-12-19
 
 ### Fixed

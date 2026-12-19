@@ -1,0 +1,15 @@
+[package]
+name = "wipa-plugin-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Sandboxed WebAssembly plugin runtime (wasmi) for Wipa ABI v1 plugins."
+
+[[bin]]
+name = "wipa-plugin-cli"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+wasmi.workspace = true

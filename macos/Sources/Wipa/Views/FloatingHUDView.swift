@@ -132,6 +132,23 @@ struct FloatingHUDView: View {
                 }
                 .buttonStyle(.plain)
                 .help(L10n.t("หยุดและประมวลผล", "Stop & Process"))
+            } else if isProcessingMode {
+                Button {
+                    Task {
+                        await WipaCoordinator.shared.cancelActiveProcessing()
+                    }
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(Color.white.opacity(0.10))
+                            .frame(width: 26, height: 26)
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Color(nsColor: NSColor(hex: 0xCBD5E1)))
+                    }
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("ยกเลิกการประมวลผล (Esc)", "Cancel processing (Esc)"))
             }
         }
         .padding(.horizontal, 16)
@@ -168,6 +185,11 @@ struct FloatingHUDView: View {
 
     private var isRecordingMode: Bool {
         store.hudMode == .recordingDictation || store.hudMode == .recordingAgent
+    }
+
+    private var isProcessingMode: Bool {
+        if case .processing = store.hudMode { return true }
+        return false
     }
 
     private var accentColor: Color {

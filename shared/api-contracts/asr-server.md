@@ -1,7 +1,8 @@
-# Wipa OpenThai 2.0 ASR + Diarization Server Contract
+# Wipa Local ASR (OpenThai 2.0 + Whisper Multilingual) & Diarization Server Contract
 
 Implementation: `scripts/openthai_asr_server.py` (FastAPI + `sherpa-onnx`).
 Default local URL on macOS: `http://127.0.0.1:18081`.
+External models directory: `~/Library/Application Support/Wipa/Models/` (`openthai2.0-asr-streaming/`, `whisper-multilingual/`, `speaker-diarization/`).
 
 ## Authentication (Optional)
 
@@ -14,18 +15,24 @@ Default local URL on macOS: `http://127.0.0.1:18081`.
 ## Endpoints
 
 ### 1. `GET /health`
-Returns server and model readiness.
+Returns server and model readiness (OpenThai Streaming, Local Whisper Multilingual, Diarization, and Voiceprints).
 ```json
 {
   "status": "ok",
   "ready": true,
+  "whisper_ready": true,
   "diarization_ready": true,
+  "voiceprints_ready": true,
+  "voiceprint_count": 0,
+  "async_jobs": true,
   "files_present": true,
   "auth_required": false,
   "model_dir": "...",
+  "whisper_dir": "...",
   "diarization_dir": "...",
   "sherpa_onnx_installed": true,
   "error": null,
+  "whisper_error": null,
   "diarization_error": null
 }
 ```
@@ -33,11 +40,15 @@ Returns server and model readiness.
 ### 2. `POST /v1/transcribe`
 Batch transcription of an uploaded audio file (`.m4a`, `.wav`, `.mp3`, `.ogg`, etc.).
 - Content-Type: `multipart/form-data`
-- Field: `file` (binary audio)
+- Fields:
+  - `file` (binary audio, required)
+  - `engine` (string, optional, default `"openthai"`): `"openthai"` (Thai Zipformer) or `"whisper"` (Local Whisper Multilingual — auto-chunks audio > 28s into 28s windows)
+  - `language` (string, optional, default `"auto"`): used when `engine="whisper"` (`"auto"` = auto-detect Thai/English, `"th"`/`"th-TH"`, `"en"`/`"en-US"`)
 - Response (`200 OK`):
 ```json
 {
-  "text": "ข้อความที่ถอดเสียงได้"
+  "text": "ข้อความที่ถอดเสียงได้",
+  "engine": "openthai"
 }
 ```
 

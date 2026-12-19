@@ -8,7 +8,7 @@
 
 ---
 
-## Key Capabilities (v0.4.0-preview.4)
+## Key Capabilities (v0.4.0-preview.5)
 
 ### 1. Quick Dictate (`Right ⌥` Hold-to-Talk / `⌥D`)
 - **Hold-to-Talk & Hands-Free Lock:** Hold **Right `⌥`** (configurable to `Fn`, Right `⌘`, or Right `⌃`) to speak and release to polish & paste instantly — or double-tap to lock hands-free recording. Press `Esc` anytime to cancel.
@@ -25,13 +25,15 @@
 - **Local Speaker Diarization, Non-Blocking Reprocess & Click-to-Seek:** Offline voiceprint diarization (Pyannote 3.0 + TitaNet) separates `Speaker 1, 2, 3...`, 1-click batch speaker rename updates the whole transcript and summary, non-blocking background reprocessing lets you browse existing notes while live progress runs on a top banner, and clicking any timestamp jumps audio playback immediately.
 - **1-Click Export (`⌘⇧E`):** Copy formatted summaries for LINE/Slack, export Markdown with embedded slide PNG assets to `~/Documents/WipaNotes`, or draft a follow-up email with slide attachments in Apple Mail.
 
-### 3. Wipa Assistant (`⌥A`)
+### 3. Wipa Assistant (`⌥A`), Usage & Cost Metering, and Sandboxed Wasm Plugins
 - Execute local macOS workflows by voice or text: Wipa Task Board, **Apple Reminders**, **Apple Calendar**, **Apple Mail** drafts, Markdown Notes, **macOS Shortcuts**, and **Webhooks** (n8n / Make / custom backends).
+- **AI Usage & Cost Dashboard (SQLite WAL):** Tracks every LLM, ASR, Vision OCR, and CLI call (`API Metered`, `Local Free` + estimated cloud savings, `CLI Plan`) with `THB / USD` toggle, Monthly Soft Budget Guard, CSV export, and per-meeting cost badges.
+- **Sandboxed Wasm Plugin Runtime (`wasmi`):** Run external ABI v1 `.wasm` plugins with fuel metering, memory caps, and zero network/filesystem access directly from **Settings > Integrations > Wasm Plugins**.
 
 ---
 
 ## Supported Speech, OCR & AI Engines
-- **Speech-to-Text & Diarization (ASR):** OpenThai 2.0 ASR Streaming (WebSocket `/v1/live` + offline Pyannote/TitaNet `/v1/transcribe_diarized`), Apple Speech On-Device (automatic chunking for long audio), Gemini Multimodal, OpenAI Whisper.
+- **Speech-to-Text & Diarization (ASR):** **OpenThai 2.0 ASR Streaming** (WebSocket `/v1/live` + offline Pyannote/TitaNet `/v1/transcribe_diarized`), **Local Whisper Multilingual** (`sherpa-onnx-whisper-turbo` for 100% offline mixed Thai + English, with 1-Click Install / Update / Delete in Settings), Apple Speech On-Device (automatic chunking for long audio), Gemini Audio API, and OpenAI Whisper.
 - **Slide OCR:** OpenThai OCR (`iapp/openthai2.0-ocr-markdown`, `2.1`), Typhoon OCR (`scb10x/typhoon-ocr-7b`, `1.5-2b`) via Ollama / llama.cpp / vLLM, **Gemini Vision**, **Claude Vision**, and offline **Apple Vision On-Device**.
 - **LLM Polishing & Per-Task Routing:** Route **Quick Text**, **Meeting Summary**, and **Wipa Assistant** independently across **Antigravity CLI (`agy`)**, **Claude Code CLI (`claude -p`)**, **Codex CLI (`codex exec`)**, **OpenThai 2.0 (Ollama / vLLM)**, **Google Gemini API**, **Anthropic Claude API**, **OpenAI API**, **OpenAI/Anthropic-Compatible APIs**, and offline **On-Device** mode.
 
@@ -41,7 +43,7 @@
 
 | Platform | Status | Download |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon, macOS 14+) | **Preview Available (`v0.4.0-preview.4`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
+| **macOS** (Apple Silicon, macOS 14+) | **Preview Available (`v0.4.0-preview.5`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
 | **Windows / Android / iOS** | Planned | Coming soon |
 
 ### Installing macOS Preview
@@ -62,12 +64,13 @@
 open build/Wipa.app
 ```
 
-### Optional: Install & Run OpenThai 2.0 ASR + Local Speaker Diarization
-All external model weights are stored outside the repository and outside `Wipa.app` at `~/Library/Application Support/Wipa/Models/`.
+### Optional: Install Local Offline ASR Models (OpenThai 2.0 + Local Whisper Multilingual)
+You can install, update, or delete local ASR models directly in **Settings (`⌘,`) > AI & Models > Speech (ASR)** with 1 click, or run the scripts below. All external model weights are stored outside the repository and outside `Wipa.app` at `~/Library/Application Support/Wipa/Models/`.
 
 ```bash
-./scripts/setup-openthai-asr.sh
-./scripts/run-openthai-asr.sh
+./scripts/setup-openthai-asr.sh      # OpenThai 2.0 Streaming (Thai + Diarization, ~650 MB)
+./scripts/setup-local-whisper.sh     # Local Whisper Multilingual (Offline Thai + English, ~550 MB)
+./scripts/run-openthai-asr.sh        # Optional manual start (Wipa auto-starts & stops it when enabled)
 ```
 
 > All user data, API keys, recordings, and downloaded models remain outside the repo in `~/Library/Application Support/Wipa/`.
@@ -78,6 +81,7 @@ All external model weights are stored outside the repository and outside `Wipa.a
 - **[macOS User Guide & Keyboard Shortcuts (English)](docs/USER_GUIDE_MACOS.md)**
 - **[คู่มือการใช้งาน macOS ฉบับสมบูรณ์ (ภาษาไทย)](docs/USER_GUIDE_MACOS.th.md)**
 - [Brand Identity & UI Design Guide](docs/BRAND_GUIDE.md)
+- [Architecture & Cross-Platform Core Guide](docs/ARCHITECTURE.md)
 - [Platform Capability Matrix](docs/PLATFORM_MATRIX.md)
 - [Product Backlog](docs/BACKLOG.md)
 - [Versioning & Release Policy](docs/RELEASE_POLICY.md)

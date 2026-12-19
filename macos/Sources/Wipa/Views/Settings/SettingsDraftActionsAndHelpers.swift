@@ -179,10 +179,12 @@ extension SettingsView {
         s.meetingSummaryRoute = draft.meetingSummaryRoute
         s.agentRoute = draft.agentRoute
         s.asrEngine = draft.asrEngine
+        s.language = draft.language
         s.openThaiASRLatency = draft.openThaiASRLatency
         s.slideOCREngine = draft.slideOCREngine
         s.dictationPolishSpeed = draft.dictationPolishSpeed
         store.settings = s
+        isPresetStaged = false
         WipaSoundService.shared.playSuccess()
         let presetLabel = SimpleSettingsPreset.matchingPreset(for: s)?.title ?? L10n.t("กำหนดเอง", "Custom")
         store.lastStatusBanner = L10n.t("บันทึกพรีเซ็ต (\(presetLabel)) แล้ว", "Saved preset (\(presetLabel))")
@@ -195,9 +197,11 @@ extension SettingsView {
         draft.meetingSummaryRoute = s.meetingSummaryRoute
         draft.agentRoute = s.agentRoute
         draft.asrEngine = s.asrEngine
+        draft.language = s.language
         draft.openThaiASRLatency = s.openThaiASRLatency
         draft.slideOCREngine = s.slideOCREngine
         draft.dictationPolishSpeed = s.dictationPolishSpeed
+        isPresetStaged = false
     }
 
     func saveRouting() {
@@ -207,6 +211,7 @@ extension SettingsView {
         s.meetingSummaryRoute = draft.meetingSummaryRoute
         s.agentRoute = draft.agentRoute
         store.settings = s
+        isPresetStaged = false
         WipaSoundService.shared.playSuccess()
         store.lastStatusBanner = L10n.t("บันทึกการตั้งค่า Task Routing (\(s.provider.shortName)) แล้ว", "Saved Task Routing (\(s.provider.shortName))")
     }
@@ -217,6 +222,7 @@ extension SettingsView {
         draft.quickTextRoute = s.quickTextRoute
         draft.meetingSummaryRoute = s.meetingSummaryRoute
         draft.agentRoute = s.agentRoute
+        isPresetStaged = false
     }
 
     func runASRTest() {
@@ -244,6 +250,7 @@ extension SettingsView {
         s.voiceIsolationForMeetings = draft.voiceIsolationForMeetings
         s.saveMeetingAudio = draft.saveMeetingAudio
         store.settings = s
+        isPresetStaged = false
         WipaSoundService.shared.playSuccess()
         store.lastStatusBanner = L10n.t("บันทึกการตั้งค่าเครื่องยนต์ ASR แล้ว", "Saved ASR Engine settings")
     }
@@ -260,6 +267,7 @@ extension SettingsView {
         draft.voiceIsolationForMeetings = s.voiceIsolationForMeetings
         draft.saveMeetingAudio = s.saveMeetingAudio
         asrTestResult = nil
+        isPresetStaged = false
     }
 
     func runOCRTest() {
@@ -283,6 +291,7 @@ extension SettingsView {
         s.openThaiOCRModel = draft.openThaiOCRModel
         s.openThaiOCRAPIKey = draft.openThaiOCRAPIKey
         store.settings = s
+        isPresetStaged = false
         WipaSoundService.shared.playSuccess()
         store.lastStatusBanner = L10n.t("บันทึกการตั้งค่า Slide OCR แล้ว", "Saved Slide OCR settings")
     }
@@ -295,6 +304,72 @@ extension SettingsView {
         draft.openThaiOCRModel = s.openThaiOCRModel
         draft.openThaiOCRAPIKey = s.openThaiOCRAPIKey
         ocrTestResult = nil
+    }
+
+    func saveAllAIModelChanges() {
+        var s = store.settings
+        // LLM Connections
+        s.openThaiLLMBaseURL = draft.openThaiLLMBaseURL
+        s.openThaiLLMModel = draft.openThaiLLMModel
+        s.openThaiLLMAPIKey = draft.openThaiLLMAPIKey
+        s.claudeCLIPath = draft.claudeCLIPath
+        s.claudeCLIModel = draft.claudeCLIModel
+        s.codexCLIPath = draft.codexCLIPath
+        s.codexCLIModel = draft.codexCLIModel
+        s.agyCLIPath = draft.agyCLIPath
+        s.agyCLIModel = draft.agyCLIModel
+        s.thClawsCLIPath = draft.thClawsCLIPath
+        s.thClawsCLIModel = draft.thClawsCLIModel
+        s.thClawsWorkspacePath = draft.thClawsWorkspacePath
+        s.geminiAPIKey = draft.geminiAPIKey
+        s.geminiModel = draft.geminiModel
+        s.claudeAPIKey = draft.claudeAPIKey
+        s.claudeAPIModel = draft.claudeAPIModel
+        s.openAIAPIKey = draft.openAIAPIKey
+        s.openAIModel = draft.openAIModel
+        s.openAICompatBaseURL = draft.openAICompatBaseURL
+        s.openAICompatAPIKey = draft.openAICompatAPIKey
+        s.openAICompatModel = draft.openAICompatModel
+        s.anthropicCompatBaseURL = draft.anthropicCompatBaseURL
+        s.anthropicCompatAPIKey = draft.anthropicCompatAPIKey
+        s.anthropicCompatModel = draft.anthropicCompatModel
+        // LLM Active & Routing
+        s.provider = draft.provider
+        s.quickTextRoute = draft.quickTextRoute
+        s.meetingSummaryRoute = draft.meetingSummaryRoute
+        s.agentRoute = draft.agentRoute
+        s.dictationPolishSpeed = draft.dictationPolishSpeed
+        // ASR
+        s.asrEngine = draft.asrEngine
+        s.language = draft.language
+        s.openThaiASRBaseURL = draft.openThaiASRBaseURL
+        s.openThaiASRLatency = draft.openThaiASRLatency
+        s.autoStartLocalASR = draft.autoStartLocalASR
+        s.enableSpeakerDiarization = draft.enableSpeakerDiarization
+        s.diarizationExpectedSpeakers = draft.diarizationExpectedSpeakers
+        s.voiceIsolationForMeetings = draft.voiceIsolationForMeetings
+        s.saveMeetingAudio = draft.saveMeetingAudio
+        // OCR
+        s.slideOCREngine = draft.slideOCREngine
+        s.slideOCRTiming = draft.slideOCRTiming
+        s.openThaiOCRBaseURL = draft.openThaiOCRBaseURL
+        s.openThaiOCRModel = draft.openThaiOCRModel
+        s.openThaiOCRAPIKey = draft.openThaiOCRAPIKey
+
+        store.settings = s
+        isPresetStaged = false
+        showPresetPicker = false
+        WipaSoundService.shared.playSuccess()
+        store.lastStatusBanner = L10n.t("บันทึกการตั้งค่า AI & Models แล้ว", "Saved AI & Models settings")
+    }
+
+    func revertAllAIModelChanges() {
+        revertConnections()
+        revertRouting()
+        revertASR()
+        revertOCR()
+        draft.dictationPolishSpeed = store.settings.dictationPolishSpeed
+        isPresetStaged = false
     }
 
     func engineActionBar(

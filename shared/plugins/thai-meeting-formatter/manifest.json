@@ -1,0 +1,15 @@
+{
+  "id": "thai-meeting-formatter",
+  "name": "Thai Executive Brief Formatter",
+  "version": "1.0.0",
+  "description": "Formats Wipa meeting summaries into a concise Thai executive brief with decision highlights and action checklist inside a zero-network Wasm sandbox.",
+  "author": "Wipa Team",
+  "abiVersion": 1,
+  "kind": "meeting_exporter",
+  "entry": "plugin.wasm",
+  "capabilities": {
+    "maxFuel": 5000000,
+    "maxMemoryPages": 32,
+    "allowedHosts": []
+  }
+}

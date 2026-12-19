@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wipa.local/schemas/usage-event.schema.json",
+  "title": "Wipa AI Usage Event & Pricing Catalog",
+  "description": "Canonical JSON schema for tracking AI/ASR/OCR usage, latency, estimated API cost, and local savings across macOS, Windows, Android, iOS, and Web.",
+  "type": "object",
+  "$defs": {
+    "Platform": {
+      "type": "string",
+      "enum": ["macos", "windows", "android", "ios", "web"]
+    },
+    "AIFeatureType": {
+      "type": "string",
+      "enum": [
+        "quick_dictate",
+        "voice_edit",
+        "translate",
+        "meeting_summary",
+        "meeting_transcript_translate",
+        "ask_wipa",
+        "slide_ocr",
+        "asr_transcription",
+        "assistant",
+        "connection_test"
+      ]
+    },
+    "AIBillingMode": {
+      "type": "string",
+      "enum": [
+        "api_metered",
+        "local_free",
+        "cli_subscription"
+      ]
+    },
+    "AIUsageStatus": {
+      "type": "string",
+      "enum": ["success", "failed"]
+    },
+    "AIUsageEvent": {
+      "type": "object",
+      "required": [
+        "id",
+        "timestamp",
+        "platform",
+        "feature",
+        "provider",
+        "model",
+        "billingMode",
+        "inputTokens",
+        "outputTokens",
+        "cachedInputTokens",
+        "audioSeconds",
+        "imageCount",
+        "estimatedCostUSD",
+        "estimatedSavingsUSD",
+        "latencyMs",
+        "status",
+        "isEstimated"
+      ],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "platform": { "$ref": "#/$defs/Platform" },
+        "feature": { "$ref": "#/$defs/AIFeatureType" },
+        "provider": { "type": "string" },
+        "model": { "type": "string" },
+        "billingMode": { "$ref": "#/$defs/AIBillingMode" },
+        "inputTokens": { "type": "integer", "minimum": 0 },
+        "outputTokens": { "type": "integer", "minimum": 0 },
+        "cachedInputTokens": { "type": "integer", "minimum": 0 },
+        "audioSeconds": { "type": "number", "minimum": 0 },
+        "imageCount": { "type": "integer", "minimum": 0 },
+        "estimatedCostUSD": { "type": "number", "minimum": 0 },
+        "estimatedSavingsUSD": { "type": "number", "minimum": 0 },
+        "latencyMs": { "type": "integer", "minimum": 0 },
+        "status": { "$ref": "#/$defs/AIUsageStatus" },
+        "meetingID": { "type": ["string", "null"], "format": "uuid" },
+        "isEstimated": { "type": "boolean" },
+        "errorMessage": { "type": ["string", "null"] }
+      }
+    },
+    "ModelPriceEntry": {
+      "type": "object",
+      "required": ["provider", "modelPattern"],
+      "properties": {
+        "provider": { "type": "string" },
+        "modelPattern": { "type": "string" },
+        "inputPer1MUSD": { "type": "number", "minimum": 0 },
+        "outputPer1MUSD": { "type": "number", "minimum": 0 },
+        "cachedInputPer1MUSD": { "type": "number", "minimum": 0 },
+        "audioPerMinuteUSD": { "type": "number", "minimum": 0 },
+        "imagePerUnitUSD": { "type": "number", "minimum": 0 }
+      }
+    },
+    "PricingCatalog": {
+      "type": "object",
+      "required": ["version", "updatedAt", "usdToThb", "localBaseline", "models"],
+      "properties": {
+        "version": { "type": "integer" },
+        "updatedAt": { "type": "string" },
+        "usdToThb": { "type": "number", "minimum": 1 },
+        "localBaseline": {
+          "type": "object",
+          "properties": {
+            "llmInputPer1MUSD": { "type": "number", "minimum": 0 },
+            "llmOutputPer1MUSD": { "type": "number", "minimum": 0 },
+            "asrPerMinuteUSD": { "type": "number", "minimum": 0 },
+            "ocrPerImageUSD": { "type": "number", "minimum": 0 }
+          }
+        },
+        "models": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ModelPriceEntry" }
+        }
+      }
+    }
+  }
+}

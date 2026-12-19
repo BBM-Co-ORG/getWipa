@@ -9,8 +9,9 @@
 | ฟีเจอร์ของ Wipa | macOS Native | Windows Native | iOS Native | Android Native | Web (Desktop Browser) | Web (Mobile Browser / PWA) | รายละเอียดทางเทคนิค |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | **OpenThai 2.0 ASR Streaming (WebSocket `/v1/live`)** | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ *(เฉพาะตอนเปิดหน้าจอ)* | Desktop/Native สตรีมเบื้องหลังได้ ส่วน Mobile Web (โดยเฉพาะ iOS Safari) จะหยุดไมค์เมื่อล็อกจอหรือสลับแอป |
-| **รันโมเดล ASR Local ออฟไลน์บนเครื่อง (ONNX)** | ✅ | ✅ | ✅ *(ขนาดเล็ก/CoreML)* | ✅ *(ONNX/NNAPI)* | ⚠️ *(WebGPU/WASM ช้ากว่า)* | ❌ *(RAM/แบตไม่พอ)* | macOS/Windows รัน `sherpa-onnx` INT8 (~650 MB) ลื่นมาก ส่วนฝั่ง Web/Mobile แนะนำต่อ ASR Server กลาง |
-| **LLM เกลาคำ / สรุปประชุม / Mind Map / Ask Wipa** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | **100% ข้ามแพลตฟอร์ม** แชร์ Prompt + JSON Schema + Backend API เดียวกันทั้งหมด |
+| **รันโมเดล ASR Local ออฟไลน์บนเครื่อง (ONNX)** | ✅ | ✅ | ✅ *(ขนาดเล็ก/CoreML)* | ✅ *(ONNX/NNAPI)* | ⚠️ *(WebGPU/WASM ช้ากว่า)* | ❌ *(RAM/แบตไม่พอ)* | macOS/Windows รัน `sherpa-onnx` INT8 ทั้ง **OpenThai 2.0 Streaming (~650 MB)** สำหรับไทยล้วน และ **Local Whisper Multilingual (~550 MB)** สำหรับไทย+อังกฤษ พร้อมปุ่ม 1-Click Install/Update/Delete ใน Settings |
+| **LLM เกลาคำ / สรุปประชุม / Mind Map / Ask Wipa** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | **100% ข้ามแพลตฟอร์ม** แชร์ Prompt + JSON Schema + Shared Core เดียวกันทั้งหมด |
+| **ติดตามการใช้งาน & ค่าใช้จ่าย AI (Usage & Cost Metering)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | แชร์ `usage-event.schema.json` + `pricing.json` เดียวกันทุกแพลตฟอร์ม ครอบคลุม API Metered, Local Free (+ ยอดประหยัด), และ CLI Plan |
 | **คำศัพท์ส่วนตัว (My Vocabulary) & Task Board** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ซิงก์ผ่าน Backend กลาง (REST/WebSocket) ใช้ได้ทุกอุปกรณ์ |
 | **คีย์ลัดทั่วระบบ (`⌥Space` / `Alt+Space`) + Floating HUD + พิมพ์ลงทุกแอป (Auto-Paste)** | ✅ (`Carbon` + `CGEvent`) | ✅ (`Win32` + `SendInput`) | ⚠️ *(ทำเป็น Custom Keyboard)* | ⚠️ *(ทำเป็น IME Keyboard)* | ❌ *(ต้องคัดลอก/วาง หรือใช้ Browser Extension)* | ❌ | จุดแข็งเฉพาะ Native App; มือถือใช้วิธีสร้างคีย์บอร์ดเสียงแทนคีย์ลัด |
 | **อัดประชุมไร้บอท: เสียงคุณ (ไมค์) + เสียงฝั่งในห้อง (System Audio)** | ✅ (`ScreenCaptureKit`) | ✅ (`WASAPI Loopback`) | ❌ *(iOS บล็อก)* | ⚠️ *(หลายแอปประชุมปิด capture)* | ⚠️ *(ดักได้เฉพาะแท็บเบราว์เซอร์ผ่าน `getDisplayMedia`)* | ❌ *(ไม่มี `getDisplayMedia`)* | Desktop Native อัด Zoom/Meet/Teams ได้สมบูรณ์แม้ใส่หูฟัง; Web Desktop อัด Google Meet/Teams บนแท็บ Chrome/Edge ได้ |
@@ -37,14 +38,15 @@
 
 ---
 
-## 3. แนวทางการขยายสถาปัตยกรรม (Architecture Roadmap)
+## 3. แนวทางการขยายสถาปัตยกรรม (Architecture Roadmap — อ้างอิง `docs/ARCHITECTURE.md`)
 
-1. **เฟส 1 (ปัจจุบัน — macOS Native Prototype):**
-   - พิสูจน์ UX/UI และเวิร์กโฟลว์หลักบน macOS (Swift + SwiftUI + ScreenCaptureKit + OpenThai 2.0 ASR Streaming + Claude/Codex CLI + Gemini/OpenAI/Ollama)
-   - แยกไฟล์โมเดลและข้อมูลผู้ใช้ออกจากโค้ดและตัว `.app` (`~/Library/Application Support/Wipa/`)
-2. **เฟส 2 (Shared Backend + Web Portal):**
-   - แยกชั้น AI, OpenThai ASR Streaming Server (WebSocket/HTTP), และ Cloud Sync API ไว้เป็น Backend กลาง
-   - เปิด **Web App (Desktop + Mobile)** ให้ดูบันทึก/Mind Map/Ask Wipa และเชื่อมต่อ Cloud Integrations (Google, Notion, n8n) ร่วมกับแอป macOS
-3. **เฟส 3 (Cross-Platform Desktop & Mobile):**
-   - **Desktop (macOS + Windows):** ย้ายไปใช้ **Tauri v2 (Rust + React/TypeScript)** โดยแชร์ UI กับ Web App และเขียน OS Adapter แยกเฉพาะ 2 ส่วน (`Global Hotkey + Auto-Paste` และ `System Audio + Slide Capture`)
-   - **Mobile (iOS + Android):** พัฒนา Native/Cross-platform App ที่รองรับ **Background Audio Recording** และ **Custom Voice Keyboard (iOS Extension / Android IME)**
+1. **เฟส 1 (เสร็จแล้ว — Shared Contracts + macOS Metering Wrapper & Guardrails):**
+   - จัดทำ Single Source of Truth ใน `shared/` (`wipa-models.schema.json`, `usage-event.schema.json`, `pricing/pricing.json`, `prompts/prompts.json`)
+   - วาง Metering Wrapper (`AIUsageTracker` + `@TaskLocal AIUsageContext`) ครอบทุกการเรียก AI/ASR/OCR/CLI บน macOS พร้อมหน้า Usage & Cost Dashboard
+   - ล็อกขอบเขตสถาปัตยกรรมทุกแพลตฟอร์มด้วย `AGENTS.md`, `docs/ARCHITECTURE.md`, และ `scripts/check-architecture.py`
+2. **เฟส 2 (เสร็จแล้ว — Shared Core ด้วย Rust → Native FFI + Web Wasm):**
+   - สร้าง `shared/core` (Rust) รวม Pricing/Usage Ledger, Dictation/Backtrack/Snippets, `dHash` Slide Dedup และ Export ไว้ที่เดียว
+   - คอมไพล์ออกเป็น **Native Library (`wipa-core-ffi` + `wipa_core.h`)** สำหรับ macOS / Windows / iOS / Android และ **WebAssembly (`wipa-core-wasm`, 336 KB)** สำหรับ Web App (Desktop + Mobile)
+3. **เฟส 3 (เสร็จแล้ว — Sandboxed Wasm Plugin Runtime):**
+   - เปิด **Wasm Plugin Runtime** (`wipa-plugin-host` ด้วย `wasmi` พร้อม Fuel Metering, Memory Cap และ Zero Host Imports) + Canonical `plugin-manifest.schema.json` + ตัวอย่างปลั๊กอิน `.wasm` (`thai-meeting-formatter`, 60 KB) + หน้าจัดการและทดลองรันบน macOS (`Settings → เชื่อมต่อ → Wasm Plugins`)
+   - พร้อมต่อยอดขยาย UI & OS Adapter ไป **Windows**, **iOS**, **Android**, และ **Web** โดยแชร์ Core Logic 100% จาก `shared/core`

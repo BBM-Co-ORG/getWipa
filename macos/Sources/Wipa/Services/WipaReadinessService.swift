@@ -42,7 +42,16 @@ final class WipaReadinessService {
     func aiConfigIssue(for task: AITaskType? = nil) -> String? {
         let base = WipaStore.shared.settings
         let resolved = task.map { base.settings(for: $0) } ?? base
-        return AIService.shared.configurationIssue(settings: resolved)
+        if let issue = AIService.shared.configurationIssue(settings: resolved) {
+            return issue
+        }
+        if resolved.provider == .openThai && !OpenThaiStreamingService.shared.llmReachable {
+            return L10n.t(
+                "เลือก OpenThai Local (Ollama) แต่เชื่อมต่อ \(resolved.openThaiLLMBaseURL) ไม่ได้ — เปิด Ollama (`ollama serve`) หรือสลับโหมด AI",
+                "OpenThai Local (Ollama) is selected, but \(resolved.openThaiLLMBaseURL) is unreachable — start Ollama (`ollama serve`) or switch AI mode."
+            )
+        }
+        return nil
     }
 
     var aiConfigIssue: String? {
@@ -59,6 +68,16 @@ final class WipaReadinessService {
                     reason: L10n.t(
                         "เลือก OpenThai 2.0 ASR Streaming แต่เซิร์ฟเวอร์ยังไม่ทำงาน — เปิด Local ASR หรือเปลี่ยนโหมดในหน้าตั้งค่า",
                         "OpenThai 2.0 ASR Streaming is selected, but the server is offline — start Local ASR or switch ASR Engine in Settings."
+                    )
+                )
+            }
+        case .localWhisper:
+            if !OpenThaiStreamingService.shared.whisperReady {
+                return ToolReadiness(
+                    kind: .needsConfig,
+                    reason: L10n.t(
+                        "เลือก Local Whisper Multilingual แต่ยังไม่พร้อม — เปิด Local ASR และรัน scripts/setup-local-whisper.sh",
+                        "Local Whisper Multilingual is selected, but not ready — start Local ASR and run scripts/setup-local-whisper.sh."
                     )
                 )
             }
@@ -231,6 +250,7 @@ final class WipaReadinessService {
             || !AudioRecorderService.shared.microphoneAuthorized
             || !SystemMeetingCaptureService.shared.isScreenCaptureAuthorized
             || (WipaStore.shared.settings.asrEngine == .openThaiStreaming && !OpenThaiStreamingService.shared.serverReachable)
+            || (WipaStore.shared.settings.asrEngine == .localWhisper && !OpenThaiStreamingService.shared.whisperReady)
     }
 
     // MARK: - Per-Tool Readiness (All 18 Toolbox / Library Tools)

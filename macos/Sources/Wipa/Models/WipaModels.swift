@@ -140,6 +140,7 @@ struct TaskAIRoute: Codable, Equatable {
 enum ASREngine: String, Codable, CaseIterable, Identifiable {
     case auto = "auto"
     case openThaiStreaming = "openthai_streaming"
+    case localWhisper = "local_whisper"
     case appleSpeech = "apple_speech"
     case geminiAudio = "gemini_audio"
     case openAIWhisper = "openai_whisper"
@@ -150,6 +151,7 @@ enum ASREngine: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .auto: return L10n.t("อัตโนมัติ (OpenThai ถ้าพร้อม → Apple Speech)", "Auto (OpenThai if ready → Apple Speech)")
         case .openThaiStreaming: return L10n.t("OpenThai 2.0 ASR Streaming (ไทยออฟไลน์ + แยกผู้พูด)", "OpenThai 2.0 ASR Streaming (Offline Thai + Diarization)")
+        case .localWhisper: return L10n.t("Local Whisper Multilingual (ไทย+อังกฤษ ออฟไลน์)", "Local Whisper Multilingual (Offline Thai + English)")
         case .appleSpeech: return L10n.t("Apple Speech On-Device (รองรับไฟล์ยาว อังกฤษ/ไทย)", "Apple Speech On-Device (Long files, EN/TH)")
         case .geminiAudio: return L10n.t("Gemini Audio API (ไทยปนอังกฤษ/มีเพลง — ไฟล์ < 15 MB)", "Gemini Audio API (Thai/EN/Music — files < 15 MB)")
         case .openAIWhisper: return L10n.t("OpenAI Whisper API (ไฟล์ < 25 MB)", "OpenAI Whisper API (files < 25 MB)")
@@ -161,6 +163,7 @@ enum MeetingTranscriptionMode: String, Codable, CaseIterable, Identifiable {
     case auto = "auto"
     case geminiAudio = "gemini_audio"
     case openThaiDiarized = "openthai_diarized"
+    case localWhisper = "local_whisper"
     case appleSpeech = "apple_speech"
     case openAIWhisper = "openai_whisper"
 
@@ -171,6 +174,7 @@ enum MeetingTranscriptionMode: String, Codable, CaseIterable, Identifiable {
         case .auto: return L10n.t("อัตโนมัติ (ตามการตั้งค่า)", "Auto (Use Settings)")
         case .geminiAudio: return L10n.t("Gemini Audio (ไทย/อังกฤษ/มีเพลง)", "Gemini Audio (Thai/EN/Music)")
         case .openThaiDiarized: return L10n.t("OpenThai + แยกผู้พูด (ไทยออฟไลน์)", "OpenThai + Diarization (Offline Thai)")
+        case .localWhisper: return L10n.t("Local Whisper Multilingual (ไทย+อังกฤษ ออฟไลน์)", "Local Whisper Multilingual (Offline Thai + English)")
         case .appleSpeech: return "Apple Speech On-Device"
         case .openAIWhisper: return "OpenAI Whisper"
         }
@@ -256,6 +260,7 @@ enum DictationStyle: String, Codable, CaseIterable, Identifiable {
         - Remove verbal fillers and stutters (e.g. เอ่อ, อืม, แบบว่า, คือ, นะครับแบบ, um, uh, like, you know).
         - Backtrack & self-correction: if the speaker changes their mind mid-sentence (e.g. "เอ้ย ไม่ใช่", "เดี๋ยว เปลี่ยนเป็น", "ไม่เอา เอาเป็น", "แก้เป็น", "actually no", "wait", "scratch that", "make that"), discard the superseded phrase and output ONLY the speaker's final intended meaning.
         - Auto-formatting: if the speaker enumerates items (e.g. "หนึ่ง... สอง... สาม...", "ข้อแรก... ข้อสอง...", "first... second..."), format cleanly as a concise list or well-spaced paragraphs.
+        - Repair Thai/English ASR phonetic mishearings: local Thai speech-to-text often transcribes English words as nonsensical Thai homophones (e.g. "แค้นอยู่ speak ไทย" -> "Can you speak Thai?", "แคนอยู่ speak เอง" -> "Can you speak English?", "ลองโคตรล้วน" -> "ลอง local ล้วน"). When a Thai phrase sounds phonetically like an English word or phrase that clearly fits the surrounding context, restore the intended English words accurately without inventing unrelated content.
         - Preserve exact Thai/English code-switching, proper nouns, numbers, URLs, and dates cleanly.
         - Output ONLY the final text ready to paste — never add quotes, preambles, or explanations.
         """
@@ -814,6 +819,8 @@ struct AppSettings: Codable, Equatable {
     var ignoredMeetingApps: [String] = []
     var mcpServerEnabled: Bool = true
     var mcpServerPort: Int = 38490
+    var monthlyBudgetUSD: Double = 0.0
+    var usageCurrency: String = "THB"
 
     enum CodingKeys: String, CodingKey {
         case appLanguage, appearance, glassFinish, dictationHotkey, agentHotkey, slideCaptureHotkey, holdToTalkKey, enableDoubleTapHandsFree
@@ -833,6 +840,7 @@ struct AppSettings: Codable, Equatable {
         case toolboxPinnedToolIDs, toolboxRecentToolIDs, toolboxLibraryIsGrid, taskGroups
         case enableAutoMeetingDetection, enableSilenceGuard, silenceGuardMinutes, ignoredMeetingApps
         case mcpServerEnabled, mcpServerPort
+        case monthlyBudgetUSD, usageCurrency
     }
 
     init() {}
@@ -922,6 +930,9 @@ struct AppSettings: Codable, Equatable {
         mcpServerEnabled = try c.decodeIfPresent(Bool.self, forKey: .mcpServerEnabled) ?? true
         let rawMCPPort = try c.decodeIfPresent(Int.self, forKey: .mcpServerPort) ?? 38490
         mcpServerPort = (1024...65535).contains(rawMCPPort) ? rawMCPPort : 38490
+        monthlyBudgetUSD = max(0, try c.decodeIfPresent(Double.self, forKey: .monthlyBudgetUSD) ?? 0.0)
+        let rawCurrency = try c.decodeIfPresent(String.self, forKey: .usageCurrency) ?? "THB"
+        usageCurrency = (rawCurrency == "USD" || rawCurrency == "THB") ? rawCurrency : "THB"
     }
 
     func route(for task: AITaskType) -> TaskAIRoute {
@@ -1640,6 +1651,7 @@ enum SettingsAISubTab: String, CaseIterable, Identifiable {
     case llm = "llm"
     case asr = "asr"
     case ocr = "ocr"
+    case usage = "usage"
 
     var id: String { rawValue }
 
@@ -1648,6 +1660,7 @@ enum SettingsAISubTab: String, CaseIterable, Identifiable {
         case .llm: return L10n.t("AI (LLM)", "AI (LLM)")
         case .asr: return L10n.t("ถอดเสียง (ASR)", "Speech (ASR)")
         case .ocr: return L10n.t("อ่านสไลด์ (OCR)", "Slide OCR")
+        case .usage: return L10n.t("ใช้งาน & ค่าใช้จ่าย", "Usage & Cost")
         }
     }
 }

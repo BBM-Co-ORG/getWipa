@@ -2,7 +2,7 @@
 
 # Wipa — Complete User Guide (English)
 
-**Wipa** (`v0.4.0-preview.4`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and an 18-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
+**Wipa** (`v0.4.0-preview.5`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and an 18-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
 
 ---
 
@@ -59,7 +59,7 @@ open build/Wipa.app
    - Change the Hold-to-Talk key to `Fn / Globe`, Right `⌘`, or Right `⌃` in **Settings (`⌘,`) > Permissions & Hotkeys**.
 2. **Toggle Hotkey:**
    - Press **`⌥D`** to start listening and press **`⌥D`** again to finish and paste.
-3. **Instant Cancel:** Press **`Esc`** (or click **`✕`** on the Floating HUD) to discard without pasting.
+3. **Instant Cancel (Recording & Processing):** Press **`Esc`** (or click **`✕`** on the Floating HUD) at any time — both while recording and while transcribing/polishing — to abort cleanly without pasting (audio backups are preserved if cancelled mid-processing).
 
 ### Pro Dictation Capabilities
 - **App-Aware Smart Tone & AI Prompt Mode:**
@@ -71,7 +71,9 @@ open build/Wipa.app
 - **Mid-Sentence Backtrack & Self-Correction:** Speak naturally and change your mind mid-sentence (*"meet at 2 PM, wait actually make that 3:30"*) — Wipa outputs only your final intent.
 - **Voice Edit Selection (Command Mode):** Highlight existing text in any app and trigger dictation to speak an edit command (e.g., *"make this more polite"*, *"translate to Thai"*, *"turn into 3 bullets"*) — Wipa replaces the selection in place.
 - **Voice Auto-Submit (`"send it"` / `"ส่งเลย"`):** End a spoken message with *"send it"*, *"submit now"*, or *"ส่งเลย"* to strip the cue, paste the message, and press `Enter` automatically (toggleable in Quick Dictate).
-- **Fast Polish Mode (`Fast ⚡`):** Short clean utterances polish locally in **`< 0.1s`**, while longer or complex sentences use fast model routing.
+- **Mixed Thai-English Phonetic Repair:** Dictation polishing automatically repairs Thai-script phonetic mishearings of English words (e.g. `"แค้นอยู่ speak ไทย"` → `"Can you speak Thai?"`) and routes mixed Thai + Latin utterances through AI polishing even in Fast Polish mode.
+- **Fast Polish Mode (`Fast ⚡`):** Short clean single-language utterances polish locally in **`< 0.1s`**, while longer, backtrack, or mixed Thai-English sentences use fast model routing.
+- **Visible Local LLM Fallback Warning:** If **OpenThai Local (Ollama)** is selected while Ollama is offline, Wipa still pastes the raw transcript so nothing is lost and displays a clear HUD/status warning that AI polishing was skipped.
 - **Preserve Clipboard:** Automatically snapshots and restores your previous clipboard contents after Auto-Paste (`⌘V`).
 - **Library — Dictionary, Voice Snippets & Voiceprints (`⌘4`):**
   - Open **Settings > Library** (`⌘4`) to manage custom names, acronyms, and project terminology.
@@ -158,8 +160,8 @@ Click the **Wipa icon in the macOS Menu Bar** to open the **Wipa Toolbox** — 1
 ## 6. Settings, Library & External Local AI Models
 
 Open **Settings (`⌘,`)** to access 6 sticky tabs:
-1. **General:** Language, Appearance, Liquid Glass finish, and Readiness overview.
-2. **AI & Models:** Sub-tabs for **LLM** (including **Per-Task AI Routing** for Quick Text, Meeting Summary, and Assistant across Antigravity CLI, Claude CLI, Codex CLI, Gemini API, Claude API, OpenAI API, OpenAI/Anthropic-Compatible APIs, and Local OpenThai 2.0), **ASR**, and **Slide OCR** (OpenThai/Typhoon OCR, Gemini Vision, Claude Vision, Apple Vision) with a safe **Draft → Test → Save / Revert** flow and **Live Model Discovery**.
+1. **General:** Collapsible Quick Setup Presets (**Thai + English Best**, **Thai + English Hybrid**, **Balanced**, **Local / Private**, **Fastest Thai ⚡**), live 3-step System Readiness Overview (`1. Speech (ASR)`, `2. AI (LLM)`, `3. Slide OCR`) synced with AI & Models, Language, Appearance, and Liquid Glass finish.
+2. **AI & Models:** Collapsible Quick Mode bar, interactive **Live Pipeline Strip** (`1. Speech (ASR)` → `2. AI (LLM)` → `3. Slide OCR`) showing live active models & readiness, clear separation between **Active AI Engine** (with inline **Per-Task Routing**) and **Provider Credentials & Endpoints**, **Gemini Audio `flash-lite` guardrail**, **1-Click Local ASR Model Manager**, and a **Unified Sticky Save / Revert Bar** at the bottom.
 3. **Library (`⌘4`):** Consolidated hub for **Personal Dictionary**, **Voice Snippets**, and **Voiceprint Profiles**.
 4. **Permissions & Hotkeys:** macOS permission checks and global shortcut customization.
 5. **Integrations:** Workspace notes folder, macOS Shortcuts, and Webhook endpoints.
@@ -167,14 +169,19 @@ Open **Settings (`⌘,`)** to access 6 sticky tabs:
 
 All external model weights live outside `Wipa.app` in `~/Library/Application Support/Wipa/Models/`.
 
-### 6.1 OpenThai 2.0 Streaming ASR + Offline Speaker Diarization
+### 6.1 Local ASR Models (OpenThai 2.0 Streaming + Local Whisper Multilingual + Diarization)
+Manage models directly inside **Settings (`⌘,`) > AI & Models > Speech (ASR)** with **1-Click Install / Update / Delete** (or via CLI scripts):
 ```bash
-./scripts/setup-openthai-asr.sh
-./scripts/run-openthai-asr.sh
+./scripts/setup-openthai-asr.sh      # OpenThai 2.0 Streaming (Thai + Diarization, ~650 MB)
+./scripts/setup-local-whisper.sh     # Local Whisper Multilingual (Offline TH + EN, ~550 MB)
+./scripts/run-openthai-asr.sh        # Manual start (optional)
 ```
-- **Auto-Managed Sidecar Lifecycle:** Enable **Auto-start Local ASR** in Settings so `Wipa.app` automatically starts the OpenThai ASR sidecar on launch and shuts it down cleanly on quit.
-- Verify health manually at `http://127.0.0.1:18081/health` (`"ready": true`, `"diarization_ready": true`).
-- Provides live WebSocket `/v1/live`, batch `/v1/transcribe`, and diarized `/v1/transcribe_diarized`.
+- **Two Local Models in One Sidecar:**
+  - **OpenThai 2.0 ASR Streaming** (`openthai2.0-asr-streaming/`): real-time WebSocket `/v1/live` — fastest for Thai-only dictation and diarized Thai meetings.
+  - **Local Whisper Multilingual** (`whisper-multilingual/`): `sherpa-onnx-whisper-turbo` via `POST /v1/transcribe` (`engine=whisper`) — best for 100% offline mixed Thai + English and English speech (lazy-loaded on first use).
+- **Smart Bilingual Auto-Routing:** When ASR is set to **Auto** and Audio Language is **Auto (Thai + English)** or **English**, Wipa automatically routes to **Local Whisper Multilingual** if installed; otherwise it uses **OpenThai 2.0 Streaming** (or Apple Speech if the sidecar is offline).
+- **Auto-Managed Sidecar Lifecycle:** Enable **Auto-start Local ASR** in Settings so `Wipa.app` automatically starts the local ASR sidecar on launch and shuts it down cleanly on quit.
+- Verify health manually at `http://127.0.0.1:18081/health` (`"ready": true`, `"whisper_ready": true`, `"diarization_ready": true`).
 
 ### 6.2 Slide OCR (OpenThai OCR / Typhoon OCR / Apple Vision)
 Configure in **Settings (`⌘,`) > AI & Models > Slide OCR**:
@@ -182,6 +189,17 @@ Configure in **Settings (`⌘,`) > AI & Models > Slide OCR**:
 - Compatible OpenAI-style Vision OCR models:
   - `iapp/openthai2.0-ocr-markdown` / `iapp/openthai2.1-ocr-markdown`
   - `scb10x/typhoon-ocr-7b` / `typhoon-ai/typhoon-ocr1.5-2b`
+
+### 6.3 AI Usage & Cost Dashboard (`Settings ⌘,` > AI & Models > 4. Usage & Cost)
+- Automatically records every LLM, ASR, Vision OCR, and CLI call into a local **SQLite3 WAL ledger** (`~/Library/Application Support/Wipa/usage.db`).
+- Tracks three billing modes: **API Metered** (actual token/audio cost from provider responses), **Local Free** (`$0` plus estimated cloud savings), and **CLI Plan** (`agy`, `claude`, `codex`, `thClaws`).
+- Includes period filters (`Today / 7 Days / This Month / All Time`), `THB / USD` toggle, a **Monthly Soft Budget Guard**, Provider/Model & Feature breakdowns, **CSV Export**, and per-meeting cost/token badges in the Meetings header.
+- Reference pricing lives in `shared/pricing/pricing.json` and can be overridden locally via `~/Library/Application Support/Wipa/pricing_override.json`.
+
+### 6.4 Sandboxed Wasm Plugins (`Settings ⌘,` > Integrations > Wasm Plugins)
+- Runs external ABI v1 `.wasm` plugins inside a pure-Rust **`wasmi` sandbox** with strict **Fuel Metering** (stops infinite loops), **Memory Caps**, and **Zero Network / Filesystem access** by default.
+- Drop custom plugin folders (`manifest.json` + `plugin.wasm`) into `~/Library/Application Support/Wipa/Plugins/` and click **Rescan** or **Test Run** right inside Settings.
+- Ships with an example 60 KB plugin (**Thai Executive Brief Formatter**) bundled automatically when built with `./scripts/build-core.sh && ./scripts/build-macos.sh`.
 
 ---
 

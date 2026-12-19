@@ -51,6 +51,7 @@ final class WipaCoordinator: ObservableObject {
     private var dictationStartTime: Date?
     private var isStartingDictation: Bool = false
     private var pendingHoldToTalkRelease: Bool = false
+    private var activeDictationProcessingTask: Task<Void, Never>?
     private var meetingProcessingTasks: [UUID: Task<Void, Never>] = [:]
     @Published var activeProcessingMeetingIDs: Set<UUID> = []
     @Published var processingStatusByMeeting: [UUID: String] = [:]
@@ -219,8 +220,12 @@ final class WipaCoordinator: ObservableObject {
                 return
             }
         } else if store.settings.asrEngine == .auto {
-            // In auto mode, prefer OpenThai 2.0 ASR Streaming whenever the local/remote server is ready!
-            if await openThaiStream.pingASRServer(baseURL: store.settings.openThaiASRBaseURL) {
+            // In auto mode: if bilingual/English is selected and Local Whisper Multilingual is ready,
+            // use file capture -> Local Whisper for accurate mixed Thai-English.
+            // Otherwise prefer live OpenThai 2.0 ASR Streaming whenever ready.
+            let openThaiReady = await openThaiStream.pingASRServer(baseURL: store.settings.openThaiASRBaseURL)
+            let preferWhisperForBilingual = store.settings.language != .thai && openThaiStream.whisperReady
+            if openThaiReady && !preferWhisperForBilingual {
                 do {
                     activeStreamingPurpose = .dictation
                     try await openThaiStream.startLiveStreaming(baseURL: store.settings.openThaiASRBaseURL)
@@ -237,6 +242,8 @@ final class WipaCoordinator: ObservableObject {
                     activeStreamingPurpose = nil
                     WipaLogger.shared.warning("Dictation", "Auto OpenThai stream error: \(error.localizedDescription) — falling back to file capture")
                 }
+            } else if preferWhisperForBilingual {
+                WipaLogger.shared.info("Dictation", "Auto mode routing bilingual dictation to Local Whisper Multilingual")
             }
         }
 
@@ -289,6 +296,30 @@ final class WipaCoordinator: ObservableObject {
             WipaSoundService.shared.playCancel()
             WipaLogger.shared.info("Dictation", "Cancelled active voice recording via Esc / HUD")
             showHUDTransient(.completed(L10n.t("ยกเลิกการอัดเสียงแล้ว", "Recording cancelled")))
+        }
+    }
+
+    func cancelActiveProcessing() async {
+        hotkeys.stopEscapeCancelMonitor()
+        if let task = activeDictationProcessingTask {
+            task.cancel()
+            activeDictationProcessingTask = nil
+            isBusy = false
+            WipaSoundService.shared.playCancel()
+            WipaLogger.shared.info("Dictation", "Cancelled active dictation processing via Esc / HUD")
+            showHUDTransient(.completed(L10n.t("ยกเลิกการประมวลผลแล้ว", "Processing cancelled")))
+        } else if isBusy {
+            isBusy = false
+            WipaSoundService.shared.playCancel()
+            showHUDTransient(.completed(L10n.t("ยกเลิกการประมวลผลแล้ว", "Processing cancelled")))
+        }
+    }
+
+    private func armProcessingEscapeCancel() {
+        hotkeys.startEscapeCancelMonitor { [weak self] in
+            Task { @MainActor in
+                await self?.cancelActiveProcessing()
+            }
         }
     }
 
@@ -403,88 +434,105 @@ final class WipaCoordinator: ObservableObject {
             }
 
             isBusy = true
+            armProcessingEscapeCancel()
             setHUD(.processing(commandMode
                                ? L10n.t("กำลังแก้ข้อความตามคำสั่งเสียง...", "Editing selected text by voice...")
                                : L10n.t("กำลังเกลาคำ (\(resolvedStyle.shortName))...", "Polishing (\(resolvedStyle.shortName))...")))
-            do {
-                let outputRaw: String
-                if commandMode {
-                    outputRaw = try await ai.transformSelectedText(
-                        selectedText: ctx.selectedText,
-                        instruction: streamed.text,
-                        settings: store.settings,
-                        dictionaryContext: store.dictionaryPromptContext(),
-                        extraContext: contextBlock
+            let liveTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer {
+                    self.hotkeys.stopEscapeCancelMonitor()
+                    self.isBusy = false
+                    self.activeDictationProcessingTask = nil
+                }
+                do {
+                    try Task.checkCancellation()
+                    let outputRaw: String
+                    if commandMode {
+                        outputRaw = try await self.ai.transformSelectedText(
+                            selectedText: ctx.selectedText,
+                            instruction: streamed.text,
+                            settings: self.store.settings,
+                            dictionaryContext: self.store.dictionaryPromptContext(),
+                            extraContext: contextBlock
+                        )
+                    } else {
+                        outputRaw = try await self.ai.polishExistingText(
+                            rawText: spokenForProcessing,
+                            settings: self.store.settings,
+                            dictionaryContext: self.store.dictionaryPromptContext(),
+                            styleOverride: resolvedStyle,
+                            extraContext: contextBlock
+                        )
+                    }
+                    try Task.checkCancellation()
+                    let finalPolished = self.store.applySnippets(to: self.store.applyDictionary(to: outputRaw)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !finalPolished.isEmpty else {
+                        throw NSError(domain: "Wipa.Dictation", code: 10, userInfo: [NSLocalizedDescriptionKey: "AI ส่งผลลัพธ์ว่างเปล่ากลับมา"])
+                    }
+                    let pasted = self.hotkeys.copyAndAutoPaste(
+                        text: finalPolished,
+                        autoPaste: self.store.settings.autoPasteEnabled,
+                        preserveClipboard: self.store.settings.preserveClipboardOnAutoPaste,
+                        pressEnterAfterPaste: shouldAutoSubmit
                     )
-                } else {
-                    outputRaw = try await ai.polishExistingText(
-                        rawText: spokenForProcessing,
-                        settings: store.settings,
-                        dictionaryContext: store.dictionaryPromptContext(),
-                        styleOverride: resolvedStyle,
-                        extraContext: contextBlock
+                    let latency = Date().timeIntervalSince(polishStart)
+
+                    let rawRecord = commandMode
+                        ? "คำสั่ง: \(streamed.text)\nต้นฉบับ: \(ctx.selectedText)"
+                        : streamed.text
+
+                    let entry = DictationEntry(
+                        rawText: rawRecord,
+                        polishedText: finalPolished,
+                        style: resolvedStyle,
+                        language: self.store.settings.language,
+                        durationSeconds: streamed.duration,
+                        pastedAutomatically: pasted,
+                        providerUsed: self.store.settings.provider,
+                        targetAppName: ctx.appName.isEmpty ? nil : ctx.appName,
+                        isVoiceCommandEdit: commandMode,
+                        polishLatencySeconds: latency
                     )
+                    self.store.dictations.insert(entry, at: 0)
+                    let statusMsg: String
+                    if let fallbackWarning = self.ai.lastPolishFallbackWarning {
+                        statusMsg = fallbackWarning
+                    } else if commandMode {
+                        statusMsg = pasted ? L10n.t("แก้ข้อความแทนที่แล้ว", "Replaced selected text") : L10n.t("คัดลอกข้อความที่แก้แล้ว", "Copied edited text")
+                    } else if pasted && shouldAutoSubmit {
+                        statusMsg = L10n.t("พิมพ์และส่งข้อความแล้ว ↵", "Pasted & submitted ↵")
+                    } else {
+                        statusMsg = pasted ? L10n.t("พิมพ์ข้อความลงแอปแล้ว", "Pasted into app") : L10n.t("คัดลอกข้อความลงคลิปบอร์ดแล้ว", "Copied to clipboard")
+                    }
+                    WipaSoundService.shared.playSuccess()
+                    WipaLogger.shared.info("Dictation", "Live \(commandMode ? "voice-edit" : "dictation") complete (\(finalPolished.count) chars, pasted=\(pasted))")
+                    self.store.lastStatusBanner = statusMsg
+                    self.showHUDTransient(.completed(statusMsg))
+                } catch is CancellationError {
+                    WipaLogger.shared.info("Dictation", "Live dictation task cancelled")
+                } catch {
+                    if Task.isCancelled { return }
+                    WipaLogger.shared.error("Dictation", "Polish/edit failed (preserving raw transcript): \(error.localizedDescription)")
+                    let fallbackText = self.store.applyDictionary(to: streamed.text)
+                    let savedEntry = DictationEntry(
+                        rawText: streamed.text,
+                        polishedText: fallbackText,
+                        style: resolvedStyle,
+                        language: self.store.settings.language,
+                        durationSeconds: streamed.duration,
+                        pastedAutomatically: false,
+                        providerUsed: .onDevice,
+                        targetAppName: ctx.appName.isEmpty ? nil : ctx.appName,
+                        isVoiceCommandEdit: commandMode
+                    )
+                    self.store.dictations.insert(savedEntry, at: 0)
+                    self.errorMessage = "ถอดเสียงสำเร็จ (\(streamed.text.count) ตัวอักษร — เก็บข้อความดิบไว้ในประวัติให้แล้ว) แต่ประมวลผลด้วย \(self.store.settings.provider.shortName) ไม่สำเร็จ:\n\n\(error.localizedDescription)"
+                    self.showHUDTransient(.error(L10n.t("ประมวลผลไม่สำเร็จ — เก็บข้อความดิบไว้แล้ว", "Polish failed — raw text saved")))
                 }
-                let finalPolished = store.applySnippets(to: store.applyDictionary(to: outputRaw)).trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !finalPolished.isEmpty else {
-                    throw NSError(domain: "Wipa.Dictation", code: 10, userInfo: [NSLocalizedDescriptionKey: "AI ส่งผลลัพธ์ว่างเปล่ากลับมา"])
-                }
-                let pasted = hotkeys.copyAndAutoPaste(
-                    text: finalPolished,
-                    autoPaste: store.settings.autoPasteEnabled,
-                    preserveClipboard: store.settings.preserveClipboardOnAutoPaste,
-                    pressEnterAfterPaste: shouldAutoSubmit
-                )
-                let latency = Date().timeIntervalSince(polishStart)
-
-                let rawRecord = commandMode
-                    ? "คำสั่ง: \(streamed.text)\nต้นฉบับ: \(ctx.selectedText)"
-                    : streamed.text
-
-                let entry = DictationEntry(
-                    rawText: rawRecord,
-                    polishedText: finalPolished,
-                    style: resolvedStyle,
-                    language: store.settings.language,
-                    durationSeconds: streamed.duration,
-                    pastedAutomatically: pasted,
-                    providerUsed: store.settings.provider,
-                    targetAppName: ctx.appName.isEmpty ? nil : ctx.appName,
-                    isVoiceCommandEdit: commandMode,
-                    polishLatencySeconds: latency
-                )
-                store.dictations.insert(entry, at: 0)
-                let statusMsg: String
-                if commandMode {
-                    statusMsg = pasted ? L10n.t("แก้ข้อความแทนที่แล้ว", "Replaced selected text") : L10n.t("คัดลอกข้อความที่แก้แล้ว", "Copied edited text")
-                } else if pasted && shouldAutoSubmit {
-                    statusMsg = L10n.t("พิมพ์และส่งข้อความแล้ว ↵", "Pasted & submitted ↵")
-                } else {
-                    statusMsg = pasted ? L10n.t("พิมพ์ข้อความลงแอปแล้ว", "Pasted into app") : L10n.t("คัดลอกข้อความลงคลิปบอร์ดแล้ว", "Copied to clipboard")
-                }
-                WipaSoundService.shared.playSuccess()
-                WipaLogger.shared.info("Dictation", "Live \(commandMode ? "voice-edit" : "dictation") complete (\(finalPolished.count) chars, pasted=\(pasted))")
-                store.lastStatusBanner = statusMsg
-                showHUDTransient(.completed(statusMsg))
-            } catch {
-                WipaLogger.shared.error("Dictation", "Polish/edit failed (preserving raw transcript): \(error.localizedDescription)")
-                let fallbackText = store.applyDictionary(to: streamed.text)
-                let savedEntry = DictationEntry(
-                    rawText: streamed.text,
-                    polishedText: fallbackText,
-                    style: resolvedStyle,
-                    language: store.settings.language,
-                    durationSeconds: streamed.duration,
-                    pastedAutomatically: false,
-                    providerUsed: .onDevice,
-                    targetAppName: ctx.appName.isEmpty ? nil : ctx.appName,
-                    isVoiceCommandEdit: commandMode
-                )
-                store.dictations.insert(savedEntry, at: 0)
-                errorMessage = "ถอดเสียงสำเร็จ (\(streamed.text.count) ตัวอักษร — เก็บข้อความดิบไว้ในประวัติให้แล้ว) แต่ประมวลผลด้วย \(store.settings.provider.shortName) ไม่สำเร็จ:\n\n\(error.localizedDescription)"
-                showHUDTransient(.error(L10n.t("ประมวลผลไม่สำเร็จ — เก็บข้อความดิบไว้แล้ว", "Polish failed — raw text saved")))
             }
-            isBusy = false
+            activeDictationProcessingTask = liveTask
+            await liveTask.value
             return
         }
 
@@ -516,97 +564,118 @@ final class WipaCoordinator: ObservableObject {
 
         let filePolishStart = Date()
         isBusy = true
+        armProcessingEscapeCancel()
         setHUD(.processing(commandMode
                            ? L10n.t("กำลังแก้ข้อความตามคำสั่งเสียง...", "Editing selected text by voice...")
                            : L10n.t("กำลังถอดเสียงและเกลาคำ (\(resolvedStyle.shortName))...", "Transcribing & polishing (\(resolvedStyle.shortName))...")))
 
-        do {
-            let rawText: String
-            let outputRaw: String
-            let providerUsed: AIProvider
+        let fileTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.hotkeys.stopEscapeCancelMonitor()
+                self.isBusy = false
+                self.activeDictationProcessingTask = nil
+            }
+            do {
+                try Task.checkCancellation()
+                let rawText: String
+                let outputRaw: String
+                let providerUsed: AIProvider
 
-            if commandMode {
-                let instruction = try await ai.transcribeAudioOnly(audioURL: capture.url, settings: store.settings)
-                guard !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    throw NSError(domain: "Wipa.Dictation", code: 11, userInfo: [NSLocalizedDescriptionKey: "ไม่ได้รับคำสั่งเสียงสำหรับแก้ข้อความ"])
+                if commandMode {
+                    let instruction = try await self.ai.transcribeAudioOnly(audioURL: capture.url, settings: self.store.settings)
+                    try Task.checkCancellation()
+                    guard !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        throw NSError(domain: "Wipa.Dictation", code: 11, userInfo: [NSLocalizedDescriptionKey: "ไม่ได้รับคำสั่งเสียงสำหรับแก้ข้อความ"])
+                    }
+                    rawText = "คำสั่ง: \(instruction)\nต้นฉบับ: \(ctx.selectedText)"
+                    outputRaw = try await self.ai.transformSelectedText(
+                        selectedText: ctx.selectedText,
+                        instruction: instruction,
+                        settings: self.store.settings,
+                        dictionaryContext: self.store.dictionaryPromptContext(),
+                        extraContext: contextBlock
+                    )
+                    providerUsed = self.store.settings.provider
+                } else {
+                    let result = try await self.ai.transcribeAndPolishDictation(
+                        audioURL: capture.url,
+                        settings: self.store.settings,
+                        dictionaryContext: self.store.dictionaryPromptContext(),
+                        styleOverride: resolvedStyle,
+                        extraContext: contextBlock
+                    )
+                    rawText = result.rawText
+                    outputRaw = result.polishedText
+                    providerUsed = result.providerUsed
                 }
-                rawText = "คำสั่ง: \(instruction)\nต้นฉบับ: \(ctx.selectedText)"
-                outputRaw = try await ai.transformSelectedText(
-                    selectedText: ctx.selectedText,
-                    instruction: instruction,
-                    settings: store.settings,
-                    dictionaryContext: store.dictionaryPromptContext(),
-                    extraContext: contextBlock
+                try Task.checkCancellation()
+
+                let rawSubmitCheck = commandMode
+                    ? (cleanedText: outputRaw, shouldSubmit: false)
+                    : self.extractVoiceSubmitIntent(from: outputRaw)
+                let finalPolished = self.store.applySnippets(to: self.store.applyDictionary(to: rawSubmitCheck.cleanedText)).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !finalPolished.isEmpty else {
+                    let preserved = self.preserveFailedAudio(capture.url)
+                    let msg = "ถอดเสียงได้ค่าว่าง (อัดไป \(String(format: "%.1f", capture.duration)) วินาที) — เก็บไฟล์เสียงสำรองไว้ให้แล้วที่ \(preserved.lastPathComponent) กรุณาตรวจไมโครโฟนหรือเปิดใช้ OpenThai 2.0 ASR Streaming"
+                    WipaLogger.shared.error("Dictation", msg)
+                    self.errorMessage = msg
+                    self.showHUDTransient(.error(L10n.t("ถอดเสียงได้ค่าว่าง (เก็บไฟล์สำรองไว้แล้ว)", "Empty transcript (audio backup saved)")))
+                    return
+                }
+
+                try? FileManager.default.removeItem(at: capture.url)
+                let pasted = self.hotkeys.copyAndAutoPaste(
+                    text: finalPolished,
+                    autoPaste: self.store.settings.autoPasteEnabled,
+                    preserveClipboard: self.store.settings.preserveClipboardOnAutoPaste,
+                    pressEnterAfterPaste: rawSubmitCheck.shouldSubmit
                 )
-                providerUsed = store.settings.provider
-            } else {
-                let result = try await ai.transcribeAndPolishDictation(
-                    audioURL: capture.url,
-                    settings: store.settings,
-                    dictionaryContext: store.dictionaryPromptContext(),
-                    styleOverride: resolvedStyle,
-                    extraContext: contextBlock
+
+                let entry = DictationEntry(
+                    rawText: rawText,
+                    polishedText: finalPolished,
+                    style: resolvedStyle,
+                    language: self.store.settings.language,
+                    durationSeconds: capture.duration,
+                    pastedAutomatically: pasted,
+                    providerUsed: providerUsed,
+                    targetAppName: ctx.appName.isEmpty ? nil : ctx.appName,
+                    isVoiceCommandEdit: commandMode,
+                    polishLatencySeconds: Date().timeIntervalSince(filePolishStart)
                 )
-                rawText = result.rawText
-                outputRaw = result.polishedText
-                providerUsed = result.providerUsed
+                self.store.dictations.insert(entry, at: 0)
+
+                let statusMsg: String
+                if let fallbackWarning = self.ai.lastPolishFallbackWarning {
+                    statusMsg = fallbackWarning
+                } else if commandMode {
+                    statusMsg = pasted ? L10n.t("แก้ข้อความแทนที่แล้ว", "Replaced selected text") : L10n.t("คัดลอกข้อความที่แก้แล้ว", "Copied edited text")
+                } else if pasted && rawSubmitCheck.shouldSubmit {
+                    statusMsg = L10n.t("พิมพ์และส่งข้อความแล้ว ↵", "Pasted & submitted ↵")
+                } else {
+                    statusMsg = pasted ? L10n.t("พิมพ์ข้อความลงแอปแล้ว", "Pasted into app") : L10n.t("คัดลอกข้อความลงคลิปบอร์ดแล้ว", "Copied to clipboard")
+                }
+                WipaSoundService.shared.playSuccess()
+                WipaLogger.shared.info("Dictation", "File \(commandMode ? "voice-edit" : "dictation") complete (\(finalPolished.count) chars, provider=\(providerUsed.shortName), pasted=\(pasted))")
+                self.store.lastStatusBanner = statusMsg
+                self.showHUDTransient(.completed(statusMsg))
+            } catch is CancellationError {
+                _ = self.preserveFailedAudio(capture.url)
+                WipaLogger.shared.info("Dictation", "File dictation processing cancelled (audio backup preserved)")
+            } catch {
+                if Task.isCancelled {
+                    _ = self.preserveFailedAudio(capture.url)
+                    return
+                }
+                let preserved = self.preserveFailedAudio(capture.url)
+                WipaLogger.shared.error("Dictation", "Dictation error (saved backup \(preserved.lastPathComponent)): \(error.localizedDescription)")
+                self.errorMessage = "\(error.localizedDescription)\n\n(สำรองไฟล์เสียงไว้แล้วที่: \(preserved.path))"
+                self.showHUDTransient(.error(L10n.t("ประมวลผลไม่สำเร็จ — ดูรายละเอียด", "Processing failed — see details")))
             }
-
-            let rawSubmitCheck = commandMode
-                ? (cleanedText: outputRaw, shouldSubmit: false)
-                : extractVoiceSubmitIntent(from: outputRaw)
-            let finalPolished = store.applySnippets(to: store.applyDictionary(to: rawSubmitCheck.cleanedText)).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !finalPolished.isEmpty else {
-                let preserved = preserveFailedAudio(capture.url)
-                let msg = "ถอดเสียงได้ค่าว่าง (อัดไป \(String(format: "%.1f", capture.duration)) วินาที) — เก็บไฟล์เสียงสำรองไว้ให้แล้วที่ \(preserved.lastPathComponent) กรุณาตรวจไมโครโฟนหรือเปิดใช้ OpenThai 2.0 ASR Streaming"
-                WipaLogger.shared.error("Dictation", msg)
-                errorMessage = msg
-                showHUDTransient(.error(L10n.t("ถอดเสียงได้ค่าว่าง (เก็บไฟล์สำรองไว้แล้ว)", "Empty transcript (audio backup saved)")))
-                isBusy = false
-                return
-            }
-
-            try? FileManager.default.removeItem(at: capture.url)
-            let pasted = hotkeys.copyAndAutoPaste(
-                text: finalPolished,
-                autoPaste: store.settings.autoPasteEnabled,
-                preserveClipboard: store.settings.preserveClipboardOnAutoPaste,
-                pressEnterAfterPaste: rawSubmitCheck.shouldSubmit
-            )
-
-            let entry = DictationEntry(
-                rawText: rawText,
-                polishedText: finalPolished,
-                style: resolvedStyle,
-                language: store.settings.language,
-                durationSeconds: capture.duration,
-                pastedAutomatically: pasted,
-                providerUsed: providerUsed,
-                targetAppName: ctx.appName.isEmpty ? nil : ctx.appName,
-                isVoiceCommandEdit: commandMode,
-                polishLatencySeconds: Date().timeIntervalSince(filePolishStart)
-            )
-            store.dictations.insert(entry, at: 0)
-
-            let statusMsg: String
-            if commandMode {
-                statusMsg = pasted ? L10n.t("แก้ข้อความแทนที่แล้ว", "Replaced selected text") : L10n.t("คัดลอกข้อความที่แก้แล้ว", "Copied edited text")
-            } else if pasted && rawSubmitCheck.shouldSubmit {
-                statusMsg = L10n.t("พิมพ์และส่งข้อความแล้ว ↵", "Pasted & submitted ↵")
-            } else {
-                statusMsg = pasted ? L10n.t("พิมพ์ข้อความลงแอปแล้ว", "Pasted into app") : L10n.t("คัดลอกข้อความลงคลิปบอร์ดแล้ว", "Copied to clipboard")
-            }
-            WipaSoundService.shared.playSuccess()
-            WipaLogger.shared.info("Dictation", "File \(commandMode ? "voice-edit" : "dictation") complete (\(finalPolished.count) chars, provider=\(providerUsed.shortName), pasted=\(pasted))")
-            store.lastStatusBanner = statusMsg
-            showHUDTransient(.completed(statusMsg))
-        } catch {
-            let preserved = preserveFailedAudio(capture.url)
-            WipaLogger.shared.error("Dictation", "Dictation error (saved backup \(preserved.lastPathComponent)): \(error.localizedDescription)")
-            errorMessage = "\(error.localizedDescription)\n\n(สำรองไฟล์เสียงไว้แล้วที่: \(preserved.path))"
-            showHUDTransient(.error(L10n.t("ประมวลผลไม่สำเร็จ — ดูรายละเอียด", "Processing failed — see details")))
         }
-        isBusy = false
+        activeDictationProcessingTask = fileTask
+        await fileTask.value
     }
 
     private func preserveFailedAudio(_ url: URL) -> URL {
@@ -1121,7 +1190,9 @@ final class WipaCoordinator: ObservableObject {
         for (step, i) in targetIndices.enumerated() {
             if Task.isCancelled { break }
             let imgURL = store.slideURL(for: slides[i].imageFileName)
-            let result = await SlideOCRService.shared.extractText(from: imgURL, settings: store.settings)
+            let result = await AIUsageContext.$current.withValue(AIUsageContext(feature: .slideOCR, meetingID: meetingID)) {
+                await SlideOCRService.shared.extractText(from: imgURL, settings: store.settings)
+            }
             if Task.isCancelled { break }
             if !result.text.isEmpty || forceReprocess {
                 slides[i].ocrText = result.text
@@ -1229,53 +1300,57 @@ final class WipaCoordinator: ObservableObject {
                 let analysis: MeetingAnalysisResult
                 if canReuseLive {
                     let alignAudioURL = systemAudioURL ?? (meeting.audioSource == .systemOnly ? audioURL : nil)
-                    analysis = try await self.ai.finalizeFromLiveMeeting(
-                        liveSegments: meeting.transcript,
-                        liveDigests: meeting.liveDigests,
-                        slides: meeting.slides,
-                        systemAudioURL: alignAudioURL,
-                        title: meeting.title,
-                        template: template,
-                        highlightTimestamps: meeting.highlightTimestamps,
-                        settings: self.store.settings,
-                        dictionaryContext: self.store.dictionaryPromptContext(),
-                        onStatusUpdate: { [weak self] status in
-                            self?.processingStatusByMeeting[meetingID] = status
-                            self?.store.lastStatusBanner = status
-                        },
-                        onTranscriptReady: { [weak self] segments, fullText in
-                            guard let self,
-                                  let updatedIdx = self.store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
-                            self.store.meetings[updatedIdx].transcript = segments
-                            self.store.meetings[updatedIdx].fullTranscriptText = self.store.applyDictionary(to: fullText)
-                        }
-                    )
+                    analysis = try await AIUsageContext.$current.withValue(AIUsageContext(feature: .meetingSummary, meetingID: meetingID)) {
+                        try await self.ai.finalizeFromLiveMeeting(
+                            liveSegments: meeting.transcript,
+                            liveDigests: meeting.liveDigests,
+                            slides: meeting.slides,
+                            systemAudioURL: alignAudioURL,
+                            title: meeting.title,
+                            template: template,
+                            highlightTimestamps: meeting.highlightTimestamps,
+                            settings: self.store.settings,
+                            dictionaryContext: self.store.dictionaryPromptContext(),
+                            onStatusUpdate: { [weak self] status in
+                                self?.processingStatusByMeeting[meetingID] = status
+                                self?.store.lastStatusBanner = status
+                            },
+                            onTranscriptReady: { [weak self] segments, fullText in
+                                guard let self,
+                                      let updatedIdx = self.store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
+                                self.store.meetings[updatedIdx].transcript = segments
+                                self.store.meetings[updatedIdx].fullTranscriptText = self.store.applyDictionary(to: fullText)
+                            }
+                        )
+                    }
                 } else {
-                    analysis = try await self.ai.analyzeMeetingAudio(
-                        audioURL: audioURL,
-                        micTrackURL: resolvedMicURL,
-                        systemAudioURL: systemAudioURL,
-                        slides: meeting.slides,
-                        title: meeting.title,
-                        template: template,
-                        highlightTimestamps: meeting.highlightTimestamps,
-                        settings: self.store.settings,
-                        dictionaryContext: self.store.dictionaryPromptContext(),
-                        transcriptionMode: transcriptionMode,
-                        languageOverride: languageOverride,
-                        useVoiceIsolation: useVoiceIsolation,
-                        onStatusUpdate: { [weak self] status in
-                            self?.processingStatusByMeeting[meetingID] = status
-                            self?.store.lastStatusBanner = status
-                        },
-                        onTranscriptReady: { [weak self] segments, fullText in
-                            guard let self,
-                                  let updatedIdx = self.store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
-                            self.store.meetings[updatedIdx].transcript = segments
-                            self.store.meetings[updatedIdx].fullTranscriptText = self.store.applyDictionary(to: fullText)
-                            WipaLogger.shared.info("Meeting", "Saved intermediate transcript for \(meetingID): \(segments.count) segments, \(fullText.count) chars")
-                        }
-                    )
+                    analysis = try await AIUsageContext.$current.withValue(AIUsageContext(feature: .meetingSummary, meetingID: meetingID)) {
+                        try await self.ai.analyzeMeetingAudio(
+                            audioURL: audioURL,
+                            micTrackURL: resolvedMicURL,
+                            systemAudioURL: systemAudioURL,
+                            slides: meeting.slides,
+                            title: meeting.title,
+                            template: template,
+                            highlightTimestamps: meeting.highlightTimestamps,
+                            settings: self.store.settings,
+                            dictionaryContext: self.store.dictionaryPromptContext(),
+                            transcriptionMode: transcriptionMode,
+                            languageOverride: languageOverride,
+                            useVoiceIsolation: useVoiceIsolation,
+                            onStatusUpdate: { [weak self] status in
+                                self?.processingStatusByMeeting[meetingID] = status
+                                self?.store.lastStatusBanner = status
+                            },
+                            onTranscriptReady: { [weak self] segments, fullText in
+                                guard let self,
+                                      let updatedIdx = self.store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
+                                self.store.meetings[updatedIdx].transcript = segments
+                                self.store.meetings[updatedIdx].fullTranscriptText = self.store.applyDictionary(to: fullText)
+                                WipaLogger.shared.info("Meeting", "Saved intermediate transcript for \(meetingID): \(segments.count) segments, \(fullText.count) chars")
+                            }
+                        )
+                    }
                 }
                 if Task.isCancelled { return }
 
@@ -1350,11 +1425,13 @@ final class WipaCoordinator: ObservableObject {
         defer { translatingMeetingIDs.remove(meetingID) }
 
         do {
-            let translations = try await ai.translateTranscriptSegments(
-                segments,
-                targetLanguageCode: targetLanguageCode,
-                settings: store.settings
-            )
+            let translations = try await AIUsageContext.$current.withValue(AIUsageContext(feature: .meetingTranscriptTranslate, meetingID: meetingID)) {
+                try await ai.translateTranscriptSegments(
+                    segments,
+                    targetLanguageCode: targetLanguageCode,
+                    settings: store.settings
+                )
+            }
             guard let updatedIdx = store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
             var updatedSegments = store.meetings[updatedIdx].transcript
             for i in updatedSegments.indices where i < translations.count {
