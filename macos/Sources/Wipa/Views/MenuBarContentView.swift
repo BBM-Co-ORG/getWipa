@@ -11,6 +11,7 @@ struct MenuBarContentView: View {
     @ObservedObject var coordinator = WipaCoordinator.shared
     @ObservedObject var systemCapture = SystemMeetingCaptureService.shared
     @ObservedObject var toolbox = WipaToolboxService.shared
+    @ObservedObject var usageTracker = AIUsageTracker.shared
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
 
@@ -720,6 +721,8 @@ struct MenuBarContentView: View {
 
             footerPresetMenu
 
+            footerSpendPill
+
             Spacer()
 
             Button {
@@ -742,6 +745,56 @@ struct MenuBarContentView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
+    }
+
+    private var footerSpendPill: some View {
+        let monthSummary = usageTracker.summary(for: .thisMonth)
+        let spent = monthSummary.totalCostUSD
+        let budget = store.settings.monthlyBudgetUSD
+        let isOver = budget > 0 && spent >= budget
+        let isWarning = budget > 0 && spent >= budget * 0.8
+        let tint: Color = isOver
+            ? WipaTheme.statusRecording
+            : (isWarning ? WipaTheme.agentIcon : (spent > 0 ? WipaTheme.aiInk : WipaTheme.statusReady))
+        let labelText: String = {
+            if spent > 0 {
+                if budget > 0 {
+                    return "\(usageTracker.formatCurrency(spent))/\(usageTracker.formatCurrency(budget))"
+                }
+                return usageTracker.formatCurrency(spent)
+            }
+            if monthSummary.localCalls > 0 {
+                return L10n.t("Local ฟรี", "Local Free")
+            }
+            return usageTracker.formatCurrency(0)
+        }()
+
+        return Button {
+            store.openSettings(tab: .aiModels, aiSubTab: .usage)
+            openMainWindow()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: isOver ? "exclamationmark.triangle.fill" : "chart.bar.fill")
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text(labelText)
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(tint.opacity(0.11))
+            .overlay(
+                Capsule()
+                    .strokeBorder(tint.opacity(0.25), lineWidth: 0.7)
+            )
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t(
+            "ค่าใช้จ่าย AI เดือนนี้: \(usageTracker.formatCurrency(spent)) (\(monthSummary.totalCalls) ครั้ง) — คลิกเพื่อดูรายละเอียด",
+            "This month's AI spend: \(usageTracker.formatCurrency(spent)) (\(monthSummary.totalCalls) calls) — click for details"
+        ))
     }
 
     private var menuBarShortASRLabel: String {

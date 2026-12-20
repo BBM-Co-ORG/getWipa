@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub enum DictationStyle {
     AutoContext,
     AiPrompt,
+    PromptEnhancer,
     Natural,
     Formal,
     Casual,
@@ -222,6 +223,7 @@ mod tests {
     fn fast_local_polish_matches_swift_rules() {
         assert!(can_fast_local_polish("ลองแบบสั้น ๆ", DictationStyle::Natural));
         assert!(can_fast_local_polish("ทำเลย", DictationStyle::AiPrompt));
+        assert!(!can_fast_local_polish("ช่วยเขียน prompt สรุปข่าว", DictationStyle::PromptEnhancer));
         assert!(!can_fast_local_polish("เอ้ย ไม่ใช่ เปลี่ยนเป็นพรุ่งนี้", DictationStyle::Natural));
         assert!(!can_fast_local_polish("แค้นอยู่ speak ไทย", DictationStyle::Natural));
         assert!(!can_fast_local_polish("สวัสดีครับ", DictationStyle::Formal));

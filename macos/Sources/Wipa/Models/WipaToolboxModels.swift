@@ -25,9 +25,10 @@ enum WipaToolboxCategory: String, CaseIterable, Identifiable {
 }
 
 enum WipaToolboxToolID: String, CaseIterable, Identifiable, Codable {
-    // Voice & Dictation (4)
+    // Voice & Dictation (5)
     case quickDictate = "quick_dictate"
     case aiPromptDictate = "ai_prompt_dictate"
+    case promptEnhancerDictate = "prompt_enhancer_dictate"
     case voiceEdit = "voice_edit"
     case copyLastDictation = "copy_last_dictation"
 
@@ -76,7 +77,7 @@ enum WipaToolboxToolID: String, CaseIterable, Identifiable, Codable {
 
     var category: WipaToolboxCategory {
         switch self {
-        case .quickDictate, .aiPromptDictate, .voiceEdit, .copyLastDictation:
+        case .quickDictate, .aiPromptDictate, .promptEnhancerDictate, .voiceEdit, .copyLastDictation:
             return .voice
         case .recordMeeting, .recordSystemAudio, .recordVoiceMemo, .importAudio:
             return .meetings
@@ -95,6 +96,7 @@ enum WipaToolboxToolID: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .quickDictate: return L10n.t("พิมพ์เสียง", "Quick Dictate")
         case .aiPromptDictate: return L10n.t("พูดสั่ง AI", "AI Prompt")
+        case .promptEnhancerDictate: return L10n.t("ช่วยเขียน Prompt", "Prompt Enhancer")
         case .voiceEdit: return L10n.t("สั่งแก้ข้อความ", "Voice Edit")
         case .copyLastDictation: return L10n.t("คัดลอกล่าสุด", "Copy Last Text")
         case .recordMeeting: return L10n.t("อัดประชุม", "Record Meeting")
@@ -120,6 +122,8 @@ enum WipaToolboxToolID: String, CaseIterable, Identifiable, Codable {
             return L10n.t("พูดแล้วเกลาคำและวางลงแอปที่เปิดอยู่ทันที", "Speak to polish and paste into the active app")
         case .aiPromptDictate:
             return L10n.t("พูดสั่ง ChatGPT / Claude / Cursor แบบจัดโครงสร้าง Prompt", "Dictate structured prompts for AI chats and agents")
+        case .promptEnhancerDictate:
+            return L10n.t("พูดไอเดียคร่าวๆ แล้วให้ AI ขยายและปรับปรุงเป็น Prompt พร้อมใช้", "Speak a rough idea and expand it into an optimized AI prompt")
         case .voiceEdit:
             return L10n.t("อ่านข้อความที่คลุมอยู่แล้วพูดสั่งแก้ แปล หรือย่อทันที", "Edit, rewrite, or translate selected text by voice")
         case .copyLastDictation:
@@ -159,6 +163,7 @@ enum WipaToolboxToolID: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .quickDictate: return "waveform.and.mic"
         case .aiPromptDictate: return "sparkles"
+        case .promptEnhancerDictate: return "wand.and.sparkles"
         case .voiceEdit: return "wand.and.stars"
         case .copyLastDictation: return "doc.on.clipboard"
         case .recordMeeting: return "waveform.badge.plus"
@@ -184,6 +189,8 @@ enum WipaToolboxToolID: String, CaseIterable, Identifiable, Codable {
             return [Color(nsColor: NSColor(hex: 0x06B6D4)), Color(nsColor: NSColor(hex: 0x2563EB))]
         case .aiPromptDictate:
             return [Color(nsColor: NSColor(hex: 0x8B5CF6)), Color(nsColor: NSColor(hex: 0x4F46E5))]
+        case .promptEnhancerDictate:
+            return [Color(nsColor: NSColor(hex: 0xEC4899)), Color(nsColor: NSColor(hex: 0x8B5CF6))]
         case .voiceEdit:
             return [Color(nsColor: NSColor(hex: 0xA855F7)), Color(nsColor: NSColor(hex: 0xEC4899))]
         case .copyLastDictation:
@@ -223,6 +230,7 @@ enum WipaToolboxToolID: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .quickDictate: return "dictate voice speech type พิมพ์เสียง พูด พิมพ์"
         case .aiPromptDictate: return "ai prompt chatgpt claude cursor antigravity agent สั่ง ai พูดสั่ง"
+        case .promptEnhancerDictate: return "prompt enhancer optimizer improve expand rewrite ปรับปรุง ขยาย ช่วยเขียน prompt"
         case .voiceEdit: return "edit selection rewrite command สั่งแก้ข้อความ แก้คำ คลุมข้อความ"
         case .copyLastDictation: return "copy clipboard last dictation คัดลอก ล่าสุด"
         case .recordMeeting: return "record meeting zoom meet teams mic system อัดประชุม บันทึกเสียง ประชุม"

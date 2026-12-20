@@ -96,7 +96,7 @@ private final class SystemAudioWriterOutput: NSObject, SCStreamOutput {
             }
         }
         let rms = sqrt(sum / Float(max(floatCount, 1)))
-        return max(0.06, min(1.0, rms * 8.0))
+        return min(1.0, rms * 8.0)
     }
 
     /// Extracts Float32 PCM samples from ScreenCaptureKit's CMSampleBuffer (handles both interleaved & non-interleaved AudioBufferList) and downsamples to 16kHz mono.
@@ -215,6 +215,8 @@ final class SystemMeetingCaptureService: ObservableObject {
     @Published var isPaused: Bool = false
     @Published var elapsedTime: TimeInterval = 0
     @Published var audioLevel: Float = 0.08
+    /// Unclamped 0...1 system audio level for accurate silence detection (decays to 0.0 when silent or idle).
+    private(set) var rawAudioLevel: Float = 0.0
     @Published var waveformSamples: [Float] = Array(repeating: 0.08, count: 36)
     @Published var highlightTimestamps: [TimeInterval] = []
     @Published var capturedSlides: [MeetingSlideSnapshot] = []
@@ -241,6 +243,8 @@ final class SystemMeetingCaptureService: ObservableObject {
     private var liveOCRQueue: [UUID] = []
     private var liveOCRTask: Task<Void, Never>?
     private var latestLevel: Float = 0.08
+    private var latestRawLevel: Float = 0.0
+    private var lastAudioBufferAt: Date? = nil
     private let audioQueue = DispatchQueue(label: "com.wipa.system-audio", qos: .userInitiated)
 
     private init() {}
@@ -297,7 +301,9 @@ final class SystemMeetingCaptureService: ObservableObject {
         let writer = try SystemAudioWriterOutput(outputURL: outputURL)
         writer.onAudioLevel = { [weak self] level in
             Task { @MainActor in
-                self?.latestLevel = level
+                self?.latestRawLevel = level
+                self?.latestLevel = max(0.06, level)
+                self?.lastAudioBufferAt = Date()
             }
         }
         writer.onPCMMono16k = { [weak self] samples in
@@ -318,7 +324,10 @@ final class SystemMeetingCaptureService: ObservableObject {
         self.captureStartedAt = Date()
         self.elapsedTime = 0
         self.audioLevel = 0.08
+        self.rawAudioLevel = 0.0
         self.latestLevel = 0.08
+        self.latestRawLevel = 0.0
+        self.lastAudioBufferAt = nil
         self.waveformSamples = Array(repeating: 0.08, count: 36)
         self.highlightTimestamps = []
         self.capturedSlides = []
@@ -366,10 +375,17 @@ final class SystemMeetingCaptureService: ObservableObject {
             Task { @MainActor in
                 guard let self, self.isCapturingSystemAudio, !self.isPaused else { return }
                 self.elapsedTime = self.currentElapsedTime()
-                self.audioLevel = self.latestLevel
+                let isAudioBufferStale: Bool = {
+                    guard let last = self.lastAudioBufferAt else { return true }
+                    return Date().timeIntervalSince(last) > 0.5
+                }()
+                let effectiveRaw: Float = isAudioBufferStale ? 0.0 : self.latestRawLevel
+                let effectiveVisual: Float = isAudioBufferStale ? 0.06 : self.latestLevel
+                self.rawAudioLevel = effectiveRaw
+                self.audioLevel = effectiveVisual
                 var updated = self.waveformSamples
                 if updated.count >= 36 { updated.removeFirst() }
-                updated.append(self.latestLevel)
+                updated.append(effectiveVisual)
                 self.waveformSamples = updated
             }
         }
@@ -420,6 +436,10 @@ final class SystemMeetingCaptureService: ObservableObject {
         isCapturingSystemAudio = false
         isPaused = false
         audioLevel = 0.08
+        rawAudioLevel = 0.0
+        latestLevel = 0.08
+        latestRawLevel = 0.0
+        lastAudioBufferAt = nil
     }
 
     // MARK: - Slide / Screen Snapshot Capture

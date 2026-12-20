@@ -30,6 +30,7 @@ final class FloatingMeetingBarController: ObservableObject {
     @Published var verticalTranscriptOnRight: Bool = true
     @Published var isConfirmingCancel: Bool = false
     @Published var isShowingSilenceGuard: Bool = false
+    @Published var silenceGuardCountdownSeconds: Int? = nil
     @Published var isMeetingPaused: Bool = false
     @Published var highlightCount: Int = 0
 
@@ -38,6 +39,7 @@ final class FloatingMeetingBarController: ObservableObject {
     private weak var hiddenMainWindow: NSWindow?
     private var panelStateCancellable: AnyCancellable?
     private var coordinatorStateCancellable: AnyCancellable?
+    private var silenceGuardCountdownCancellable: AnyCancellable?
     private var windowObservers: [NSObjectProtocol] = []
     private var moveObserver: NSObjectProtocol?
     private var hasPositionedOnce = false
@@ -82,6 +84,13 @@ final class FloatingMeetingBarController: ObservableObject {
                 captionExpanded: expanded
             )
         }
+
+        silenceGuardCountdownCancellable = WipaCoordinator.shared.$silenceGuardCountdownSeconds
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] countdown in
+                self?.silenceGuardCountdownSeconds = countdown
+            }
 
         coordinatorStateCancellable = Publishers.CombineLatest4(
             SystemMeetingCaptureService.shared.$isPaused,
@@ -600,6 +609,21 @@ struct FloatingMeetingBarView: View {
 
     private var silenceGuardBanner: some View {
         let mins = max(1, WipaCoordinator.shared.continuousSilenceSeconds / 60)
+        let countdown = barController.silenceGuardCountdownSeconds
+        let isCountingDown = (countdown ?? 0) > 0
+        let countdownDisplay = max(0, countdown ?? 0)
+
+        let subtitleText: String = isCountingDown
+            ? L10n.t(
+                "จะหยุดบันทึกอัตโนมัติใน \(countdownDisplay) วินาที หากไม่กดอะไร",
+                "Auto-stopping recording in \(countdownDisplay)s if no response"
+            )
+            : L10n.t("ประชุมจบแล้วหรือยัง? หยุดอัดและสรุปเลยไหม", "Meeting ended? Stop and summarize now?")
+
+        let stopLabel: String = isCountingDown
+            ? L10n.t("หยุด & สรุป (\(countdownDisplay)s)", "Stop & Summarize (\(countdownDisplay)s)")
+            : L10n.t("หยุด & สรุปเลย", "Stop & Summarize")
+
         let resumeButton = Button {
             WipaCoordinator.shared.snoozeSilenceGuard()
         } label: {
@@ -621,21 +645,22 @@ struct FloatingMeetingBarView: View {
                 )
             }
         } label: {
-            Text(L10n.t("หยุด & สรุปเลย", "Stop & Summarize"))
+            Text(stopLabel)
                 .font(.system(size: 11, weight: .semibold))
+                .monospacedDigit()
                 .foregroundStyle(.white)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 5.5)
-                .background(Color(nsColor: NSColor(hex: 0xF59E0B)))
+                .background(Color(nsColor: NSColor(hex: isCountingDown ? 0xEA580C : 0xF59E0B)))
                 .clipShape(Capsule())
         }
         .buttonStyle(.plain)
 
-        return Group {
+        return VStack(spacing: 8) {
             if barController.orientation == .vertical {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
-                        Image(systemName: "waveform.slash")
+                        Image(systemName: isCountingDown ? "timer" : "waveform.slash")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(Color(nsColor: NSColor(hex: 0xFBBF24)))
                             .frame(width: 26, height: 26)
@@ -645,9 +670,10 @@ struct FloatingMeetingBarView: View {
                             Text(L10n.t("เงียบต่อเนื่องมา \(mins) นาทีแล้ว", "Silent for \(mins) min"))
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(Color(nsColor: NSColor(hex: 0xFEF3C7)))
-                            Text(L10n.t("ประชุมจบแล้วหรือยัง? หยุดอัดและสรุปเลยไหม", "Meeting ended? Stop and summarize now?"))
+                            Text(subtitleText)
                                 .font(.system(size: 11))
-                                .foregroundStyle(Color(nsColor: NSColor(hex: 0xCBD5E1)))
+                                .monospacedDigit()
+                                .foregroundStyle(Color(nsColor: NSColor(hex: isCountingDown ? 0xFDE68A : 0xCBD5E1)))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -659,7 +685,7 @@ struct FloatingMeetingBarView: View {
                 }
             } else {
                 HStack(spacing: 10) {
-                    Image(systemName: "waveform.slash")
+                    Image(systemName: isCountingDown ? "timer" : "waveform.slash")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color(nsColor: NSColor(hex: 0xFBBF24)))
                         .frame(width: 26, height: 26)
@@ -670,15 +696,31 @@ struct FloatingMeetingBarView: View {
                         Text(L10n.t("เงียบต่อเนื่องมา \(mins) นาทีแล้ว", "Silent for \(mins) min"))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Color(nsColor: NSColor(hex: 0xFEF3C7)))
-                        Text(L10n.t("ประชุมจบแล้วหรือยัง? หยุดอัดและสรุปเลยไหม", "Meeting ended? Stop and summarize now?"))
+                        Text(subtitleText)
                             .font(.system(size: 11))
-                            .foregroundStyle(Color(nsColor: NSColor(hex: 0xCBD5E1)))
+                            .monospacedDigit()
+                            .foregroundStyle(Color(nsColor: NSColor(hex: isCountingDown ? 0xFDE68A : 0xCBD5E1)))
                     }
 
                     Spacer(minLength: 4)
                     resumeButton
                     stopButton
                 }
+            }
+
+            if isCountingDown {
+                GeometryReader { geo in
+                    let fraction = max(0, min(1, CGFloat(countdownDisplay) / CGFloat(SilenceGuardState.autoStopCountdownDuration)))
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.10))
+                        Capsule()
+                            .fill(Color(nsColor: NSColor(hex: 0xF59E0B)))
+                            .frame(width: geo.size.width * fraction)
+                            .animation(.linear(duration: 0.95), value: countdownDisplay)
+                    }
+                }
+                .frame(height: 3)
             }
         }
         .padding(.horizontal, 12)
@@ -689,7 +731,7 @@ struct FloatingMeetingBarView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color(nsColor: NSColor(hex: 0xF59E0B, alpha: 0.45)), lineWidth: 1.0)
+                .strokeBorder(Color(nsColor: NSColor(hex: isCountingDown ? 0xEA580C : 0xF59E0B, alpha: 0.5)), lineWidth: 1.0)
         )
     }
 

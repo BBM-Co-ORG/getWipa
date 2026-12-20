@@ -63,9 +63,10 @@ This document is the canonical technical architecture reference for **Wipa** acr
   * `api_metered` — Cloud APIs billed per token / audio minute (Gemini, Claude API, OpenAI, OpenAI/Anthropic-Compatible remote endpoints).
   * `local_free` — Offline / localhost models (`$0` cost + calculates **Estimated Savings** vs cloud baseline: Ollama/OpenThai, Local Whisper, Apple Speech, Apple Vision).
   * `cli_subscription` — Subscription CLIs (`agy`, `claude`, `codex`, `thClaws`) tracked for call count, latency, and estimated tokens with `$0` extra API bill.
-* **UI Surfaces:**
-  * `Settings → AI & Models → 4. Usage & Cost` (`SettingsUsageCostTab.swift`) — KPI summary, Soft Monthly Budget Guard, Provider/Model & Feature breakdowns, Recent Activity, CSV export.
-  * `MeetingDetailView.swift` — Per-meeting cost & token badge in the meeting header.
+* **UI Surfaces (see [`docs/COST_CONTROL.md`](COST_CONTROL.md) for the complete Cost Control specification):**
+  * `Settings → AI & Models → 4. Usage & Cost` (`SettingsUsageCostTab.swift`) — KPI summary, Hard Monthly Budget Cap + Auto-Fallback to Local, currency-aware budget input, custom `USD → THB` rate, Provider/Model & Feature breakdowns, Recent Activity, CSV export.
+  * `MenuBarContentView.swift` (Toolbox) & `MainWindowView.swift` (Sidebar + proactive 80%/100% alert banner) — Monthly spend & budget progress outside Settings.
+  * `DictationView.swift`, `MeetingListSidebarView.swift`, `MeetingDetailView.swift`, & `MeetingTranscriptView.swift` — Per-item cost badges and pre-flight cost estimates on Summarize/Translate menus.
 
 ---
 

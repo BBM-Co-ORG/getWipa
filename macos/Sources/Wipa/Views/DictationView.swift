@@ -9,6 +9,7 @@ struct DictationView: View {
     @ObservedObject var localCLI = LocalCLIService.shared
     @ObservedObject var coordinator = WipaCoordinator.shared
     @ObservedObject var hotkeys = HotkeyAndPasteService.shared
+    @ObservedObject var usageTracker = AIUsageTracker.shared
 
     @State private var expandedRawIDs: Set<UUID> = []
 
@@ -322,6 +323,25 @@ struct DictationView: View {
                     Text(latency < 0.2 ? "⚡ \(String(format: "%.2f", latency)) \(unit)" : "\(String(format: "%.1f", latency)) \(unit)")
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(latency < 0.5 ? WipaTheme.statusReady : WipaTheme.textTertiary)
+                }
+                if let costUSD = item.estimatedCostUSD {
+                    let isPaid = costUSD > 0
+                    let isCLI = [.claudeCLI, .codexCLI, .agyCLI, .thClawsCLI].contains(item.providerUsed)
+                    let costText: String = {
+                        if isPaid {
+                            if let tok = item.totalTokens, tok > 0 {
+                                return "\(usageTracker.formatCurrency(costUSD)) · \(AIUsageTracker.formatTokenCount(tok))"
+                            }
+                            return usageTracker.formatCurrency(costUSD)
+                        }
+                        return isCLI ? L10n.t("แพ็กเกจ CLI", "CLI Plan") : L10n.t("Local ฟรี", "Local Free")
+                    }()
+                    WipaPillBadge(
+                        text: costText,
+                        icon: isPaid ? "dollarsign.circle" : "leaf.fill",
+                        ink: isPaid ? WipaTheme.aiInk : WipaTheme.statusReady,
+                        tint: isPaid ? WipaTheme.aiSoft : WipaTheme.statusReadySoft
+                    )
                 }
                 Spacer()
                 Text(item.createdAt, style: .time)

@@ -91,6 +91,7 @@ final class WipaCoreTests: XCTestCase {
         let ai = AIService.shared
         XCTAssertTrue(ai.canFastLocalPolish(rawText: "ลองแบบสั้น ๆ", style: .natural))
         XCTAssertTrue(ai.canFastLocalPolish(rawText: "ทำเลย", style: .aiPrompt))
+        XCTAssertFalse(ai.canFastLocalPolish(rawText: "ช่วยเขียน prompt สรุปข่าว", style: .promptEnhancer))
         XCTAssertFalse(ai.canFastLocalPolish(rawText: "เอ้ย ไม่ใช่ เปลี่ยนเป็นพรุ่งนี้", style: .natural))
         XCTAssertFalse(ai.canFastLocalPolish(rawText: "แค้นอยู่ speak ไทย", style: .natural))
         XCTAssertFalse(ai.canFastLocalPolish(rawText: "สวัสดีครับ", style: .formal))
@@ -99,6 +100,7 @@ final class WipaCoreTests: XCTestCase {
 
     func testPhoneticRepairPromptAndLocalWhisperASREngine() throws {
         XCTAssertTrue(DictationStyle.natural.promptInstruction.contains("phonetic mishearings"))
+        XCTAssertTrue(DictationStyle.promptEnhancer.promptInstruction.contains("Prompt Enhancer"))
         let encoded = try JSONEncoder().encode(ASREngine.localWhisper)
         let decoded = try JSONDecoder().decode(ASREngine.self, from: encoded)
         XCTAssertEqual(decoded, .localWhisper)
@@ -464,5 +466,424 @@ final class WipaCoreTests: XCTestCase {
             violations.isEmpty,
             "Architecture guardrail violations found:\n" + violations.joined(separator: "\n")
         )
+    }
+
+    // MARK: - Silence Guard Countdown & Auto-Stop
+
+    func testSilenceGuardAutoStopSettingDefaultsAndRoundTrip() throws {
+        let defaults = AppSettings()
+        XCTAssertTrue(defaults.enableSilenceGuard)
+        XCTAssertEqual(defaults.silenceGuardMinutes, 5)
+        XCTAssertTrue(defaults.silenceGuardAutoStop)
+        XCTAssertEqual(defaults.maxRecordingHours, 4)
+        XCTAssertTrue(defaults.skipAutoSummarizeOnUnattendedStop)
+        XCTAssertTrue(defaults.enforceMonthlyBudgetCap)
+
+        // Legacy JSON without new safety keys must decode to safe defaults
+        let legacyJSON = Data(#"{"enableSilenceGuard":true,"silenceGuardMinutes":3}"#.utf8)
+        let decodedLegacy = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
+        XCTAssertTrue(decodedLegacy.enableSilenceGuard)
+        XCTAssertEqual(decodedLegacy.silenceGuardMinutes, 3)
+        XCTAssertTrue(decodedLegacy.silenceGuardAutoStop)
+        XCTAssertEqual(decodedLegacy.maxRecordingHours, 4)
+        XCTAssertTrue(decodedLegacy.skipAutoSummarizeOnUnattendedStop)
+        XCTAssertTrue(decodedLegacy.enforceMonthlyBudgetCap)
+
+        // Round-trip when explicitly toggled off
+        var custom = AppSettings()
+        custom.silenceGuardAutoStop = false
+        custom.maxRecordingHours = 2
+        custom.enforceMonthlyBudgetCap = false
+        let encoded = try JSONEncoder().encode(custom)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: encoded)
+        XCTAssertFalse(decoded.silenceGuardAutoStop)
+        XCTAssertEqual(decoded.maxRecordingHours, 2)
+        XCTAssertFalse(decoded.enforceMonthlyBudgetCap)
+    }
+
+    func testSilenceGuardPromptOnlyWithoutAutoStop() {
+        var state = SilenceGuardState()
+
+        // 59s silent -> no prompt yet (1 min threshold = 60s)
+        for _ in 1...59 {
+            let action = state.tick(audioLevel: 0.0, enabled: true, thresholdMinutes: 1, autoStopEnabled: false)
+            XCTAssertEqual(action, .none)
+            XCTAssertFalse(state.isShowingPrompt)
+            XCTAssertNil(state.countdownSeconds)
+        }
+
+        // 60s silent -> shows prompt, no countdown
+        let promptAction = state.tick(audioLevel: 0.0, enabled: true, thresholdMinutes: 1, autoStopEnabled: false)
+        XCTAssertEqual(promptAction, .showPrompt)
+        XCTAssertTrue(state.isShowingPrompt)
+        XCTAssertNil(state.countdownSeconds)
+
+        // Additional silence does NOT auto-stop when autoStopEnabled is false
+        for _ in 1...20 {
+            let action = state.tick(audioLevel: 0.0, enabled: true, thresholdMinutes: 1, autoStopEnabled: false)
+            XCTAssertEqual(action, .none)
+            XCTAssertTrue(state.isShowingPrompt)
+            XCTAssertNil(state.countdownSeconds)
+        }
+    }
+
+    func testSilenceGuardTenSecondCountdownAndAutoStop() {
+        var state = SilenceGuardState()
+
+        for _ in 1...59 {
+            _ = state.tick(audioLevel: 0.01, enabled: true, thresholdMinutes: 1, autoStopEnabled: true)
+        }
+
+        // 60s -> prompt appears with 10s countdown
+        let showAction = state.tick(audioLevel: 0.01, enabled: true, thresholdMinutes: 1, autoStopEnabled: true)
+        XCTAssertEqual(showAction, .showPrompt)
+        XCTAssertTrue(state.isShowingPrompt)
+        XCTAssertEqual(state.countdownSeconds, 10)
+
+        // Next 9 ticks count down 9 -> 1 without stopping
+        for expectedRemaining in stride(from: 9, through: 1, by: -1) {
+            let action = state.tick(audioLevel: 0.01, enabled: true, thresholdMinutes: 1, autoStopEnabled: true)
+            XCTAssertEqual(action, .none)
+            XCTAssertEqual(state.countdownSeconds, expectedRemaining)
+        }
+
+        // 10th tick after prompt -> triggers auto-stop
+        let stopAction = state.tick(audioLevel: 0.01, enabled: true, thresholdMinutes: 1, autoStopEnabled: true)
+        XCTAssertEqual(stopAction, .autoStop)
+        XCTAssertEqual(state.countdownSeconds, 0)
+    }
+
+    func testSilenceGuardCountdownCancelsWhenSoundReturns() {
+        var state = SilenceGuardState()
+
+        for _ in 1...60 {
+            _ = state.tick(audioLevel: 0.0, enabled: true, thresholdMinutes: 1, autoStopEnabled: true)
+        }
+        XCTAssertTrue(state.isShowingPrompt)
+        XCTAssertEqual(state.countdownSeconds, 10)
+
+        // Tick 4 seconds into countdown -> 6s left
+        for _ in 1...4 {
+            _ = state.tick(audioLevel: 0.0, enabled: true, thresholdMinutes: 1, autoStopEnabled: true)
+        }
+        XCTAssertEqual(state.countdownSeconds, 6)
+
+        // Sound resumes above threshold -> cancels prompt & countdown
+        let resumeAction = state.tick(audioLevel: 0.15, enabled: true, thresholdMinutes: 1, autoStopEnabled: true)
+        XCTAssertEqual(resumeAction, .none)
+        XCTAssertFalse(state.isShowingPrompt)
+        XCTAssertNil(state.countdownSeconds)
+        XCTAssertEqual(state.continuousSilenceSeconds, 0)
+    }
+
+    // MARK: - Transcript Range Re-Transcribe Helpers
+
+    func testTranscriptRangeTimestampParsingAndFormatting() {
+        XCTAssertEqual(TranscriptRangeHelper.parseTimestamp("03:14"), 194)
+        XCTAssertEqual(TranscriptRangeHelper.parseTimestamp("152:06"), 9126)
+        XCTAssertEqual(TranscriptRangeHelper.parseTimestamp("1:02:05"), 3725)
+        XCTAssertEqual(TranscriptRangeHelper.parseTimestamp("45"), 45)
+        XCTAssertNil(TranscriptRangeHelper.parseTimestamp(""))
+        XCTAssertNil(TranscriptRangeHelper.parseTimestamp("03:75"))
+        XCTAssertNil(TranscriptRangeHelper.parseTimestamp("abc"))
+
+        XCTAssertEqual(TranscriptRangeHelper.formatTimestamp(194), "03:14")
+        XCTAssertEqual(TranscriptRangeHelper.formatTimestamp(9126), "152:06")
+    }
+
+    func testTranscriptRangeSingleSegmentReplacementPreservesMetadata() {
+        let seg1 = TranscriptSegment(speaker: "Participant", timestamp: "02:54", text: "first", startTime: 174, endTime: 179)
+        let seg2 = TranscriptSegment(speaker: "Participant", timestamp: "03:14", text: "GPT-6 Astra", isHighlighted: true, translatedText: "old translation", startTime: 194, endTime: 204, sourceTrack: "system")
+        let seg3 = TranscriptSegment(speaker: "Participant", timestamp: "03:24", text: "third", startTime: 204, endTime: 215)
+
+        let updated = TranscriptRangeHelper.replacingRange(
+            in: [seg1, seg2, seg3],
+            targetSegmentID: seg2.id,
+            startTime: 194,
+            endTime: 204,
+            replacementText: "GPT-4o Astrid",
+            diarizedSegments: nil
+        )
+
+        XCTAssertEqual(updated.count, 3)
+        XCTAssertEqual(updated[1].id, seg2.id)
+        XCTAssertEqual(updated[1].speaker, "Participant")
+        XCTAssertEqual(updated[1].text, "GPT-4o Astrid")
+        XCTAssertTrue(updated[1].isHighlighted)
+        XCTAssertNil(updated[1].translatedText)
+        XCTAssertEqual(updated[1].sourceTrack, "system")
+    }
+
+    func testTranscriptRangeMultiSegmentReplacementAndOrdering() {
+        let seg1 = TranscriptSegment(speaker: "Alice", timestamp: "00:00", text: "intro", startTime: 0, endTime: 60)
+        let seg2 = TranscriptSegment(speaker: "Bob", timestamp: "01:00", text: "garbled 1", startTime: 60, endTime: 90)
+        let seg3 = TranscriptSegment(speaker: "Bob", timestamp: "01:30", text: "garbled 2", isHighlighted: true, startTime: 90, endTime: 120)
+        let seg4 = TranscriptSegment(speaker: "Alice", timestamp: "02:05", text: "outro", startTime: 125, endTime: 150)
+
+        let updated = TranscriptRangeHelper.replacingRange(
+            in: [seg1, seg2, seg3, seg4],
+            targetSegmentID: nil,
+            startTime: 60,
+            endTime: 120,
+            replacementText: "clean replacement for minute 1 to 2",
+            diarizedSegments: nil
+        )
+
+        XCTAssertEqual(updated.count, 3)
+        XCTAssertEqual(updated[0].text, "intro")
+        XCTAssertEqual(updated[1].speaker, "Bob")
+        XCTAssertEqual(updated[1].timestamp, "01:00")
+        XCTAssertEqual(updated[1].text, "clean replacement for minute 1 to 2")
+        XCTAssertTrue(updated[1].isHighlighted)
+        XCTAssertEqual(updated[2].text, "outro")
+    }
+
+    func testTranscriptRangeRemovingSegmentsAndContiguousRuns() {
+        let s1 = TranscriptSegment(speaker: "A", timestamp: "00:00", text: "keep 1", startTime: 0, endTime: 10)
+        let s2 = TranscriptSegment(speaker: "A", timestamp: "00:10", text: "so", startTime: 10, endTime: 20)
+        let s3 = TranscriptSegment(speaker: "A", timestamp: "00:20", text: "so", startTime: 20, endTime: 30)
+        let s4 = TranscriptSegment(speaker: "A", timestamp: "00:30", text: "keep 2", startTime: 30, endTime: 40)
+        let s5 = TranscriptSegment(speaker: "A", timestamp: "00:40", text: "so", startTime: 40, endTime: 50)
+        let all = [s1, s2, s3, s4, s5]
+
+        let selected: Set<UUID> = [s2.id, s3.id, s5.id]
+        let runs = TranscriptRangeHelper.contiguousRuns(for: selected, in: all)
+        XCTAssertEqual(runs.count, 2)
+        XCTAssertEqual(runs[0].map(\.id), [s2.id, s3.id])
+        XCTAssertEqual(runs[1].map(\.id), [s5.id])
+
+        let remaining = TranscriptRangeHelper.removingSegments(in: all, ids: selected)
+        XCTAssertEqual(remaining.map(\.id), [s1.id, s4.id])
+
+        // Shift+Click expand and shrink around fixed anchor
+        var sel: Set<UUID> = []
+        var anchor: UUID? = nil
+        var base: Set<UUID> = []
+
+        // Click s2 -> selects [s2], anchor = s2
+        TranscriptRangeHelper.applySelection(clickedID: s2.id, isShiftPressed: false, in: all, selectedIDs: &sel, anchorID: &anchor, baseSelection: &base)
+        XCTAssertEqual(sel, [s2.id])
+        XCTAssertEqual(anchor, s2.id)
+
+        // Shift+Click s5 -> expands to [s2, s3, s4, s5], anchor stays s2
+        TranscriptRangeHelper.applySelection(clickedID: s5.id, isShiftPressed: true, in: all, selectedIDs: &sel, anchorID: &anchor, baseSelection: &base)
+        XCTAssertEqual(sel, [s2.id, s3.id, s4.id, s5.id])
+        XCTAssertEqual(anchor, s2.id)
+
+        // Shift+Click s3 -> shrinks back to [s2, s3]!
+        TranscriptRangeHelper.applySelection(clickedID: s3.id, isShiftPressed: true, in: all, selectedIDs: &sel, anchorID: &anchor, baseSelection: &base)
+        XCTAssertEqual(sel, [s2.id, s3.id])
+    }
+
+    // MARK: - Cost-Safety Guardrails (Hallucination Loop, Max Duration, Hard Budget Cap)
+
+    func testSilenceHallucinationLoopTriggersAutoStopEvenWithBackgroundHum() {
+        XCTAssertTrue(SilenceGuardState.isLikelySilenceHallucination("so"))
+        XCTAssertTrue(SilenceGuardState.isLikelySilenceHallucination("... ... ..."))
+        XCTAssertTrue(SilenceGuardState.isLikelySilenceHallucination("Thank you."))
+        XCTAssertTrue(SilenceGuardState.isLikelySilenceHallucination("このように、私は、私のお気に入りのために、私は、私のお気に入りのために、私は、私のお気に入りのために"))
+        XCTAssertFalse(SilenceGuardState.isLikelySilenceHallucination("We should ship the new onboarding flow next Tuesday."))
+
+        var state = SilenceGuardState()
+        for _ in 1...SilenceGuardState.hallucinationTriggerCount {
+            state.recordLiveSegment(text: "so")
+        }
+
+        // Even with faint hum (audioLevel 0.08 >= 0.03), hallucination loop triggers prompt & 10s countdown
+        let promptAction = state.tick(audioLevel: 0.08, enabled: true, thresholdMinutes: 5, autoStopEnabled: true)
+        XCTAssertEqual(promptAction, .showPrompt)
+        XCTAssertEqual(state.countdownSeconds, 10)
+
+        for _ in 1...9 {
+            XCTAssertEqual(state.tick(audioLevel: 0.08, enabled: true, thresholdMinutes: 5, autoStopEnabled: true), .none)
+        }
+        XCTAssertEqual(state.tick(audioLevel: 0.08, enabled: true, thresholdMinutes: 5, autoStopEnabled: true), .autoStop)
+    }
+
+    func testMaxRecordingDurationSafetyCapTriggersStop() {
+        var state = SilenceGuardState()
+        // Under 4h cap -> no stop
+        XCTAssertEqual(
+            state.tick(audioLevel: 0.5, enabled: true, thresholdMinutes: 5, autoStopEnabled: true, elapsedSeconds: 3 * 3600, maxRecordingHours: 4),
+            .none
+        )
+        // At 4h cap -> triggers maxDurationStop even while audio is present
+        XCTAssertEqual(
+            state.tick(audioLevel: 0.5, enabled: true, thresholdMinutes: 5, autoStopEnabled: true, elapsedSeconds: 4 * 3600, maxRecordingHours: 4),
+            .maxDurationStop
+        )
+    }
+
+    func testHardMonthlyBudgetCapEnforcement() {
+        XCTAssertFalse(AIService.isMonthlyBudgetExceeded(spentUSD: 10.0, budgetUSD: 0.0, enforce: true))
+        XCTAssertFalse(AIService.isMonthlyBudgetExceeded(spentUSD: 4.99, budgetUSD: 5.0, enforce: true))
+        XCTAssertTrue(AIService.isMonthlyBudgetExceeded(spentUSD: 5.0, budgetUSD: 5.0, enforce: true))
+        XCTAssertTrue(AIService.isMonthlyBudgetExceeded(spentUSD: 7.25, budgetUSD: 5.0, enforce: true))
+        XCTAssertFalse(AIService.isMonthlyBudgetExceeded(spentUSD: 7.25, budgetUSD: 5.0, enforce: false))
+    }
+
+    func testRemoteOpenThaiPricingIsMeteredWhileLocalRemainsFree() {
+        let catalog = PricingCatalog.fallback
+        let remoteLLM = catalog.calculateCostAndSavings(
+            provider: "openthai",
+            model: "typhoon-v2.5-30b-a3b-instruct",
+            billingMode: .apiMetered,
+            inputTokens: 1_000_000,
+            outputTokens: 500_000,
+            cachedInputTokens: 0,
+            audioSeconds: 0,
+            imageCount: 0
+        )
+        XCTAssertEqual(remoteLLM.costUSD, 1.50, accuracy: 0.0001)
+        XCTAssertEqual(remoteLLM.savingsUSD, 0.0, accuracy: 0.0001)
+
+        let remoteOCR = catalog.calculateCostAndSavings(
+            provider: "openthai_ocr",
+            model: "typhoon-ocr-preview",
+            billingMode: .apiMetered,
+            inputTokens: 0,
+            outputTokens: 0,
+            cachedInputTokens: 0,
+            audioSeconds: 0,
+            imageCount: 2
+        )
+        XCTAssertEqual(remoteOCR.costUSD, 0.003, accuracy: 0.0001)
+
+        let localLLM = catalog.calculateCostAndSavings(
+            provider: "openthai",
+            model: "openthai2.0",
+            billingMode: .localFree,
+            inputTokens: 1_000_000,
+            outputTokens: 500_000,
+            cachedInputTokens: 0,
+            audioSeconds: 0,
+            imageCount: 0
+        )
+        XCTAssertEqual(localLLM.costUSD, 0.0, accuracy: 0.0001)
+        XCTAssertGreaterThan(localLLM.savingsUSD, 0.0)
+    }
+
+    func testGeminiAudioInputAndAnthropicCacheCreationPricingAccuracy() {
+        let catalog = PricingCatalog.fallback
+
+        // Gemini 2.5 Flash: 1M audio input ($1.00) + 1M text input ($0.30) + 1M output ($2.50) = $3.80
+        let geminiAudioJSON: [String: Any] = [
+            "usageMetadata": [
+                "promptTokenCount": 2_000_000,
+                "candidatesTokenCount": 1_000_000,
+                "promptTokensDetails": [
+                    ["modality": "TEXT", "tokenCount": 1_000_000],
+                    ["modality": "AUDIO", "tokenCount": 1_000_000]
+                ]
+            ]
+        ]
+        let gUsage = AIUsageTracker.extractGeminiUsage(from: geminiAudioJSON)
+        XCTAssertEqual(gUsage?.audioInputTokens, 1_000_000)
+        let gCost = catalog.calculateCostAndSavings(
+            provider: "gemini",
+            model: "gemini-2.5-flash",
+            billingMode: .apiMetered,
+            inputTokens: gUsage?.inputTokens ?? 0,
+            outputTokens: gUsage?.outputTokens ?? 0,
+            cachedInputTokens: gUsage?.cachedInputTokens ?? 0,
+            audioSeconds: 60,
+            imageCount: 0,
+            audioInputTokens: gUsage?.audioInputTokens ?? 0
+        )
+        XCTAssertEqual(gCost.costUSD, 3.80, accuracy: 0.0001)
+
+        // Anthropic Sonnet 4: 1M regular input ($3.00) + 1M cache_creation (1.25x = $3.75) + 1M cache_read ($0.30) = $7.05
+        let anthropicJSON: [String: Any] = [
+            "usage": [
+                "input_tokens": 1_000_000,
+                "cache_creation_input_tokens": 1_000_000,
+                "cache_read_input_tokens": 1_000_000,
+                "output_tokens": 0
+            ]
+        ]
+        let aUsage = AIUsageTracker.extractAnthropicUsage(from: anthropicJSON)
+        XCTAssertEqual(aUsage?.cacheCreationInputTokens, 1_000_000)
+        let aCost = catalog.calculateCostAndSavings(
+            provider: "claude_api",
+            model: "claude-sonnet-4-5",
+            billingMode: .apiMetered,
+            inputTokens: aUsage?.inputTokens ?? 0,
+            outputTokens: aUsage?.outputTokens ?? 0,
+            cachedInputTokens: aUsage?.cachedInputTokens ?? 0,
+            audioSeconds: 0,
+            imageCount: 0,
+            cacheCreationInputTokens: aUsage?.cacheCreationInputTokens ?? 0
+        )
+        XCTAssertEqual(aCost.costUSD, 7.05, accuracy: 0.0001)
+    }
+
+    func testProactiveBudgetThresholdEvaluation() {
+        // Off when budget is 0
+        XCTAssertNil(AIUsageTracker.evaluateBudgetThresholdCrossed(spentUSD: 10.0, budgetUSD: 0.0, lastAlertedThreshold: 0))
+        // Under 80% -> no alert
+        XCTAssertNil(AIUsageTracker.evaluateBudgetThresholdCrossed(spentUSD: 7.99, budgetUSD: 10.0, lastAlertedThreshold: 0))
+        // Crosses 80% -> warning80 once
+        XCTAssertEqual(AIUsageTracker.evaluateBudgetThresholdCrossed(spentUSD: 8.0, budgetUSD: 10.0, lastAlertedThreshold: 0), .warning80)
+        XCTAssertNil(AIUsageTracker.evaluateBudgetThresholdCrossed(spentUSD: 9.5, budgetUSD: 10.0, lastAlertedThreshold: 80))
+        // Crosses 100% -> exceeded100 once
+        XCTAssertEqual(AIUsageTracker.evaluateBudgetThresholdCrossed(spentUSD: 10.0, budgetUSD: 10.0, lastAlertedThreshold: 80), .exceeded100)
+        XCTAssertNil(AIUsageTracker.evaluateBudgetThresholdCrossed(spentUSD: 12.0, budgetUSD: 10.0, lastAlertedThreshold: 100))
+    }
+
+    func testAutoFallbackToLocalOnBudgetCap() {
+        var settings = AppSettings()
+        settings.monthlyBudgetUSD = 5.0
+        settings.fallbackToLocalOnBudgetCap = true
+        settings.openThaiLLMBaseURL = "http://127.0.0.1:8000/v1"
+
+        // Paid cloud provider falls back when spent >= budget
+        XCTAssertTrue(AIService.shouldFallbackToLocalForBudget(provider: .gemini, settings: settings, spentUSD: 5.0))
+        XCTAssertTrue(AIService.shouldFallbackToLocalForBudget(provider: .claudeAPI, settings: settings, spentUSD: 6.0))
+        XCTAssertFalse(AIService.shouldFallbackToLocalForBudget(provider: .gemini, settings: settings, spentUSD: 4.99))
+
+        // Local & CLI providers never trigger paid fallback
+        XCTAssertFalse(AIService.shouldFallbackToLocalForBudget(provider: .onDevice, settings: settings, spentUSD: 10.0))
+        XCTAssertFalse(AIService.shouldFallbackToLocalForBudget(provider: .openThai, settings: settings, spentUSD: 10.0))
+        XCTAssertFalse(AIService.shouldFallbackToLocalForBudget(provider: .claudeCLI, settings: settings, spentUSD: 10.0))
+
+        // Disabled setting does not fallback
+        settings.fallbackToLocalOnBudgetCap = false
+        XCTAssertFalse(AIService.shouldFallbackToLocalForBudget(provider: .gemini, settings: settings, spentUSD: 10.0))
+    }
+
+    func testOutputTokenCapKeyAndLiveDigestSettingDefault() {
+        XCTAssertEqual(AIService.defaultMaxOutputTokens, 8192)
+        XCTAssertEqual(AIService.openAIMaxTokensKey(for: "gpt-4o-mini"), "max_tokens")
+        XCTAssertEqual(AIService.openAIMaxTokensKey(for: "gpt-4.1"), "max_tokens")
+        XCTAssertEqual(AIService.openAIMaxTokensKey(for: "o3-mini"), "max_completion_tokens")
+        XCTAssertEqual(AIService.openAIMaxTokensKey(for: "gpt-5-mini"), "max_completion_tokens")
+
+        let defaults = AppSettings()
+        XCTAssertTrue(defaults.enableLiveMeetingDigest)
+    }
+
+    func testPreflightCostEstimation() {
+        let catalog = PricingCatalog.fallback
+        // 30,000 chars ~= 10,000 input tokens ($0.003) + 1,500 output tokens ($0.00375) = $0.00675 on Gemini 2.5 Flash
+        let usd = AIUsageTracker.estimateTextCallCostUSD(
+            catalog: catalog,
+            provider: "gemini",
+            model: "gemini-2.5-flash",
+            billingMode: .apiMetered,
+            inputChars: 30_000,
+            estimatedOutputTokens: 1_500
+        )
+        XCTAssertEqual(usd, 0.00675, accuracy: 0.0001)
+
+        // Local free always estimates $0
+        let localUsd = AIUsageTracker.estimateTextCallCostUSD(
+            catalog: catalog,
+            provider: "on_device",
+            model: "",
+            billingMode: .localFree,
+            inputChars: 30_000,
+            estimatedOutputTokens: 1_500
+        )
+        XCTAssertEqual(localUsd, 0.0, accuracy: 0.0001)
     }
 }

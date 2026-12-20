@@ -8,6 +8,7 @@ struct MainWindowView: View {
     @ObservedObject var openThai = OpenThaiStreamingService.shared
     @ObservedObject var localCLI = LocalCLIService.shared
     @ObservedObject var systemCapture = SystemMeetingCaptureService.shared
+    @ObservedObject var usageTracker = AIUsageTracker.shared
 
     var body: some View {
         ZStack {
@@ -22,20 +23,28 @@ struct MainWindowView: View {
                     .fill(WipaTheme.borderHairline)
                     .frame(width: 1)
 
-                Group {
-                    switch store.selectedSection {
-                    case .dictation:
-                        DictationView()
-                    case .meetings:
-                        MeetingsView()
-                    case .agent:
-                        AgentWorkspaceView()
-                    case .settings:
-                        SettingsView()
+                VStack(spacing: 0) {
+                    if let alert = usageTracker.activeBudgetAlert {
+                        budgetAlertBanner(alert)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 10)
                     }
+
+                    Group {
+                        switch store.selectedSection {
+                        case .dictation:
+                            DictationView()
+                        case .meetings:
+                            MeetingsView()
+                        case .agent:
+                            AgentWorkspaceView()
+                        case .settings:
+                            SettingsView()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.top, 8)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.top, 8)
             }
         }
         .frame(minWidth: 980, minHeight: 660)
@@ -52,6 +61,57 @@ struct MainWindowView: View {
         } message: {
             Text(coordinator.errorMessage ?? "")
         }
+    }
+
+    private func budgetAlertBanner(_ alert: BudgetAlertNotice) -> some View {
+        let isOver = alert.level == .exceeded100
+        let accent = isOver ? WipaTheme.statusRecording : WipaTheme.agentIcon
+        let spentLabel = usageTracker.formatCurrency(alert.spentUSD)
+        let budgetLabel = usageTracker.formatCurrency(alert.budgetUSD)
+
+        return HStack(spacing: 10) {
+            Image(systemName: isOver ? "exclamationmark.triangle.fill" : "exclamationmark.circle.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(accent)
+            Text(isOver
+                ? L10n.t(
+                    "งบประมาณ API เดือนนี้ถึง \(alert.percent)% แล้ว (\(spentLabel) / \(budgetLabel))",
+                    "Monthly API budget reached \(alert.percent)% (\(spentLabel) / \(budgetLabel))"
+                )
+                : L10n.t(
+                    "งบประมาณ API เดือนนี้ใช้ไปแล้ว \(alert.percent)% (\(spentLabel) / \(budgetLabel))",
+                    "Monthly API budget at \(alert.percent)% (\(spentLabel) / \(budgetLabel))"
+                )
+            )
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(WipaTheme.textPrimary)
+            .lineLimit(1)
+            Spacer()
+            Button(L10n.t("ดูงบประมาณ", "View Budget")) {
+                store.openSettings(tab: .aiModels, aiSubTab: .usage)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            Button {
+                usageTracker.dismissBudgetAlert()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(WipaTheme.textSecondary)
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("ปิดการแจ้งเตือน", "Dismiss alert"))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(accent.opacity(0.12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(accent.opacity(0.35), lineWidth: 1)
+                )
+        )
     }
 
     private var glassSidebar: some View {
@@ -129,6 +189,9 @@ struct MainWindowView: View {
                         tint: WipaTheme.dictationSoft
                     )
                 }
+
+                sidebarMonthlySpendRow
+
                 Text(L10n.t(
                     "\(store.settings.dictationHotkey.symbolLabel) พิมพ์ • \(store.settings.agentHotkey.symbolLabel) ผู้ช่วย • \(store.settings.slideCaptureHotkey.symbolLabel) สไลด์",
                     "\(store.settings.dictationHotkey.symbolLabel) Dictate • \(store.settings.agentHotkey.symbolLabel) Assist • \(store.settings.slideCaptureHotkey.symbolLabel) Slide"
@@ -142,6 +205,61 @@ struct MainWindowView: View {
             .padding(12)
         }
         .background(WipaTheme.sidebarTint)
+    }
+
+    private var sidebarMonthlySpendRow: some View {
+        let monthSummary = usageTracker.summary(for: .thisMonth)
+        let spent = monthSummary.totalCostUSD
+        let budget = store.settings.monthlyBudgetUSD
+        let ratio = budget > 0 ? min(1.0, spent / budget) : 0
+        let isOver = budget > 0 && spent >= budget
+        let isWarning = budget > 0 && spent >= budget * 0.8
+        let tint: Color = isOver
+            ? WipaTheme.statusRecording
+            : (isWarning ? WipaTheme.agentIcon : (spent > 0 ? WipaTheme.aiInk : WipaTheme.statusReady))
+
+        return Button {
+            store.openSettings(tab: .aiModels, aiSubTab: .usage)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 5) {
+                    Image(systemName: isOver ? "exclamationmark.triangle.fill" : "chart.bar.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(tint)
+                    Text(L10n.t("เดือนนี้", "Month"))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(WipaTheme.textSecondary)
+                    Spacer()
+                    if budget > 0 {
+                        Text("\(usageTracker.formatCurrency(spent)) / \(usageTracker.formatCurrency(budget))")
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(tint)
+                            .lineLimit(1)
+                    } else if spent > 0 {
+                        Text(usageTracker.formatCurrency(spent))
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(tint)
+                    } else {
+                        Text(monthSummary.localCalls > 0 ? L10n.t("Local ฟรี", "Local Free") : usageTracker.formatCurrency(0))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(tint)
+                    }
+                }
+                if budget > 0 {
+                    ProgressView(value: ratio)
+                        .tint(tint)
+                        .scaleEffect(x: 1, y: 0.6, anchor: .center)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(WipaTheme.subtle)
+            )
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t("คลิกเพื่อดูรายละเอียดค่าใช้จ่ายและงบประมาณ", "Click to open Usage & Cost details"))
     }
 
     private func sidebarNavButton(_ section: SidebarSection) -> some View {

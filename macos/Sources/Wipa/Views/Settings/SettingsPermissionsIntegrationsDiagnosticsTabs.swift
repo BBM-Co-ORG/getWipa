@@ -147,20 +147,60 @@ extension SettingsView {
                     .padding(.leading, 20)
                 }
 
-                HStack(spacing: 10) {
-                    Toggle(L10n.t("เตือนเมื่อเงียบต่อเนื่องขณะอัดประชุม (Silence Guard)", "Prompt when silent during recording (Silence Guard)"), isOn: $store.settings.enableSilenceGuard)
-                        .font(.caption)
-                    Spacer(minLength: 8)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Toggle(L10n.t("เตือนเมื่อเงียบต่อเนื่องขณะอัดประชุม (Silence Guard)", "Prompt when silent during recording (Silence Guard)"), isOn: $store.settings.enableSilenceGuard)
+                            .font(.caption)
+                        Spacer(minLength: 8)
+                        if store.settings.enableSilenceGuard {
+                            Picker("", selection: $store.settings.silenceGuardMinutes) {
+                                Text(L10n.t("3 นาที", "3 min")).tag(3)
+                                Text(L10n.t("5 นาที", "5 min")).tag(5)
+                                Text(L10n.t("10 นาที", "10 min")).tag(10)
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .frame(width: 92)
+                        }
+                    }
+
                     if store.settings.enableSilenceGuard {
-                        Picker("", selection: $store.settings.silenceGuardMinutes) {
-                            Text(L10n.t("3 นาที", "3 min")).tag(3)
-                            Text(L10n.t("5 นาที", "5 min")).tag(5)
-                            Text(L10n.t("10 นาที", "10 min")).tag(10)
+                        Toggle(
+                            L10n.t(
+                                "แสดงนับถอยหลัง 10 วิ และหยุดการบันทึกอัตโนมัติหากไม่มีการตอบสนอง (รวมตรวจจับข้อความซ้ำจากเสียงรบกวน)",
+                                "Show 10s countdown and auto-stop if no response (also catches silence hallucination loops)"
+                            ),
+                            isOn: $store.settings.silenceGuardAutoStop
+                        )
+                        .font(.caption)
+                        .foregroundStyle(WipaTheme.textSecondary)
+                        .padding(.leading, 20)
+                    }
+
+                    HStack(spacing: 10) {
+                        Text(L10n.t("เพดานเวลาอัดสูงสุดต่อครั้ง (Max Duration Cap)", "Max Recording Duration Cap"))
+                            .font(.caption)
+                        Spacer(minLength: 8)
+                        Picker("", selection: $store.settings.maxRecordingHours) {
+                            Text(L10n.t("2 ชม.", "2 hrs")).tag(2)
+                            Text(L10n.t("4 ชม.", "4 hrs")).tag(4)
+                            Text(L10n.t("6 ชม.", "6 hrs")).tag(6)
+                            Text(L10n.t("8 ชม.", "8 hrs")).tag(8)
+                            Text(L10n.t("ไม่จำกัด", "Off")).tag(0)
                         }
                         .labelsHidden()
                         .pickerStyle(.menu)
                         .frame(width: 92)
                     }
+
+                    Toggle(
+                        L10n.t(
+                            "ข้ามการเรียก Paid AI สรุปอัตโนมัติเมื่อหยุดเองหรือไฟล์ยาวกว่า 2 ชม. (ให้ลบช่วงเงียบก่อนแล้วกด Summarize เอง)",
+                            "Skip auto-summarize on unattended auto-stop or >2h recordings (trim quiet sections first)"
+                        ),
+                        isOn: $store.settings.skipAutoSummarizeOnUnattendedStop
+                    )
+                    .font(.caption)
                 }
 
                 Divider()
@@ -185,6 +225,17 @@ extension SettingsView {
 
                         Toggle(L10n.t("แสดงคำบรรยายสด (Live Caption) 1–2 บรรทัดบน Floating Mini-Bar", "Show 1–2 line Live Caption on Floating Mini-Bar"), isOn: $store.settings.showLiveCaptionOnMiniBar)
                             .font(.caption)
+
+                        if store.settings.meetingLiveMode == .liveCopilot {
+                            Toggle(
+                                L10n.t(
+                                    "สรุปช่วงประชุมอัตโนมัติระหว่างอัด (ปิดเพื่อประหยัดค่า API)",
+                                    "Auto-summarize meeting blocks in background (turn off to save API cost)"
+                                ),
+                                isOn: $store.settings.enableLiveMeetingDigest
+                            )
+                            .font(.caption)
+                        }
 
                         Text(L10n.t("ระบบจะตัดส่งตามจังหวะเงียบทุก ~15–25 วิ และใช้ข้อความที่ถอดสดต่อตอนจบ + รันแยกผู้พูดออฟไลน์ (Pyannote/TitaNet ฟรี) เพื่อไม่จ่ายค่า API ซ้ำซ้อน", "Chunks audio on silence (~15–25s) and reuses the live transcript at finalize with local Pyannote/TitaNet speaker alignment to avoid double-billing."))
                             .font(.caption2)

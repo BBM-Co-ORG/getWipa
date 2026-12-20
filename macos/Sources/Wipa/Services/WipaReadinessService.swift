@@ -266,6 +266,11 @@ final class WipaReadinessService {
         case .aiPromptDictate:
             return dictationReadiness
 
+        case .promptEnhancerDictate:
+            let llm = requiresExternalLLMReadiness
+            if !llm.isReady { return llm }
+            return dictationReadiness
+
         case .voiceEdit:
             let llm = requiresExternalLLMReadiness
             if !llm.isReady { return llm }

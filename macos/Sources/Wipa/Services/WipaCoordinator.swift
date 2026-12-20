@@ -18,6 +18,357 @@ struct PendingAccidentalMeetingStop {
     let filesToDeleteOnDiscard: [URL]
 }
 
+enum TranscriptRangeHelper {
+    /// Parses `"MM:SS"`, `"HH:MM:SS"`, or plain seconds into `TimeInterval`. Returns `nil` if invalid.
+    static func parseTimestamp(_ raw: String) -> TimeInterval? {
+        let cleaned = raw.trimmingCharacters(in: CharacterSet(charactersIn: "[] \t\n"))
+        guard !cleaned.isEmpty else { return nil }
+        let parts = cleaned.split(separator: ":", omittingEmptySubsequences: false)
+        guard !parts.isEmpty, parts.count <= 3 else { return nil }
+        var nums: [Double] = []
+        nums.reserveCapacity(parts.count)
+        for part in parts {
+            guard let val = Double(part), val.isFinite, val >= 0 else { return nil }
+            nums.append(val)
+        }
+        switch nums.count {
+        case 1:
+            return nums[0]
+        case 2:
+            guard nums[1] < 60 else { return nil }
+            return nums[0] * 60 + nums[1]
+        case 3:
+            guard nums[1] < 60, nums[2] < 60 else { return nil }
+            return nums[0] * 3600 + nums[1] * 60 + nums[2]
+        default:
+            return nil
+        }
+    }
+
+    static func formatTimestamp(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds.rounded(.down)))
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+
+    static func segmentStartTime(_ segment: TranscriptSegment) -> TimeInterval {
+        if let start = segment.startTime, start.isFinite, start >= 0 {
+            return start
+        }
+        return parseTimestamp(segment.timestamp) ?? 0
+    }
+
+    static func segmentTimeRange(
+        for segment: TranscriptSegment,
+        in segments: [TranscriptSegment],
+        totalDuration: TimeInterval
+    ) -> (start: TimeInterval, end: TimeInterval) {
+        let start = max(0, segmentStartTime(segment))
+        let maxEnd = totalDuration > start ? totalDuration : (start + 15.0)
+
+        if let explicitEnd = segment.endTime, explicitEnd.isFinite, explicitEnd > start + 0.1 {
+            return (start, min(explicitEnd, maxEnd))
+        }
+
+        if let idx = segments.firstIndex(where: { $0.id == segment.id }), idx + 1 < segments.count {
+            let nextStart = segmentStartTime(segments[idx + 1])
+            if nextStart > start + 0.2 {
+                return (start, min(nextStart, maxEnd))
+            }
+        }
+
+        return (start, min(start + 15.0, maxEnd))
+    }
+
+    static func replacingRange(
+        in segments: [TranscriptSegment],
+        targetSegmentID: UUID?,
+        startTime: TimeInterval,
+        endTime: TimeInterval,
+        replacementText: String,
+        diarizedSegments: [TranscriptSegment]?,
+        defaultSpeaker: String = L10n.t("ผู้พูด", "Speaker")
+    ) -> [TranscriptSegment] {
+        let cleanText = replacementText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Single-segment replacement: preserve ID, speaker, highlight, and track metadata
+        if let targetID = targetSegmentID, let idx = segments.firstIndex(where: { $0.id == targetID }) {
+            var updated = segments
+            var seg = updated[idx]
+            if let diarized = diarizedSegments, !diarized.isEmpty {
+                let mergedText = diarized.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !mergedText.isEmpty {
+                    seg.text = mergedText
+                }
+            } else if !cleanText.isEmpty {
+                seg.text = cleanText
+            }
+            seg.translatedText = nil
+            seg.startTime = startTime
+            seg.endTime = endTime
+            seg.timestamp = formatTimestamp(startTime)
+            seg.refinementState = .final
+            updated[idx] = seg
+            return updated
+        }
+
+        // Time-range replacement: replace all segments whose start falls within [startTime, endTime)
+        let matchingIndices = segments.indices.filter { idx in
+            let s = segmentStartTime(segments[idx])
+            return s >= startTime - 0.05 && s < endTime + 0.05
+        }
+
+        let inheritedSpeaker = matchingIndices.first.map { segments[$0].speaker } ?? defaultSpeaker
+        let inheritedHighlighted = matchingIndices.contains { segments[$0].isHighlighted }
+        let inheritedTrack = matchingIndices.first.flatMap { segments[$0].sourceTrack }
+
+        let inserted: [TranscriptSegment]
+        if let diarized = diarizedSegments, !diarized.isEmpty {
+            inserted = diarized
+        } else if !cleanText.isEmpty {
+            inserted = [
+                TranscriptSegment(
+                    speaker: inheritedSpeaker,
+                    timestamp: formatTimestamp(startTime),
+                    text: cleanText,
+                    isHighlighted: inheritedHighlighted,
+                    translatedText: nil,
+                    startTime: startTime,
+                    endTime: endTime,
+                    sourceTrack: inheritedTrack,
+                    refinementState: .final
+                )
+            ]
+        } else {
+            return segments
+        }
+
+        let matchingSet = Set(matchingIndices)
+        var result: [TranscriptSegment] = []
+        result.reserveCapacity(segments.count - matchingIndices.count + inserted.count)
+
+        var didInsert = false
+        for (idx, seg) in segments.enumerated() {
+            if matchingSet.contains(idx) {
+                if !didInsert {
+                    result.append(contentsOf: inserted)
+                    didInsert = true
+                }
+                continue
+            }
+            if !didInsert && segmentStartTime(seg) > startTime {
+                result.append(contentsOf: inserted)
+                didInsert = true
+            }
+            result.append(seg)
+        }
+        if !didInsert {
+            result.append(contentsOf: inserted)
+        }
+        return result
+    }
+
+    static func buildFullTranscriptText(from segments: [TranscriptSegment]) -> String {
+        segments.map { "[\($0.timestamp)] \($0.speaker): \($0.text)" }.joined(separator: "\n")
+    }
+
+    static func removingSegments(in segments: [TranscriptSegment], ids: Set<UUID>) -> [TranscriptSegment] {
+        guard !ids.isEmpty else { return segments }
+        return segments.filter { !ids.contains($0.id) }
+    }
+
+    /// Groups selected segment IDs into ordered contiguous index runs so batch re-transcribe
+    /// can process each contiguous block as a single audio slice sequentially.
+    static func contiguousRuns(
+        for selectedIDs: Set<UUID>,
+        in segments: [TranscriptSegment]
+    ) -> [[TranscriptSegment]] {
+        guard !selectedIDs.isEmpty else { return [] }
+        var runs: [[TranscriptSegment]] = []
+        var currentRun: [TranscriptSegment] = []
+        for seg in segments {
+            if selectedIDs.contains(seg.id) {
+                currentRun.append(seg)
+            } else if !currentRun.isEmpty {
+                runs.append(currentRun)
+                currentRun = []
+            }
+        }
+        if !currentRun.isEmpty {
+            runs.append(currentRun)
+        }
+        return runs
+    }
+
+    /// Standard macOS Shift+Click range selection:
+    /// - Normal click toggles `clickedID`, sets it as the new `anchorID`, and snapshots `baseSelection`.
+    /// - Shift+Click keeps `anchorID` fixed and replaces the active range with `baseSelection ∪ [anchor...clicked]`,
+    ///   allowing the user to both expand and shrink the selected range freely while holding Shift.
+    static func applySelection(
+        clickedID: UUID,
+        isShiftPressed: Bool,
+        in segments: [TranscriptSegment],
+        selectedIDs: inout Set<UUID>,
+        anchorID: inout UUID?,
+        baseSelection: inout Set<UUID>
+    ) {
+        if isShiftPressed,
+           let targetIdx = segments.firstIndex(where: { $0.id == clickedID }) {
+            let resolvedAnchorIdx: Int? = {
+                if let a = anchorID, let idx = segments.firstIndex(where: { $0.id == a }) {
+                    return idx
+                }
+                if let firstSelectedIdx = segments.firstIndex(where: { selectedIDs.contains($0.id) }) {
+                    anchorID = segments[firstSelectedIdx].id
+                    baseSelection = selectedIDs
+                    return firstSelectedIdx
+                }
+                return nil
+            }()
+
+            if let anchorIdx = resolvedAnchorIdx {
+                let low = min(anchorIdx, targetIdx)
+                let high = max(anchorIdx, targetIdx)
+                var next = baseSelection
+                for idx in low...high {
+                    next.insert(segments[idx].id)
+                }
+                selectedIDs = next
+                return
+            }
+        }
+
+        if selectedIDs.contains(clickedID) {
+            selectedIDs.remove(clickedID)
+        } else {
+            selectedIDs.insert(clickedID)
+        }
+        anchorID = clickedID
+        baseSelection = selectedIDs
+    }
+}
+
+struct SilenceGuardState: Equatable {
+    static let autoStopCountdownDuration: Int = 10
+    static let silenceThreshold: Float = 0.03
+    static let hallucinationTriggerCount: Int = 6
+
+    private static let silenceHallucinationTokens: Set<String> = [
+        "so", "you", "thank you", "thanks", "thanks for watching", "thank you for watching",
+        "okay", "ok", "hmm", "hm", "uh", "um", "ah", "oh", "yeah", "yes", "bye", "bye bye",
+        "subtitles by", "amara.org", "ครับ", "ค่ะ", "อืม", "เอ่อ"
+    ]
+
+    var continuousSilenceSeconds: Int = 0
+    var consecutiveHallucinationSegments: Int = 0
+    var isShowingPrompt: Bool = false
+    var countdownSeconds: Int? = nil
+
+    enum Action: Equatable {
+        case none
+        case showPrompt
+        case autoStop
+        case maxDurationStop
+    }
+
+    /// Detects classic Whisper hallucinations produced on faint background noise / silence
+    /// (e.g. "...", "so", "thank you", or the same phrase looped 3+ times).
+    static func isLikelySilenceHallucination(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+
+        let stripped = trimmed
+            .trimmingCharacters(in: .punctuationCharacters.union(.symbols).union(.whitespacesAndNewlines))
+            .lowercased()
+        if stripped.isEmpty { return true }
+        if silenceHallucinationTokens.contains(stripped) { return true }
+
+        // Detect repetitive phrase loops (e.g. Japanese/Thai/English phrase repeated 3+ times)
+        if stripped.count >= 24 {
+            let parts = stripped
+                .components(separatedBy: CharacterSet(charactersIn: " ,.、。!?"))
+                .filter { $0.count >= 2 }
+            if parts.count >= 6 {
+                let uniqueCount = Set(parts).count
+                if Double(uniqueCount) / Double(parts.count) <= 0.50 {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    mutating func recordLiveSegment(text: String) {
+        if Self.isLikelySilenceHallucination(text) {
+            consecutiveHallucinationSegments += 1
+        } else {
+            consecutiveHallucinationSegments = 0
+        }
+    }
+
+    mutating func tick(
+        audioLevel: Float,
+        enabled: Bool,
+        thresholdMinutes: Int,
+        autoStopEnabled: Bool,
+        elapsedSeconds: TimeInterval = 0,
+        maxRecordingHours: Int = 0
+    ) -> Action {
+        if maxRecordingHours > 0 && elapsedSeconds >= Double(maxRecordingHours * 3600) {
+            return .maxDurationStop
+        }
+
+        guard enabled else {
+            reset()
+            return .none
+        }
+
+        let isHallucinationLoop = consecutiveHallucinationSegments >= Self.hallucinationTriggerCount
+        let isSilentTick = audioLevel < Self.silenceThreshold || isHallucinationLoop
+
+        if isSilentTick {
+            continuousSilenceSeconds += 1
+            let thresholdSeconds = max(60, thresholdMinutes * 60)
+
+            if continuousSilenceSeconds >= thresholdSeconds || isHallucinationLoop {
+                if !isShowingPrompt {
+                    isShowingPrompt = true
+                    countdownSeconds = autoStopEnabled ? Self.autoStopCountdownDuration : nil
+                    return .showPrompt
+                }
+
+                if autoStopEnabled {
+                    if let remaining = countdownSeconds {
+                        if remaining > 1 {
+                            countdownSeconds = remaining - 1
+                            return .none
+                        } else {
+                            countdownSeconds = 0
+                            return .autoStop
+                        }
+                    } else {
+                        countdownSeconds = Self.autoStopCountdownDuration
+                        return .none
+                    }
+                } else {
+                    countdownSeconds = nil
+                    return .none
+                }
+            }
+            return .none
+        } else {
+            reset()
+            return .none
+        }
+    }
+
+    mutating func reset() {
+        continuousSilenceSeconds = 0
+        consecutiveHallucinationSegments = 0
+        isShowingPrompt = false
+        countdownSeconds = nil
+    }
+}
+
 @MainActor
 final class WipaCoordinator: ObservableObject {
     static let shared = WipaCoordinator()
@@ -28,6 +379,7 @@ final class WipaCoordinator: ObservableObject {
     @Published var draftMeetingTemplate: SummaryTemplate = .meetingNotes
     @Published var isConfirmingCancelMeeting: Bool = false
     @Published var isShowingSilenceGuardPrompt: Bool = false
+    @Published var silenceGuardCountdownSeconds: Int? = nil
     @Published var pendingAccidentalMeetingStop: PendingAccidentalMeetingStop?
     @Published var continuousSilenceSeconds: Int = 0
     @Published var activeDictationContext: DictationContextSnapshot = .empty
@@ -46,6 +398,8 @@ final class WipaCoordinator: ObservableObject {
     @Published var activeStreamingPurpose: AudioRecorderService.RecordingPurpose?
     private var hudDismissTask: Task<Void, Never>?
     private var silenceGuardTimer: Timer?
+    private var silenceGuardState = SilenceGuardState()
+    private var isAutoStoppingForSilence: Bool = false
     private var activeMeetingSource: MeetingAudioSource = .micAndSystem
     private var oneShotDictationStyleOverride: DictationStyle?
     private var dictationStartTime: Date?
@@ -56,6 +410,8 @@ final class WipaCoordinator: ObservableObject {
     @Published var activeProcessingMeetingIDs: Set<UUID> = []
     @Published var processingStatusByMeeting: [UUID: String] = [:]
     @Published var translatingMeetingIDs: Set<UUID> = []
+    @Published var retranscribingSegmentIDs: Set<UUID> = []
+    @Published var retranscribingRangeMeetingIDs: Set<UUID> = []
     @Published var runningActionStartTimes: [UUID: Date] = [:]
 
     var activeMeetingAudioSource: MeetingAudioSource {
@@ -418,7 +774,8 @@ final class WipaCoordinator: ObservableObject {
                     pastedAutomatically: pasted,
                     providerUsed: .onDevice,
                     targetAppName: ctx.appName.isEmpty ? nil : ctx.appName,
-                    polishLatencySeconds: Date().timeIntervalSince(polishStart)
+                    polishLatencySeconds: Date().timeIntervalSince(polishStart),
+                    estimatedCostUSD: 0.0
                 )
                 store.dictations.insert(entry, at: 0)
                 let msg = pasted
@@ -447,23 +804,27 @@ final class WipaCoordinator: ObservableObject {
                 }
                 do {
                     try Task.checkCancellation()
-                    let outputRaw: String
-                    if commandMode {
-                        outputRaw = try await self.ai.transformSelectedText(
-                            selectedText: ctx.selectedText,
-                            instruction: streamed.text,
-                            settings: self.store.settings,
-                            dictionaryContext: self.store.dictionaryPromptContext(),
-                            extraContext: contextBlock
-                        )
-                    } else {
-                        outputRaw = try await self.ai.polishExistingText(
-                            rawText: spokenForProcessing,
-                            settings: self.store.settings,
-                            dictionaryContext: self.store.dictionaryPromptContext(),
-                            styleOverride: resolvedStyle,
-                            extraContext: contextBlock
-                        )
+                    let entryID = UUID()
+                    let outputRaw: String = try await AIUsageContext.$current.withValue(
+                        AIUsageContext(feature: commandMode ? .voiceEdit : .quickDictate, meetingID: entryID)
+                    ) {
+                        if commandMode {
+                            return try await self.ai.transformSelectedText(
+                                selectedText: ctx.selectedText,
+                                instruction: streamed.text,
+                                settings: self.store.settings,
+                                dictionaryContext: self.store.dictionaryPromptContext(),
+                                extraContext: contextBlock
+                            )
+                        } else {
+                            return try await self.ai.polishExistingText(
+                                rawText: spokenForProcessing,
+                                settings: self.store.settings,
+                                dictionaryContext: self.store.dictionaryPromptContext(),
+                                styleOverride: resolvedStyle,
+                                extraContext: contextBlock
+                            )
+                        }
                     }
                     try Task.checkCancellation()
                     let finalPolished = self.store.applySnippets(to: self.store.applyDictionary(to: outputRaw)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -481,8 +842,10 @@ final class WipaCoordinator: ObservableObject {
                     let rawRecord = commandMode
                         ? "คำสั่ง: \(streamed.text)\nต้นฉบับ: \(ctx.selectedText)"
                         : streamed.text
+                    let usage = AIUsageTracker.shared.summary(forMeetingID: entryID)
 
                     let entry = DictationEntry(
+                        id: entryID,
                         rawText: rawRecord,
                         polishedText: finalPolished,
                         style: resolvedStyle,
@@ -492,7 +855,9 @@ final class WipaCoordinator: ObservableObject {
                         providerUsed: self.store.settings.provider,
                         targetAppName: ctx.appName.isEmpty ? nil : ctx.appName,
                         isVoiceCommandEdit: commandMode,
-                        polishLatencySeconds: latency
+                        polishLatencySeconds: latency,
+                        estimatedCostUSD: usage.totalCalls > 0 ? usage.totalCostUSD : 0.0,
+                        totalTokens: usage.totalTokens > 0 ? usage.totalTokens : nil
                     )
                     self.store.dictations.insert(entry, at: 0)
                     let statusMsg: String
@@ -578,36 +943,35 @@ final class WipaCoordinator: ObservableObject {
             }
             do {
                 try Task.checkCancellation()
-                let rawText: String
-                let outputRaw: String
-                let providerUsed: AIProvider
-
-                if commandMode {
-                    let instruction = try await self.ai.transcribeAudioOnly(audioURL: capture.url, settings: self.store.settings)
-                    try Task.checkCancellation()
-                    guard !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                        throw NSError(domain: "Wipa.Dictation", code: 11, userInfo: [NSLocalizedDescriptionKey: "ไม่ได้รับคำสั่งเสียงสำหรับแก้ข้อความ"])
+                let entryID = UUID()
+                let (rawText, outputRaw, providerUsed): (String, String, AIProvider) = try await AIUsageContext.$current.withValue(
+                    AIUsageContext(feature: commandMode ? .voiceEdit : .quickDictate, meetingID: entryID)
+                ) {
+                    if commandMode {
+                        let instruction = try await self.ai.transcribeAudioOnly(audioURL: capture.url, settings: self.store.settings)
+                        try Task.checkCancellation()
+                        guard !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                            throw NSError(domain: "Wipa.Dictation", code: 11, userInfo: [NSLocalizedDescriptionKey: "ไม่ได้รับคำสั่งเสียงสำหรับแก้ข้อความ"])
+                        }
+                        let raw = "คำสั่ง: \(instruction)\nต้นฉบับ: \(ctx.selectedText)"
+                        let out = try await self.ai.transformSelectedText(
+                            selectedText: ctx.selectedText,
+                            instruction: instruction,
+                            settings: self.store.settings,
+                            dictionaryContext: self.store.dictionaryPromptContext(),
+                            extraContext: contextBlock
+                        )
+                        return (raw, out, self.store.settings.provider)
+                    } else {
+                        let result = try await self.ai.transcribeAndPolishDictation(
+                            audioURL: capture.url,
+                            settings: self.store.settings,
+                            dictionaryContext: self.store.dictionaryPromptContext(),
+                            styleOverride: resolvedStyle,
+                            extraContext: contextBlock
+                        )
+                        return (result.rawText, result.polishedText, result.providerUsed)
                     }
-                    rawText = "คำสั่ง: \(instruction)\nต้นฉบับ: \(ctx.selectedText)"
-                    outputRaw = try await self.ai.transformSelectedText(
-                        selectedText: ctx.selectedText,
-                        instruction: instruction,
-                        settings: self.store.settings,
-                        dictionaryContext: self.store.dictionaryPromptContext(),
-                        extraContext: contextBlock
-                    )
-                    providerUsed = self.store.settings.provider
-                } else {
-                    let result = try await self.ai.transcribeAndPolishDictation(
-                        audioURL: capture.url,
-                        settings: self.store.settings,
-                        dictionaryContext: self.store.dictionaryPromptContext(),
-                        styleOverride: resolvedStyle,
-                        extraContext: contextBlock
-                    )
-                    rawText = result.rawText
-                    outputRaw = result.polishedText
-                    providerUsed = result.providerUsed
                 }
                 try Task.checkCancellation()
 
@@ -631,8 +995,10 @@ final class WipaCoordinator: ObservableObject {
                     preserveClipboard: self.store.settings.preserveClipboardOnAutoPaste,
                     pressEnterAfterPaste: rawSubmitCheck.shouldSubmit
                 )
+                let usage = AIUsageTracker.shared.summary(forMeetingID: entryID)
 
                 let entry = DictationEntry(
+                    id: entryID,
                     rawText: rawText,
                     polishedText: finalPolished,
                     style: resolvedStyle,
@@ -642,7 +1008,9 @@ final class WipaCoordinator: ObservableObject {
                     providerUsed: providerUsed,
                     targetAppName: ctx.appName.isEmpty ? nil : ctx.appName,
                     isVoiceCommandEdit: commandMode,
-                    polishLatencySeconds: Date().timeIntervalSince(filePolishStart)
+                    polishLatencySeconds: Date().timeIntervalSince(filePolishStart),
+                    estimatedCostUSD: usage.totalCalls > 0 ? usage.totalCostUSD : 0.0,
+                    totalTokens: usage.totalTokens > 0 ? usage.totalTokens : nil
                 )
                 self.store.dictations.insert(entry, at: 0)
 
@@ -768,14 +1136,17 @@ final class WipaCoordinator: ObservableObject {
                 startAutoSlideCaptureIfAuthorized()
             }
             if store.settings.meetingLiveMode != .postOnly {
-                if store.settings.meetingLiveMode == .liveCopilot {
+                let isCopilot = store.settings.meetingLiveMode == .liveCopilot
+                if isCopilot {
                     LiveMeetingDigestService.shared.start(settings: store.settings)
-                    LiveMeetingTranscriptionService.shared.onSegmentSettled = { segment in
-                        LiveMeetingDigestService.shared.handleNewSettledSegment(segment)
-                    }
                 } else {
                     LiveMeetingDigestService.shared.cancel()
-                    LiveMeetingTranscriptionService.shared.onSegmentSettled = nil
+                }
+                LiveMeetingTranscriptionService.shared.onSegmentSettled = { [weak self] segment in
+                    self?.handleLiveSegmentForSilenceGuard(segment)
+                    if isCopilot {
+                        LiveMeetingDigestService.shared.handleNewSettledSegment(segment)
+                    }
                 }
                 LiveMeetingTranscriptionService.shared.start(
                     source: source,
@@ -793,8 +1164,20 @@ final class WipaCoordinator: ObservableObject {
     }
 
     func snoozeSilenceGuard() {
-        continuousSilenceSeconds = 0
-        isShowingSilenceGuardPrompt = false
+        silenceGuardState.reset()
+        syncSilenceGuardPublishedState()
+    }
+
+    private func syncSilenceGuardPublishedState() {
+        if continuousSilenceSeconds != silenceGuardState.continuousSilenceSeconds {
+            continuousSilenceSeconds = silenceGuardState.continuousSilenceSeconds
+        }
+        if isShowingSilenceGuardPrompt != silenceGuardState.isShowingPrompt {
+            isShowingSilenceGuardPrompt = silenceGuardState.isShowingPrompt
+        }
+        if silenceGuardCountdownSeconds != silenceGuardState.countdownSeconds {
+            silenceGuardCountdownSeconds = silenceGuardState.countdownSeconds
+        }
     }
 
     private func startSilenceGuardTimer() {
@@ -809,45 +1192,106 @@ final class WipaCoordinator: ObservableObject {
     private func stopSilenceGuardTimer() {
         silenceGuardTimer?.invalidate()
         silenceGuardTimer = nil
-        continuousSilenceSeconds = 0
-        isShowingSilenceGuardPrompt = false
+        silenceGuardState.reset()
+        syncSilenceGuardPublishedState()
+    }
+
+    private func handleLiveSegmentForSilenceGuard(_ segment: TranscriptSegment) {
+        guard isMeetingRecordingActive, !isMeetingPaused else { return }
+        silenceGuardState.recordLiveSegment(text: segment.text)
     }
 
     private func tickSilenceGuard() {
-        guard isMeetingRecordingActive, !isMeetingPaused else { return }
-        guard store.settings.enableSilenceGuard else {
-            if isShowingSilenceGuardPrompt {
-                isShowingSilenceGuardPrompt = false
-            }
-            continuousSilenceSeconds = 0
-            return
-        }
+        guard isMeetingRecordingActive, !isMeetingPaused, !isAutoStoppingForSilence else { return }
 
         let currentLevel: Float
         switch activeMeetingSource {
         case .micOnly:
-            currentLevel = recorder.audioLevel
+            currentLevel = recorder.rawAudioLevel
         case .systemOnly:
-            currentLevel = systemCapture.audioLevel
+            currentLevel = systemCapture.rawAudioLevel
         case .micAndSystem:
-            currentLevel = max(recorder.audioLevel, systemCapture.audioLevel)
+            currentLevel = max(recorder.rawAudioLevel, systemCapture.rawAudioLevel)
         }
 
-        let silenceThreshold: Float = 0.03
-        if currentLevel < silenceThreshold {
-            continuousSilenceSeconds += 1
-            let thresholdSeconds = max(60, store.settings.silenceGuardMinutes * 60)
-            if continuousSilenceSeconds >= thresholdSeconds && !isShowingSilenceGuardPrompt {
-                isShowingSilenceGuardPrompt = true
-                WipaLogger.shared.info("SilenceGuard", "Sustained silence reached \(continuousSilenceSeconds)s — prompting user on Mini-Bar")
-                if store.settings.enableSoundFeedback {
-                    WipaSoundService.shared.playStart()
-                }
+        let action = silenceGuardState.tick(
+            audioLevel: currentLevel,
+            enabled: store.settings.enableSilenceGuard,
+            thresholdMinutes: store.settings.silenceGuardMinutes,
+            autoStopEnabled: store.settings.silenceGuardAutoStop,
+            elapsedSeconds: activeMeetingElapsedTime,
+            maxRecordingHours: store.settings.maxRecordingHours
+        )
+        syncSilenceGuardPublishedState()
+
+        switch action {
+        case .none:
+            break
+        case .showPrompt:
+            let reason = silenceGuardState.consecutiveHallucinationSegments >= SilenceGuardState.hallucinationTriggerCount
+                ? "hallucination-loop(\(silenceGuardState.consecutiveHallucinationSegments))"
+                : "silence(\(continuousSilenceSeconds)s)"
+            let countdownNote = store.settings.silenceGuardAutoStop
+                ? " (auto-stop countdown \(SilenceGuardState.autoStopCountdownDuration)s)"
+                : ""
+            WipaLogger.shared.info("SilenceGuard", "Triggered by \(reason) — prompting user on Mini-Bar\(countdownNote)")
+            if store.settings.enableSoundFeedback {
+                WipaSoundService.shared.playStart()
             }
-        } else {
-            continuousSilenceSeconds = 0
-            if isShowingSilenceGuardPrompt {
-                isShowingSilenceGuardPrompt = false
+        case .autoStop:
+            isAutoStoppingForSilence = true
+            let wasHallucination = silenceGuardState.consecutiveHallucinationSegments >= SilenceGuardState.hallucinationTriggerCount
+            WipaLogger.shared.info("SilenceGuard", "Auto-stop countdown reached 0 (hallucinationLoop=\(wasHallucination)) — finishing meeting recording automatically")
+            stopSilenceGuardTimer()
+            let title = draftMeetingTitle
+            let template = draftMeetingTemplate
+            let skipSummary = store.settings.skipAutoSummarizeOnUnattendedStop
+            let note = skipSummary
+                ? L10n.t(
+                    "หยุดการบันทึกอัตโนมัติ (เงียบต่อเนื่อง) — บันทึกเสียงและคำถอดเสียงแล้วโดยยังไม่เรียก AI สรุปเพื่อประหยัดค่า API",
+                    "Recording auto-stopped (sustained silence) — saved audio & transcript locally without calling paid AI."
+                )
+                : L10n.t(
+                    "หยุดการบันทึกอัตโนมัติเนื่องจากเงียบต่อเนื่อง",
+                    "Recording auto-stopped due to sustained silence"
+                )
+            Task { [weak self] in
+                guard let self else { return }
+                await self.finishMeetingRecording(
+                    title: title,
+                    template: template,
+                    skipAutoSummarize: skipSummary,
+                    unattendedStopNote: note
+                )
+                if self.store.settings.enableSoundFeedback {
+                    WipaSoundService.shared.playSuccess()
+                }
+                self.isAutoStoppingForSilence = false
+            }
+        case .maxDurationStop:
+            isAutoStoppingForSilence = true
+            let maxHrs = store.settings.maxRecordingHours
+            WipaLogger.shared.warning("SilenceGuard", "Max recording duration cap (\(maxHrs)h) reached — auto-stopping recording")
+            stopSilenceGuardTimer()
+            let title = draftMeetingTitle
+            let template = draftMeetingTemplate
+            let skipSummary = store.settings.skipAutoSummarizeOnUnattendedStop
+            let note = L10n.t(
+                "หยุดการบันทึกอัตโนมัติเมื่อครบเพดาน \(maxHrs) ชม. — บันทึกไฟล์ไว้แล้วโดยยังไม่เรียก AI สรุปอัตโนมัติ",
+                "Recording auto-stopped at \(maxHrs)h safety cap — saved locally without auto-calling paid AI."
+            )
+            Task { [weak self] in
+                guard let self else { return }
+                await self.finishMeetingRecording(
+                    title: title,
+                    template: template,
+                    skipAutoSummarize: skipSummary,
+                    unattendedStopNote: note
+                )
+                if self.store.settings.enableSoundFeedback {
+                    WipaSoundService.shared.playSuccess()
+                }
+                self.isAutoStoppingForSilence = false
             }
         }
     }
@@ -858,6 +1302,9 @@ final class WipaCoordinator: ObservableObject {
             systemCapture.setPaused(nextPaused)
             AutoSlideCaptureService.shared.setPaused(nextPaused)
             LiveMeetingTranscriptionService.shared.setPaused(nextPaused)
+            if nextPaused {
+                snoozeSilenceGuard()
+            }
             return
         }
         if recorder.isPaused {
@@ -870,6 +1317,7 @@ final class WipaCoordinator: ObservableObject {
             systemCapture.setPaused(true)
             AutoSlideCaptureService.shared.setPaused(true)
             LiveMeetingTranscriptionService.shared.setPaused(true)
+            snoozeSilenceGuard()
         }
     }
 
@@ -985,7 +1433,12 @@ final class WipaCoordinator: ObservableObject {
         WipaLogger.shared.info("Meeting", "Cancelled and discarded meeting recording (discardedSlides=\(discardedSlides.count))")
     }
 
-    func finishMeetingRecording(title: String, template: SummaryTemplate) async {
+    func finishMeetingRecording(
+        title: String,
+        template: SummaryTemplate,
+        skipAutoSummarize: Bool = false,
+        unattendedStopNote: String? = nil
+    ) async {
         AutoSlideCaptureService.shared.stop()
         stopSilenceGuardTimer()
         systemCapture.cancelLiveOCRQueue()
@@ -1085,7 +1538,11 @@ final class WipaCoordinator: ObservableObject {
             return
         }
 
-        await commitAndProcessMeeting(pending)
+        await commitAndProcessMeeting(
+            pending,
+            skipAutoSummarize: skipAutoSummarize,
+            unattendedStopNote: unattendedStopNote
+        )
     }
 
     func confirmKeepPendingMeeting() async {
@@ -1113,7 +1570,27 @@ final class WipaCoordinator: ObservableObject {
             .count
     }
 
-    private func commitAndProcessMeeting(_ pending: PendingAccidentalMeetingStop) async {
+    private func isPaidCloudProvider(_ provider: AIProvider) -> Bool {
+        switch provider {
+        case .gemini, .claudeAPI, .openAI, .openAICompatible, .anthropicCompatible:
+            return true
+        case .onDevice, .openThai, .claudeCLI, .codexCLI, .agyCLI, .thClawsCLI:
+            return false
+        }
+    }
+
+    private func commitAndProcessMeeting(
+        _ pending: PendingAccidentalMeetingStop,
+        skipAutoSummarize: Bool = false,
+        unattendedStopNote: String? = nil
+    ) async {
+        let fullText = pending.transcript.map { "[\($0.timestamp)] \($0.speaker): \($0.text)" }.joined(separator: "\n")
+        let effectiveSummaryProvider = ai.effectiveProvider(settings: store.settings)
+        let isHugePaidRecording = store.settings.skipAutoSummarizeOnUnattendedStop
+            && isPaidCloudProvider(effectiveSummaryProvider)
+            && (pending.durationSeconds >= 7200 || fullText.count >= 100_000)
+        let shouldSkipAutoSummarize = skipAutoSummarize || isHugePaidRecording
+
         let meeting = MeetingRecording(
             title: pending.title,
             durationSeconds: pending.durationSeconds,
@@ -1125,13 +1602,22 @@ final class WipaCoordinator: ObservableObject {
             slides: pending.slides,
             slideTimeline: pending.slideTimeline,
             transcript: pending.transcript,
-            fullTranscriptText: pending.transcript.map { "[\($0.timestamp)] \($0.speaker): \($0.text)" }.joined(separator: "\n"),
+            fullTranscriptText: fullText,
             liveDigests: pending.liveDigests,
-            isProcessing: true
+            isProcessing: !shouldSkipAutoSummarize
         )
         store.meetings.insert(meeting, at: 0)
         store.selectedMeetingID = meeting.id
-        WipaLogger.shared.info("Meeting", "Committed meeting recording (source=\(pending.audioSource.rawValue), duration=\(String(format: "%.1f", pending.durationSeconds))s, slides=\(pending.slides.count))")
+        WipaLogger.shared.info("Meeting", "Committed meeting recording (source=\(pending.audioSource.rawValue), duration=\(String(format: "%.1f", pending.durationSeconds))s, slides=\(pending.slides.count), skipAutoSummarize=\(shouldSkipAutoSummarize))")
+
+        if shouldSkipAutoSummarize {
+            store.lastStatusBanner = unattendedStopNote ?? L10n.t(
+                "บันทึกยาวมาก (\(Int(pending.durationSeconds / 60)) นาที) — บันทึกไว้แล้วโดยยังไม่เรียก Paid AI อัตโนมัติ (ลบช่วงเงียบก่อนแล้วกด Summarize ได้เลย)",
+                "Long recording (\(Int(pending.durationSeconds / 60)) min) — saved locally without auto-calling paid AI. Trim quiet sections first, then click Summarize."
+            )
+            return
+        }
+
         await processMeeting(meetingID: meeting.id, template: pending.template, micOnlyURL: pending.micOnlyURL)
     }
 
@@ -1226,6 +1712,195 @@ final class WipaCoordinator: ObservableObject {
             store.meetings[idx].isProcessing = false
         }
         WipaLogger.shared.info("Meeting", "Cancelled processing for meeting \(meetingID)")
+    }
+
+    func deleteTranscriptSegments(meetingID: UUID, segmentIDs: Set<UUID>) {
+        guard !segmentIDs.isEmpty,
+              let idx = store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
+        let beforeCount = store.meetings[idx].transcript.count
+        let remaining = TranscriptRangeHelper.removingSegments(in: store.meetings[idx].transcript, ids: segmentIDs)
+        let deletedCount = beforeCount - remaining.count
+        guard deletedCount > 0 else { return }
+
+        store.meetings[idx].transcript = remaining
+        store.meetings[idx].fullTranscriptText = TranscriptRangeHelper.buildFullTranscriptText(from: remaining)
+        store.lastStatusBanner = L10n.t(
+            "ลบข้อความถอดเสียงออกแล้ว \(deletedCount) ท่อน",
+            "Deleted \(deletedCount) transcript segment\(deletedCount == 1 ? "" : "s")"
+        )
+        WipaLogger.shared.info("Meeting", "Deleted \(deletedCount) transcript segments from meeting \(meetingID)")
+    }
+
+    func retranscribeSelectedSegments(
+        meetingID: UUID,
+        segmentIDs: Set<UUID>,
+        transcriptionMode: MeetingTranscriptionMode = .auto,
+        languageOverride: SpeechLanguage? = nil,
+        useVoiceIsolation: Bool = false
+    ) async {
+        guard !segmentIDs.isEmpty,
+              let idx = store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
+        let meeting = store.meetings[idx]
+        let runs = TranscriptRangeHelper.contiguousRuns(for: segmentIDs, in: meeting.transcript)
+        guard !runs.isEmpty else { return }
+
+        // Process each contiguous run sequentially so we never saturate the local ASR server
+        for run in runs {
+            guard let first = run.first, let last = run.last else { continue }
+            guard let freshIdx = store.meetings.firstIndex(where: { $0.id == meetingID }) else { break }
+            let freshMeeting = store.meetings[freshIdx]
+            let firstRange = TranscriptRangeHelper.segmentTimeRange(
+                for: first,
+                in: freshMeeting.transcript,
+                totalDuration: freshMeeting.durationSeconds
+            )
+            let lastRange = TranscriptRangeHelper.segmentTimeRange(
+                for: last,
+                in: freshMeeting.transcript,
+                totalDuration: freshMeeting.durationSeconds
+            )
+            let targetID: UUID? = (run.count == 1) ? first.id : nil
+            await retranscribeMeetingRange(
+                meetingID: meetingID,
+                targetSegmentID: targetID,
+                startTime: firstRange.start,
+                endTime: max(firstRange.end, lastRange.end),
+                transcriptionMode: transcriptionMode,
+                languageOverride: languageOverride,
+                useVoiceIsolation: useVoiceIsolation
+            )
+        }
+    }
+
+    func retranscribeMeetingRange(
+        meetingID: UUID,
+        targetSegmentID: UUID? = nil,
+        startTime: TimeInterval,
+        endTime: TimeInterval,
+        transcriptionMode: MeetingTranscriptionMode = .auto,
+        languageOverride: SpeechLanguage? = nil,
+        useVoiceIsolation: Bool = false
+    ) async {
+        guard let index = store.meetings.firstIndex(where: { $0.id == meetingID }) else { return }
+        let meeting = store.meetings[index]
+
+        // Prefer matching track audio when re-transcribing a single track-tagged segment
+        let targetTrack = targetSegmentID.flatMap { id in
+            meeting.transcript.first(where: { $0.id == id })?.sourceTrack
+        }
+        let sourceURL: URL = {
+            if targetTrack == "mic", let micName = meeting.micAudioFileName {
+                let u = store.audioURL(for: micName)
+                if FileManager.default.fileExists(atPath: u.path) { return u }
+            }
+            if targetTrack == "system", let sysName = meeting.systemAudioFileName {
+                let u = store.audioURL(for: sysName)
+                if FileManager.default.fileExists(atPath: u.path) { return u }
+            }
+            return store.audioURL(for: meeting.audioFileName)
+        }()
+
+        guard FileManager.default.fileExists(atPath: sourceURL.path) else {
+            errorMessage = L10n.t("ไม่พบไฟล์เสียงสำหรับการถอดเสียงใหม่", "Audio file not found for re-transcription.")
+            return
+        }
+
+        let measuredDuration = VoiceIsolationService.shared.audioDuration(of: sourceURL)
+        let totalDuration = measuredDuration > 0 ? measuredDuration : meeting.durationSeconds
+        let clampedStart = max(0, min(startTime, totalDuration))
+        let clampedEnd = max(clampedStart, min(endTime, totalDuration))
+        guard clampedEnd - clampedStart >= 0.2 else {
+            errorMessage = L10n.t("ช่วงเวลาที่เลือกสั้นเกินไป (ต้องยาวอย่างน้อย 0.2 วินาที)", "Selected time range is too short (minimum 0.2 seconds).")
+            return
+        }
+
+        if let segID = targetSegmentID {
+            retranscribingSegmentIDs.insert(segID)
+        } else {
+            retranscribingRangeMeetingIDs.insert(meetingID)
+        }
+        defer {
+            if let segID = targetSegmentID {
+                retranscribingSegmentIDs.remove(segID)
+            } else {
+                retranscribingRangeMeetingIDs.remove(meetingID)
+            }
+        }
+
+        let rangeLabel = "\(TranscriptRangeHelper.formatTimestamp(clampedStart))–\(TranscriptRangeHelper.formatTimestamp(clampedEnd))"
+        store.lastStatusBanner = L10n.t(
+            "กำลังถอดเสียงช่วง \(rangeLabel) ใหม่...",
+            "Re-transcribing \(rangeLabel)..."
+        )
+
+        guard let clipURL = await VoiceIsolationService.shared.extractAudioClip(
+            from: sourceURL,
+            startTime: clampedStart,
+            endTime: clampedEnd
+        ) else {
+            errorMessage = L10n.t("ไม่สามารถตัดไฟล์เสียงช่วง \(rangeLabel) ได้", "Could not slice audio for \(rangeLabel).")
+            return
+        }
+        defer { try? FileManager.default.removeItem(at: clipURL) }
+
+        do {
+            let result = try await AIUsageContext.$current.withValue(
+                AIUsageContext(feature: .asrTranscription, meetingID: meetingID)
+            ) {
+                try await self.ai.transcribeMeetingAudioRange(
+                    clipURL: clipURL,
+                    startTime: clampedStart,
+                    endTime: clampedEnd,
+                    transcriptionMode: transcriptionMode,
+                    languageOverride: languageOverride,
+                    useVoiceIsolation: useVoiceIsolation,
+                    dictionaryContext: self.store.dictionaryPromptContext(),
+                    settings: self.store.settings
+                )
+            }
+
+            let cleanedText = store.applyDictionary(to: result.text).trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanedDiarized = result.diarizedSegments?.map { seg -> TranscriptSegment in
+                var copy = seg
+                copy.text = store.applyDictionary(to: seg.text).trimmingCharacters(in: .whitespacesAndNewlines)
+                return copy
+            }.filter { !$0.text.isEmpty }
+
+            guard !cleanedText.isEmpty || !(cleanedDiarized ?? []).isEmpty else {
+                store.lastStatusBanner = L10n.t(
+                    "ไม่พบเสียงพูดในช่วง \(rangeLabel)",
+                    "No speech detected in \(rangeLabel)"
+                )
+                return
+            }
+
+            if let updatedIdx = store.meetings.firstIndex(where: { $0.id == meetingID }) {
+                let updatedSegments = TranscriptRangeHelper.replacingRange(
+                    in: store.meetings[updatedIdx].transcript,
+                    targetSegmentID: targetSegmentID,
+                    startTime: clampedStart,
+                    endTime: clampedEnd,
+                    replacementText: cleanedText,
+                    diarizedSegments: cleanedDiarized
+                )
+                store.meetings[updatedIdx].transcript = updatedSegments
+                store.meetings[updatedIdx].fullTranscriptText = TranscriptRangeHelper.buildFullTranscriptText(from: updatedSegments)
+                store.lastStatusBanner = L10n.t(
+                    "ถอดเสียงช่วง \(rangeLabel) ใหม่เรียบร้อยแล้ว",
+                    "Re-transcribed \(rangeLabel)"
+                )
+                WipaLogger.shared.info("Meeting", "Re-transcribed range \(rangeLabel) for meeting \(meetingID) (targetSegment=\(targetSegmentID?.uuidString ?? "range"))")
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            WipaLogger.shared.error("Meeting", "Range re-transcribe failed (\(rangeLabel)): \(error.localizedDescription)")
+            errorMessage = error.localizedDescription
+            store.lastStatusBanner = L10n.t(
+                "ถอดเสียงช่วง \(rangeLabel) ไม่สำเร็จ: \(error.localizedDescription)",
+                "Failed to re-transcribe \(rangeLabel): \(error.localizedDescription)"
+            )
+        }
     }
 
     func processMeeting(

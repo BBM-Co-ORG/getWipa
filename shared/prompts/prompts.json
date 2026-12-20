@@ -7,6 +7,7 @@
       "natural": 48,
       "casual": 48,
       "ai_prompt": 36,
+      "prompt_enhancer": 0,
       "formal": 0,
       "bullets": 0,
       "technical": 0
@@ -38,6 +39,7 @@
       "auto_context": "Tone: Clear, natural, well-paced written prose matching the speaker's language and target app context.",
       "natural": "Tone: Clear, natural, well-paced written prose matching the speaker's language and target app context.",
       "ai_prompt": "Tone (Interactive AI Chat / AI Agent Prompt):\n- Write a crisp, actionable prompt directed at an AI assistant or coding agent in the speaker's language (Thai or mixed Thai-English).\n- For short instructions (1-2 sentences), keep it direct, clear, and concise in a single paragraph.\n- For longer multi-part requests with multiple requirements or constraints, organize cleanly into a short goal line followed by concise bullet points (requirements / constraints) WITHOUT inventing any extra requirements the speaker did not say.\n- Preserve exact file names, code identifiers, CLI commands, and technical terms verbatim.",
+      "prompt_enhancer": "Tone (Prompt Enhancer / Prompt Optimizer):\n- Transform the speaker's rough spoken idea or draft prompt into a clear, high-impact, ready-to-paste prompt for an AI assistant or coding agent in the speaker's language (Thai, English, or mixed Thai-English).\n- Clarify the core objective, add a helpful role/context when appropriate, organize requirements/steps/constraints cleanly, and specify a practical output format or edge-case checks where relevant.\n- Keep it concise, actionable, and practical — avoid bloated filler or unnecessary fluff.\n- Preserve exact file names, code identifiers, CLI commands, URLs, numbers, and technical terms verbatim.\n- Output ONLY the final enhanced prompt ready to paste — never add preambles, meta-commentary, or enclosing quotes.",
       "formal": "Tone: Polite, well-structured formal business prose suitable for emails, clients, or official documents.",
       "casual": "Tone: Friendly, concise, natural chat tone suitable for Slack, LINE, or team messaging.",
       "bullets": "Tone: Organize the spoken ideas into crisp bullet points with clear wording.",

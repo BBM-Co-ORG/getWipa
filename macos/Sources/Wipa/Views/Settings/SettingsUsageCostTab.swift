@@ -29,10 +29,41 @@ struct SettingsUsageCostView: View {
         )
     }
 
+    private var isTHB: Bool {
+        store.settings.usageCurrency == "THB"
+    }
+
+    private var effectiveUsdToThb: Double {
+        tracker.effectiveUsdToThb
+    }
+
+    private var customRateBinding: Binding<Double> {
+        Binding(
+            get: { tracker.effectiveUsdToThb },
+            set: { newValue in
+                let clamped = min(200, max(1, newValue))
+                store.settings.customUsdToThb = abs(clamped - tracker.pricing.usdToThb) < 0.01 ? 0.0 : clamped
+            }
+        )
+    }
+
     private var budgetBinding: Binding<Double> {
         Binding(
-            get: { store.settings.monthlyBudgetUSD },
-            set: { store.settings.monthlyBudgetUSD = max(0, $0) }
+            get: {
+                let usd = store.settings.monthlyBudgetUSD
+                if isTHB {
+                    return ((usd * effectiveUsdToThb) * 100).rounded() / 100
+                }
+                return (usd * 100).rounded() / 100
+            },
+            set: { newValue in
+                let clamped = max(0, newValue)
+                if isTHB {
+                    store.settings.monthlyBudgetUSD = clamped / effectiveUsdToThb
+                } else {
+                    store.settings.monthlyBudgetUSD = clamped
+                }
+            }
         )
     }
 
@@ -192,16 +223,16 @@ struct SettingsUsageCostView: View {
             HStack(spacing: 8) {
                 Image(systemName: isOver ? "exclamationmark.triangle.fill" : "gauge.with.dots.needle.33percent")
                     .foregroundStyle(isOver ? WipaTheme.statusRecording : (isWarning ? WipaTheme.agentIcon : WipaTheme.aiInk))
-                Text(L10n.t("งบประมาณ API รายเดือน (Soft Budget Guard)", "Monthly API Budget Guard"))
+                Text(L10n.t("งบประมาณ API รายเดือน", "Monthly API Budget Guard"))
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(WipaTheme.textPrimary)
                 Spacer()
-                Text(L10n.t("งบ (USD):", "Budget (USD):"))
+                Text(isTHB ? L10n.t("งบ (฿):", "Budget (THB):") : L10n.t("งบ ($):", "Budget (USD):"))
                     .font(.caption)
                     .foregroundStyle(WipaTheme.textSecondary)
-                TextField("0", value: budgetBinding, format: .number)
+                TextField("0", value: budgetBinding, format: .number.precision(.fractionLength(0...2)))
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 72)
+                    .frame(width: 82)
                     .controlSize(.small)
                 Text(L10n.t("(0 = ไม่จำกัด)", "(0 = Off)"))
                     .font(.caption2)
@@ -211,6 +242,22 @@ struct SettingsUsageCostView: View {
             if budget > 0 {
                 ProgressView(value: ratio)
                     .tint(isOver ? WipaTheme.statusRecording : (isWarning ? WipaTheme.agentIcon : WipaTheme.aiInk))
+                Toggle(
+                    L10n.t(
+                        "หยุดเรียก Cloud API อัตโนมัติเมื่อถึงงบรายเดือน",
+                        "Block paid cloud API calls automatically when cap is reached"
+                    ),
+                    isOn: $store.settings.enforceMonthlyBudgetCap
+                )
+                .font(.caption)
+                Toggle(
+                    L10n.t(
+                        "สลับไปใช้โหมด Local อัตโนมัติเมื่อถึงงบ (แทนการหยุดทำงาน)",
+                        "Auto-fallback to Local mode when cap is reached (instead of stopping)"
+                    ),
+                    isOn: $store.settings.fallbackToLocalOnBudgetCap
+                )
+                .font(.caption)
                 HStack {
                     Text(L10n.t(
                         "ใช้ไปเดือนนี้ \(tracker.formatCurrency(spent)) จากงบ \(tracker.formatCurrency(budget)) (\(Int((spent / budget) * 100))%)",
@@ -242,12 +289,26 @@ struct SettingsUsageCostView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(WipaTheme.textPrimary)
                 Spacer()
-                Text(L10n.t(
-                    "ราคาอ้างอิงอัปเดต \(tracker.pricing.updatedAt) (1 USD ≈ ฿\(String(format: "%.1f", tracker.pricing.usdToThb)))",
-                    "Reference pricing \(tracker.pricing.updatedAt) (1 USD ≈ ฿\(String(format: "%.1f", tracker.pricing.usdToThb)))"
-                ))
-                .font(.caption2)
-                .foregroundStyle(WipaTheme.textTertiary)
+                HStack(spacing: 6) {
+                    Text(L10n.t("ราคาอ้างอิง \(tracker.pricing.updatedAt) • 1 USD =", "Ref \(tracker.pricing.updatedAt) • 1 USD ="))
+                        .font(.caption2)
+                        .foregroundStyle(WipaTheme.textTertiary)
+                    TextField("34.5", value: customRateBinding, format: .number.precision(.fractionLength(0...2)))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 54)
+                        .controlSize(.mini)
+                    Text("฿")
+                        .font(.caption2)
+                        .foregroundStyle(WipaTheme.textTertiary)
+                    Button {
+                        tracker.reloadPricing()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 10))
+                    }
+                    .buttonStyle(.borderless)
+                    .help(L10n.t("โหลดตารางราคาใหม่ (pricing_override.json)", "Reload pricing catalog (pricing_override.json)"))
+                }
             }
 
             if summary.byProvider.isEmpty {
@@ -337,10 +398,10 @@ struct SettingsUsageCostView: View {
                                 .font(.system(size: 11))
                                 .foregroundStyle(WipaTheme.textSecondary)
                             if row.totalTokens > 0 {
-                                Text("\(AIUsageTracker.formatTokenCount(row.totalTokens)) tok")
+                                Text("\(AIUsageTracker.formatTokenCount(row.totalTokens)) \(L10n.t("โทเค็น", "tok"))")
                                     .font(.system(size: 11, design: .monospaced))
                                     .foregroundStyle(WipaTheme.textTertiary)
-                                    .frame(minWidth: 68, alignment: .trailing)
+                                    .frame(minWidth: 76, alignment: .trailing)
                             }
                             Text(row.costUSD > 0 ? tracker.formatCurrency(row.costUSD) : L10n.t("ฟรี", "Free"))
                                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
@@ -394,11 +455,11 @@ struct SettingsUsageCostView: View {
                                 .lineLimit(1)
                             Spacer()
                             if ev.totalTokens > 0 {
-                                Text("\(ev.isEstimated ? "~" : "")\(AIUsageTracker.formatTokenCount(ev.totalTokens)) tok")
+                                Text("\(ev.isEstimated ? "~" : "")\(AIUsageTracker.formatTokenCount(ev.totalTokens)) \(L10n.t("โทเค็น", "tok"))")
                                     .font(.system(size: 10.5, design: .monospaced))
                                     .foregroundStyle(WipaTheme.textTertiary)
                             } else if ev.audioSeconds > 0 {
-                                Text(String(format: "%.0fs", ev.audioSeconds))
+                                Text(String(format: "%.0f%@", ev.audioSeconds, L10n.t("วิ", "s")))
                                     .font(.system(size: 10.5, design: .monospaced))
                                     .foregroundStyle(WipaTheme.textTertiary)
                             }
@@ -451,13 +512,13 @@ struct SettingsUsageCostView: View {
     private func rowMetricsText(_ row: ProviderUsageRow) -> String {
         var parts: [String] = []
         if row.inputTokens + row.outputTokens > 0 {
-            parts.append("\(AIUsageTracker.formatTokenCount(row.inputTokens)) in / \(AIUsageTracker.formatTokenCount(row.outputTokens)) out")
+            parts.append("\(AIUsageTracker.formatTokenCount(row.inputTokens)) \(L10n.t("เข้า", "in")) / \(AIUsageTracker.formatTokenCount(row.outputTokens)) \(L10n.t("ออก", "out"))")
         }
         if row.audioSeconds > 0 {
-            parts.append(String(format: "%.1f min", row.audioSeconds / 60.0))
+            parts.append(String(format: "%.1f %@", row.audioSeconds / 60.0, L10n.t("นาที", "min")))
         }
         if row.imageCount > 0 {
-            parts.append("\(row.imageCount) img")
+            parts.append("\(row.imageCount) \(L10n.t("ภาพ", "img"))")
         }
         return parts.isEmpty ? "—" : parts.joined(separator: " • ")
     }
@@ -465,11 +526,11 @@ struct SettingsUsageCostView: View {
     private func formatAudioAndImages(audioSeconds: Double, images: Int) -> String {
         let mins = audioSeconds / 60.0
         if mins > 0 && images > 0 {
-            return String(format: "%.1f min • %d img", mins, images)
+            return String(format: "%.1f %@ • %d %@", mins, L10n.t("นาที", "min"), images, L10n.t("ภาพ", "img"))
         } else if mins > 0 {
-            return String(format: "%.1f min audio", mins)
+            return String(format: "%.1f %@", mins, L10n.t("นาทีเสียง", "min audio"))
         } else if images > 0 {
-            return "\(images) slides OCR"
+            return "\(images) \(L10n.t("สไลด์ OCR", "slides OCR"))"
         }
         return L10n.t("ข้อความล้วน", "Text only")
     }

@@ -15,6 +15,7 @@ Keep changes modular, cross-platform aligned, and verified with tests before fin
 3. **Keep `shared/` as Single Source of Truth:** When updating models, prompts, or pricing, update `shared/` first and sync platform copies (e.g., `shared/pricing/pricing.json` → `macos/Sources/Wipa/Resources/pricing.json`).
 4. **Preserve bilingual UI:** All user-facing strings on macOS MUST use `L10n.t("ไทย", "English")`.
 5. **Keep secrets & weights out of git:** Never commit API keys, recordings, or model weights. Runtime data belongs in `~/Library/Application Support/Wipa/`.
+6. **Confirm destructive UI actions:** Any destructive action (deleting notes, transcript segments, models, or clearing history) MUST require explicit user confirmation before executing.
 
 ## Verification Commands
 ```bash

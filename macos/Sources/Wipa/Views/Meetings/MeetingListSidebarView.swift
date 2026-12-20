@@ -89,6 +89,16 @@ extension MeetingsView {
                     } else if !meeting.isProcessing && meeting.summary == nil {
                         WipaPillBadge(text: L10n.t("ยังไม่ได้สรุป", "Not Summarized"), ink: WipaTheme.agentInk, tint: WipaTheme.agentSoft)
                     }
+                    let noteUsage = AIUsageTracker.shared.summary(forMeetingID: meeting.id)
+                    if noteUsage.totalCalls > 0 {
+                        let isPaid = noteUsage.totalCostUSD > 0
+                        WipaPillBadge(
+                            text: isPaid ? AIUsageTracker.shared.formatCurrency(noteUsage.totalCostUSD) : L10n.t("Local ฟรี", "Local Free"),
+                            icon: isPaid ? "dollarsign.circle" : "leaf.fill",
+                            ink: isPaid ? WipaTheme.aiInk : WipaTheme.statusReady,
+                            tint: isPaid ? WipaTheme.aiSoft : WipaTheme.statusReadySoft
+                        )
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -222,6 +222,7 @@ enum OpenThaiLatencyProfile: String, Codable, CaseIterable, Identifiable {
 enum DictationStyle: String, Codable, CaseIterable, Identifiable {
     case autoContext = "auto_context"
     case aiPrompt = "ai_prompt"
+    case promptEnhancer = "prompt_enhancer"
     case natural = "natural"
     case formal = "formal"
     case casual = "casual"
@@ -234,6 +235,7 @@ enum DictationStyle: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .autoContext: return L10n.t("อัตโนมัติตามแอป (Smart Tone)", "Auto by App (Smart Tone)")
         case .aiPrompt: return L10n.t("สั่งงาน AI / Prompt (Structured)", "AI Chat / Agent Prompt")
+        case .promptEnhancer: return L10n.t("ช่วยเขียน/ปรับปรุง Prompt (Prompt Enhancer)", "Prompt Enhancer / Optimizer")
         case .natural: return L10n.t("ธรรมชาติ (Clean Natural)", "Clean Natural")
         case .formal: return L10n.t("ทางการ / อีเมล (Formal)", "Formal / Email")
         case .casual: return L10n.t("แชทสบายๆ (Casual)", "Casual Chat")
@@ -246,6 +248,7 @@ enum DictationStyle: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .autoContext: return L10n.t("อัตโนมัติ", "Auto")
         case .aiPrompt: return "AI Prompt"
+        case .promptEnhancer: return L10n.t("ขยาย Prompt", "Enhance Prompt")
         case .natural: return L10n.t("ธรรมชาติ", "Natural")
         case .formal: return L10n.t("ทางการ", "Formal")
         case .casual: return L10n.t("แชทสบายๆ", "Casual")
@@ -275,6 +278,16 @@ enum DictationStyle: String, Codable, CaseIterable, Identifiable {
             - For short instructions (1-2 sentences), keep it direct, clear, and concise in a single paragraph.
             - For longer multi-part requests with multiple requirements or constraints, organize cleanly into a short goal line followed by concise bullet points (requirements / constraints) WITHOUT inventing any extra requirements the speaker did not say.
             - Preserve exact file names, code identifiers, CLI commands, and technical terms verbatim.
+            """
+        case .promptEnhancer:
+            return """
+            \(coreRules)
+            Tone (Prompt Enhancer / Prompt Optimizer):
+            - Transform the speaker's rough spoken idea or draft prompt into a clear, high-impact, ready-to-paste prompt for an AI assistant or coding agent in the speaker's language (Thai, English, or mixed Thai-English).
+            - Clarify the core objective, add a helpful role/context when appropriate, organize requirements/steps/constraints cleanly, and specify a practical output format or edge-case checks where relevant.
+            - Keep it concise, actionable, and practical — avoid bloated filler or unnecessary fluff.
+            - Preserve exact file names, code identifiers, CLI commands, URLs, numbers, and technical terms verbatim.
+            - Output ONLY the final enhanced prompt ready to paste — never add preambles, meta-commentary, or enclosing quotes.
             """
         case .formal:
             return "\(coreRules)\nTone: Polite, well-structured formal business prose suitable for emails, clients, or official documents."
@@ -816,11 +829,18 @@ struct AppSettings: Codable, Equatable {
     var enableAutoMeetingDetection: Bool = true
     var enableSilenceGuard: Bool = true
     var silenceGuardMinutes: Int = 5
+    var silenceGuardAutoStop: Bool = true
+    var maxRecordingHours: Int = 4
+    var skipAutoSummarizeOnUnattendedStop: Bool = true
     var ignoredMeetingApps: [String] = []
     var mcpServerEnabled: Bool = true
     var mcpServerPort: Int = 38490
     var monthlyBudgetUSD: Double = 0.0
+    var enforceMonthlyBudgetCap: Bool = true
+    var fallbackToLocalOnBudgetCap: Bool = false
+    var enableLiveMeetingDigest: Bool = true
     var usageCurrency: String = "THB"
+    var customUsdToThb: Double = 0.0
 
     enum CodingKeys: String, CodingKey {
         case appLanguage, appearance, glassFinish, dictationHotkey, agentHotkey, slideCaptureHotkey, holdToTalkKey, enableDoubleTapHandsFree
@@ -838,9 +858,9 @@ struct AppSettings: Codable, Equatable {
         case language, dictationStyle, dictationPolishSpeed, enableContextAwareness, enableVoiceCommandMode, autoPasteEnabled, preserveClipboardOnAutoPaste, enableSoundFeedback, enableVoiceAutoSubmit, showFloatingHUD
         case webhookURL, workspaceNotesPath, defaultShortcutName
         case toolboxPinnedToolIDs, toolboxRecentToolIDs, toolboxLibraryIsGrid, taskGroups
-        case enableAutoMeetingDetection, enableSilenceGuard, silenceGuardMinutes, ignoredMeetingApps
+        case enableAutoMeetingDetection, enableSilenceGuard, silenceGuardMinutes, silenceGuardAutoStop, maxRecordingHours, skipAutoSummarizeOnUnattendedStop, ignoredMeetingApps
         case mcpServerEnabled, mcpServerPort
-        case monthlyBudgetUSD, usageCurrency
+        case monthlyBudgetUSD, enforceMonthlyBudgetCap, fallbackToLocalOnBudgetCap, enableLiveMeetingDigest, usageCurrency, customUsdToThb
     }
 
     init() {}
@@ -926,13 +946,22 @@ struct AppSettings: Codable, Equatable {
         enableAutoMeetingDetection = try c.decodeIfPresent(Bool.self, forKey: .enableAutoMeetingDetection) ?? true
         enableSilenceGuard = try c.decodeIfPresent(Bool.self, forKey: .enableSilenceGuard) ?? true
         silenceGuardMinutes = max(1, try c.decodeIfPresent(Int.self, forKey: .silenceGuardMinutes) ?? 5)
+        silenceGuardAutoStop = try c.decodeIfPresent(Bool.self, forKey: .silenceGuardAutoStop) ?? true
+        let rawMaxHours = try c.decodeIfPresent(Int.self, forKey: .maxRecordingHours) ?? 4
+        maxRecordingHours = max(0, min(24, rawMaxHours))
+        skipAutoSummarizeOnUnattendedStop = try c.decodeIfPresent(Bool.self, forKey: .skipAutoSummarizeOnUnattendedStop) ?? true
         ignoredMeetingApps = try c.decodeIfPresent([String].self, forKey: .ignoredMeetingApps) ?? []
         mcpServerEnabled = try c.decodeIfPresent(Bool.self, forKey: .mcpServerEnabled) ?? true
         let rawMCPPort = try c.decodeIfPresent(Int.self, forKey: .mcpServerPort) ?? 38490
         mcpServerPort = (1024...65535).contains(rawMCPPort) ? rawMCPPort : 38490
         monthlyBudgetUSD = max(0, try c.decodeIfPresent(Double.self, forKey: .monthlyBudgetUSD) ?? 0.0)
+        enforceMonthlyBudgetCap = try c.decodeIfPresent(Bool.self, forKey: .enforceMonthlyBudgetCap) ?? true
+        fallbackToLocalOnBudgetCap = try c.decodeIfPresent(Bool.self, forKey: .fallbackToLocalOnBudgetCap) ?? false
+        enableLiveMeetingDigest = try c.decodeIfPresent(Bool.self, forKey: .enableLiveMeetingDigest) ?? true
         let rawCurrency = try c.decodeIfPresent(String.self, forKey: .usageCurrency) ?? "THB"
         usageCurrency = (rawCurrency == "USD" || rawCurrency == "THB") ? rawCurrency : "THB"
+        let rawRate = try c.decodeIfPresent(Double.self, forKey: .customUsdToThb) ?? 0.0
+        customUsdToThb = (rawRate >= 1 && rawRate <= 200) ? rawRate : 0.0
     }
 
     func route(for task: AITaskType) -> TaskAIRoute {
@@ -1000,9 +1029,11 @@ struct DictationEntry: Identifiable, Codable, Equatable {
     var targetAppName: String? = nil
     var isVoiceCommandEdit: Bool = false
     var polishLatencySeconds: TimeInterval? = nil
+    var estimatedCostUSD: Double? = nil
+    var totalTokens: Int? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, createdAt, rawText, polishedText, style, language, durationSeconds, pastedAutomatically, providerUsed, targetAppName, isVoiceCommandEdit, polishLatencySeconds
+        case id, createdAt, rawText, polishedText, style, language, durationSeconds, pastedAutomatically, providerUsed, targetAppName, isVoiceCommandEdit, polishLatencySeconds, estimatedCostUSD, totalTokens
     }
 
     init(
@@ -1017,7 +1048,9 @@ struct DictationEntry: Identifiable, Codable, Equatable {
         providerUsed: AIProvider,
         targetAppName: String? = nil,
         isVoiceCommandEdit: Bool = false,
-        polishLatencySeconds: TimeInterval? = nil
+        polishLatencySeconds: TimeInterval? = nil,
+        estimatedCostUSD: Double? = nil,
+        totalTokens: Int? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -1031,6 +1064,8 @@ struct DictationEntry: Identifiable, Codable, Equatable {
         self.targetAppName = targetAppName
         self.isVoiceCommandEdit = isVoiceCommandEdit
         self.polishLatencySeconds = polishLatencySeconds
+        self.estimatedCostUSD = estimatedCostUSD
+        self.totalTokens = totalTokens
     }
 
     init(from decoder: Decoder) throws {
@@ -1047,6 +1082,8 @@ struct DictationEntry: Identifiable, Codable, Equatable {
         targetAppName = try c.decodeIfPresent(String.self, forKey: .targetAppName)
         isVoiceCommandEdit = try c.decodeIfPresent(Bool.self, forKey: .isVoiceCommandEdit) ?? false
         polishLatencySeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .polishLatencySeconds)
+        estimatedCostUSD = try c.decodeIfPresent(Double.self, forKey: .estimatedCostUSD)
+        totalTokens = try c.decodeIfPresent(Int.self, forKey: .totalTokens)
     }
 }
 

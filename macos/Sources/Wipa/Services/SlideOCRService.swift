@@ -313,6 +313,8 @@ final class SlideOCRService: ObservableObject {
         guard let url = URL(string: base + "/chat/completions") else {
             throw NSError(domain: "Wipa.SlideOCR", code: 1, userInfo: [NSLocalizedDescriptionKey: "URL ของ OpenThai OCR ไม่ถูกต้อง"])
         }
+        let isLocal = base.lowercased().contains("127.0.0.1") || base.lowercased().contains("localhost") || base.lowercased().contains("[::1]")
+        try AIService.shared.enforceMonthlyBudgetCapIfNeeded(settings: settings, isLocalEndpoint: isLocal)
 
         guard let jpegData = prepareVisionJPEG(from: imageURL, maxDimension: 1600) else {
             throw NSError(domain: "Wipa.SlideOCR", code: 2, userInfo: [NSLocalizedDescriptionKey: "ไม่สามารถเตรียมไฟล์ภาพสไลด์สำหรับ OCR ได้"])
@@ -355,7 +357,6 @@ final class SlideOCRService: ObservableObject {
 
         let (data, response) = try await URLSession.shared.data(for: req)
         let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
-        let isLocal = base.lowercased().contains("127.0.0.1") || base.lowercased().contains("localhost") || base.lowercased().contains("[::1]")
         let billing: AIBillingMode = isLocal ? .localFree : .apiMetered
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let errText = String(data: data, encoding: .utf8) ?? "HTTP error"
@@ -391,6 +392,7 @@ final class SlideOCRService: ObservableObject {
     // MARK: - Engine 2: Gemini Vision API
 
     private func callGeminiVisionOCR(imageURL: URL, settings: AppSettings) async throws -> String {
+        try AIService.shared.enforceMonthlyBudgetCapIfNeeded(settings: settings)
         let apiKey = settings.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !apiKey.isEmpty else {
             throw NSError(domain: "Wipa.SlideOCR", code: 10, userInfo: [NSLocalizedDescriptionKey: "ยังไม่ได้ใส่ Gemini API Key"])
@@ -473,6 +475,7 @@ final class SlideOCRService: ObservableObject {
     // MARK: - Engine 3: Anthropic Claude Vision API
 
     private func callClaudeVisionOCR(imageURL: URL, settings: AppSettings) async throws -> String {
+        try AIService.shared.enforceMonthlyBudgetCapIfNeeded(settings: settings)
         let apiKey = settings.claudeAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !apiKey.isEmpty else {
             throw NSError(domain: "Wipa.SlideOCR", code: 20, userInfo: [NSLocalizedDescriptionKey: "ยังไม่ได้ใส่ Claude API Key"])
@@ -549,6 +552,7 @@ final class SlideOCRService: ObservableObject {
             inputTokens: extracted?.inputTokens ?? 0,
             outputTokens: extracted?.outputTokens ?? AIUsageTracker.estimateTokens(for: text),
             cachedInputTokens: extracted?.cachedInputTokens ?? 0,
+            cacheCreationInputTokens: extracted?.cacheCreationInputTokens ?? 0,
             imageCount: 1,
             latencyMs: latency,
             status: .success,

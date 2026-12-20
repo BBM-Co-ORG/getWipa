@@ -35,7 +35,7 @@ final class WipaToolboxService: ObservableObject {
     func isToolActive(_ tool: WipaToolboxToolID) -> Bool {
         let coordinator = WipaCoordinator.shared
         switch tool {
-        case .quickDictate, .aiPromptDictate, .voiceEdit:
+        case .quickDictate, .aiPromptDictate, .promptEnhancerDictate, .voiceEdit:
             return coordinator.isDictationRecordingActive
         case .recordMeeting:
             return coordinator.isMeetingRecordingActive && coordinator.activeMeetingAudioSource == .micAndSystem
@@ -112,6 +112,19 @@ final class WipaToolboxService: ObservableObject {
                     await coordinator.finishAgentVoiceRecording()
                 } else {
                     await coordinator.startDictationRecording(isHold: false, isHandsFree: false, styleOverride: .aiPrompt)
+                }
+            }
+
+        case .promptEnhancerDictate:
+            dismissPopover?()
+            Task {
+                try? await Task.sleep(nanoseconds: 140_000_000)
+                if coordinator.isDictationRecordingActive {
+                    await coordinator.finishDictationRecording()
+                } else if coordinator.isAgentVoiceRecordingActive {
+                    await coordinator.finishAgentVoiceRecording()
+                } else {
+                    await coordinator.startDictationRecording(isHold: false, isHandsFree: false, styleOverride: .promptEnhancer)
                 }
             }
 

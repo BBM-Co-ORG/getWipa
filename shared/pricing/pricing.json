@@ -15,6 +15,7 @@
       "inputPer1MUSD": 0.10,
       "outputPer1MUSD": 0.40,
       "cachedInputPer1MUSD": 0.025,
+      "audioInputPer1MUSD": 0.30,
       "audioPerMinuteUSD": 0.002,
       "imagePerUnitUSD": 0.0
     },
@@ -24,6 +25,7 @@
       "inputPer1MUSD": 0.30,
       "outputPer1MUSD": 2.50,
       "cachedInputPer1MUSD": 0.075,
+      "audioInputPer1MUSD": 1.00,
       "audioPerMinuteUSD": 0.003,
       "imagePerUnitUSD": 0.0
     },
@@ -33,6 +35,7 @@
       "inputPer1MUSD": 1.25,
       "outputPer1MUSD": 10.00,
       "cachedInputPer1MUSD": 0.3125,
+      "audioInputPer1MUSD": 1.25,
       "audioPerMinuteUSD": 0.006,
       "imagePerUnitUSD": 0.0
     },
@@ -42,6 +45,7 @@
       "inputPer1MUSD": 0.10,
       "outputPer1MUSD": 0.40,
       "cachedInputPer1MUSD": 0.025,
+      "audioInputPer1MUSD": 0.70,
       "audioPerMinuteUSD": 0.002,
       "imagePerUnitUSD": 0.0
     },
@@ -51,6 +55,7 @@
       "inputPer1MUSD": 0.50,
       "outputPer1MUSD": 3.00,
       "cachedInputPer1MUSD": 0.125,
+      "audioInputPer1MUSD": 1.00,
       "audioPerMinuteUSD": 0.004,
       "imagePerUnitUSD": 0.0
     },
@@ -60,6 +65,7 @@
       "inputPer1MUSD": 0.30,
       "outputPer1MUSD": 2.50,
       "cachedInputPer1MUSD": 0.075,
+      "audioInputPer1MUSD": 1.00,
       "audioPerMinuteUSD": 0.003,
       "imagePerUnitUSD": 0.0
     },
@@ -69,6 +75,7 @@
       "inputPer1MUSD": 15.00,
       "outputPer1MUSD": 75.00,
       "cachedInputPer1MUSD": 1.50,
+      "cacheCreationMultiplier": 1.25,
       "audioPerMinuteUSD": 0.0,
       "imagePerUnitUSD": 0.0
     },
@@ -78,6 +85,7 @@
       "inputPer1MUSD": 3.00,
       "outputPer1MUSD": 15.00,
       "cachedInputPer1MUSD": 0.30,
+      "cacheCreationMultiplier": 1.25,
       "audioPerMinuteUSD": 0.0,
       "imagePerUnitUSD": 0.0
     },
@@ -87,6 +95,7 @@
       "inputPer1MUSD": 3.00,
       "outputPer1MUSD": 15.00,
       "cachedInputPer1MUSD": 0.30,
+      "cacheCreationMultiplier": 1.25,
       "audioPerMinuteUSD": 0.0,
       "imagePerUnitUSD": 0.0
     },
@@ -96,6 +105,7 @@
       "inputPer1MUSD": 0.80,
       "outputPer1MUSD": 4.00,
       "cachedInputPer1MUSD": 0.08,
+      "cacheCreationMultiplier": 1.25,
       "audioPerMinuteUSD": 0.0,
       "imagePerUnitUSD": 0.0
     },
@@ -105,6 +115,7 @@
       "inputPer1MUSD": 0.80,
       "outputPer1MUSD": 4.00,
       "cachedInputPer1MUSD": 0.08,
+      "cacheCreationMultiplier": 1.25,
       "audioPerMinuteUSD": 0.0,
       "imagePerUnitUSD": 0.0
     },
@@ -114,6 +125,7 @@
       "inputPer1MUSD": 3.00,
       "outputPer1MUSD": 15.00,
       "cachedInputPer1MUSD": 0.30,
+      "cacheCreationMultiplier": 1.25,
       "audioPerMinuteUSD": 0.0,
       "imagePerUnitUSD": 0.0
     },
@@ -204,8 +216,27 @@
       "inputPer1MUSD": 3.00,
       "outputPer1MUSD": 15.00,
       "cachedInputPer1MUSD": 0.30,
+      "cacheCreationMultiplier": 1.25,
       "audioPerMinuteUSD": 0.0,
       "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "openthai",
+      "modelPattern": "*",
+      "inputPer1MUSD": 0.50,
+      "outputPer1MUSD": 2.00,
+      "cachedInputPer1MUSD": 0.125,
+      "audioPerMinuteUSD": 0.0,
+      "imagePerUnitUSD": 0.0
+    },
+    {
+      "provider": "openthai_ocr",
+      "modelPattern": "*",
+      "inputPer1MUSD": 0.50,
+      "outputPer1MUSD": 2.00,
+      "cachedInputPer1MUSD": 0.125,
+      "audioPerMinuteUSD": 0.0,
+      "imagePerUnitUSD": 0.0015
     }
   ]
 }

@@ -2,7 +2,7 @@
 
 # Wipa (วิภา) — คู่มือการใช้งานฉบับสมบูรณ์ (ภาษาไทย)
 
-**Wipa (วิภา)** (`v0.4.0-preview.5`) คือแอป Native macOS ด้าน **Voice Intelligence** ที่รวมพิมพ์เสียงทันที, บันทึกและสรุปการประชุมไร้บอท, ผู้ช่วยวิภา, และ **Wipa Toolbox (18 เครื่องมือบนแถบเมนู)** ไว้ในแอปเดียว — รองรับภาษาไทย-อังกฤษแบบเนทีฟ สลับภาษาอินเทอร์เฟซได้ทั้ง **ภาษาไทย / English** และรันโมเดลเสียงแบบ Local ออฟไลน์ได้
+**Wipa (วิภา)** (`v0.4.0-preview.6`) คือแอป Native macOS ด้าน **Voice Intelligence** ที่รวมพิมพ์เสียงทันที, บันทึกและสรุปการประชุมไร้บอท, ผู้ช่วยวิภา, และ **Wipa Toolbox (18 เครื่องมือบนแถบเมนู)** ไว้ในแอปเดียว — รองรับภาษาไทย-อังกฤษแบบเนทีฟ สลับภาษาอินเทอร์เฟซได้ทั้ง **ภาษาไทย / English** และรันโมเดลเสียงแบบ Local ออฟไลน์ได้
 
 ---
 
@@ -190,11 +190,12 @@ open build/Wipa.app
   - `iapp/openthai2.0-ocr-markdown` / `iapp/openthai2.1-ocr-markdown`
   - `scb10x/typhoon-ocr-7b` / `typhoon-ai/typhoon-ocr1.5-2b`
 
-### 6.3 แดชบอร์ดใช้งาน & ค่าใช้จ่าย AI (`ตั้งค่า ⌘,` > AI & โมเดล > 4. ใช้งาน & ค่าใช้จ่าย)
-- บันทึกทุกการเรียก LLM, ASR, Slide OCR และ CLI อัตโนมัติแบบ append-only ลง **SQLite3 WAL** (`~/Library/Application Support/Wipa/usage.db`)
-- แยกประเภทชัดเจนทั้ง **API** (คิดเงินตามโทเค็น/นาทีเสียงจริงจาก response), **Local ฟรี** (`฿0` พร้อมคำนวณยอดประหยัดเทียบ Cloud), และ **CLI Plan** (`agy`, `claude`, `codex`, `thClaws`)
-- มีตัวกรองช่วงเวลา (`วันนี้ / 7 วัน / เดือนนี้ / ทั้งหมด`), สลับสกุลเงิน `THB / USD`, **Soft Budget Guard** ตั้งงบเตือนรายเดือน, ตารางแยกตาม Provider/Model และฟีเจอร์, ปุ่ม **Export CSV**, และป้ายสรุปค่าใช้จ่าย/โทเค็นรายประชุมบนหน้า Meetings
-- อ้างอิงตารางราคาจาก `shared/pricing/pricing.json` และสามารถกำหนดราคาเองได้ที่ `~/Library/Application Support/Wipa/pricing_override.json`
+### 6.3 แดชบอร์ดใช้งาน & ควบคุมค่าใช้จ่าย AI (`ตั้งค่า ⌘,` > AI & โมเดล > 4. ใช้งาน & ค่าใช้จ่าย)
+- บันทึกทุกการเรียก LLM, ASR, Slide OCR และ CLI อัตโนมัติแบบ append-only ลง **SQLite3 WAL** (`~/Library/Application Support/Wipa/usage.db`) พร้อมคิดราคาแม่นยำทั้ง Gemini Audio input tokens และ Anthropic cache creation (1.25x)
+- แยกประเภทชัดเจนทั้ง **API** (คิดเงินตามโทเค็น/นาทีเสียงจริงจาก response รวมถึง remote OpenThai), **Local ฟรี** (`฿0` พร้อมคำนวณยอดประหยัดเทียบ Cloud), และ **แพ็กเกจ CLI** (`agy`, `claude`, `codex`, `thClaws`)
+- **งบประมาณรายเดือน & ป้องกันบิลบาน:** กรอกงบตามสกุลเงินที่เลือก (`฿` หรือ `$`) ได้ทันที, เปิด **Hard Budget Cap** หยุดเรียก Cloud API + Slide OCR เมื่อถึงงบ, เลือก **Auto-Fallback ไปโหมด Local** อัตโนมัติได้, และมีแจ้งเตือนเชิงรุกที่ **80% / 100%** (Banner + macOS Notification)
+- **เห็นยอดใช้จ่ายทุกจุดนอก Settings:** แสดง pill ยอดใช้จ่ายเดือนนี้บน **Toolbox** และ **Sidebar**, ป้ายค่าใช้จ่ายรายรายการบนการ์ด **Dictation** และแต่ละ **โน้ตประชุม**, รวมถึง **ประมาณการค่า API ล่วงหน้า** ในเมนู **สรุปใหม่** และ **แปลภาษา**
+- ปรับอัตราแลกเปลี่ยน `1 USD = ฿...` ได้เองในหน้าตั้งค่า หรือกำหนดตารางราคาเองที่ `~/Library/Application Support/Wipa/pricing_override.json` (ดูรายละเอียดครบใน `docs/COST_CONTROL.md`)
 
 ### 6.4 ปลั๊กอิน Wasm แบบ Sandbox (`ตั้งค่า ⌘,` > เชื่อมต่อ > Wasm Plugins)
 - รันปลั๊กอิน `.wasm` (ABI v1) ภายนอกใน **`wasmi` Sandbox** ที่จำกัด **Fuel** (กันวนลูปค้าง), จำกัด **RAM**, และ **ไม่ให้เข้าถึงไฟล์/อินเทอร์เน็ต/API Key** โดยค่าเริ่มต้น

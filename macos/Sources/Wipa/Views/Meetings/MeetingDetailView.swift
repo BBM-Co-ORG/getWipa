@@ -163,12 +163,16 @@ extension MeetingsView {
     }
 
     func isPlayingMeeting(_ meeting: MeetingRecording) -> Bool {
-        guard recorder.isPlaying, let playingURL = recorder.playingURL else { return false }
+        guard (recorder.isPlaying || recorder.isPlaybackPaused), let playingURL = recorder.playingURL else { return false }
         let candidates = [meeting.audioFileName, meeting.micAudioFileName, meeting.systemAudioFileName]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
             .map { store.audioURL(for: $0) }
         return candidates.contains(playingURL)
+    }
+
+    func isActivelyPlayingMeeting(_ meeting: MeetingRecording) -> Bool {
+        recorder.isPlaying && isPlayingMeeting(meeting)
     }
 
     func meetingHasMultipleTracks(_ meeting: MeetingRecording) -> Bool {
@@ -177,22 +181,69 @@ extension MeetingsView {
 
     func meetingHeader(_ meeting: MeetingRecording) -> some View {
         let audioURL = activePlaybackURL(for: meeting)
-        let isThisPlaying = isPlayingMeeting(meeting)
+        let isThisLoaded = isPlayingMeeting(meeting)
+        let isActivelyPlaying = isActivelyPlayingMeeting(meeting)
         let hasMultiTrack = meetingHasMultipleTracks(meeting)
 
         return HStack(spacing: 14) {
-            Button {
-                if let audioURL {
-                    recorder.togglePlayback(url: audioURL)
+            HStack(spacing: 6) {
+                if isThisLoaded {
+                    Button {
+                        recorder.skipPlayback(by: -10, url: audioURL)
+                    } label: {
+                        Image(systemName: "gobackward.10")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(WipaTheme.textSecondary)
+                            .frame(width: 26, height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.t("ย้อนกลับ 10 วินาที", "Rewind 10 seconds"))
                 }
-            } label: {
-                Image(systemName: isThisPlaying ? "stop.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 32))
-                    .foregroundStyle(audioURL != nil ? Color.pink : Color.secondary.opacity(0.45))
+
+                Button {
+                    if let audioURL {
+                        recorder.togglePlayback(url: audioURL)
+                    }
+                } label: {
+                    Image(systemName: isActivelyPlaying ? "pause.circle.fill" : "play.circle.fill")
+                        .font(.system(size: 32))
+                        .foregroundStyle(audioURL != nil ? Color.pink : Color.secondary.opacity(0.45))
+                }
+                .buttonStyle(.plain)
+                .disabled(audioURL == nil)
+                .help(
+                    audioURL == nil
+                        ? L10n.t("ไม่ได้เก็บไฟล์เสียงสำหรับบันทึกนี้", "No audio file saved for this note")
+                        : (isActivelyPlaying ? L10n.t("พักการเล่นเสียง", "Pause audio") : L10n.t("เล่นเสียงต่อ", "Play audio"))
+                )
+
+                if isThisLoaded {
+                    Button {
+                        recorder.skipPlayback(by: 10, url: audioURL)
+                    } label: {
+                        Image(systemName: "goforward.10")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(WipaTheme.textSecondary)
+                            .frame(width: 26, height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.t("กรอไปข้างหน้า 10 วินาที", "Fast-forward 10 seconds"))
+
+                    Button {
+                        recorder.stopPlayback()
+                    } label: {
+                        Image(systemName: "stop.circle")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(WipaTheme.textTertiary)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.t("หยุดและรีเซ็ตไปจุดเริ่มต้น", "Stop and reset to start"))
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(audioURL == nil)
-            .help(audioURL == nil ? L10n.t("ไม่ได้เก็บไฟล์เสียงสำหรับบันทึกนี้", "No audio file saved for this note") : L10n.t("เล่น / หยุดเสียง", "Play / Stop audio"))
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -215,8 +266,9 @@ extension MeetingsView {
                 HStack(spacing: 6) {
                     Text(meeting.createdAt, format: .dateTime.day().month().year().hour().minute())
                     Text("• \(meeting.audioSource.shortName)")
-                    if isThisPlaying && recorder.playbackDuration > 0 {
-                        Text("• \(formatDuration(recorder.playbackCurrentTime)) / \(formatDuration(recorder.playbackDuration))")
+                    if isThisLoaded && recorder.playbackDuration > 0 {
+                        let pausedSuffix = isActivelyPlaying ? "" : L10n.t(" (พัก)", " (Paused)")
+                        Text("• \(formatDuration(recorder.playbackCurrentTime)) / \(formatDuration(recorder.playbackDuration))\(pausedSuffix)")
                             .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(WipaTheme.meetingsInk)
                     } else if let tpl = meeting.summary?.templateUsed {
@@ -239,7 +291,7 @@ extension MeetingsView {
                 .lineLimit(1)
 
                 HStack(spacing: 10) {
-                    if isThisPlaying && recorder.playbackDuration > 0 {
+                    if isThisLoaded && recorder.playbackDuration > 0 {
                         Slider(
                             value: Binding(
                                 get: { recorder.playbackProgress },
@@ -267,9 +319,13 @@ extension MeetingsView {
                         .controlSize(.mini)
                         .frame(maxWidth: 165)
                         .onChange(of: selectedTrack) { _, _ in
-                            guard isThisPlaying, let nextURL = activePlaybackURL(for: meeting) else { return }
+                            guard isThisLoaded, let nextURL = activePlaybackURL(for: meeting) else { return }
                             let currentPos = recorder.playbackCurrentTime
+                            let wasPaused = !isActivelyPlaying
                             recorder.playAndSeek(url: nextURL, to: currentPos)
+                            if wasPaused {
+                                recorder.pausePlayback()
+                            }
                         }
                         .help(L10n.t("สลับฟัง Track เสียง (รวม / ไมค์ / เสียงในเครื่อง)", "Switch playback track (Mix / Mic / System)"))
                     }
@@ -335,7 +391,16 @@ extension MeetingsView {
                 .fixedSize()
                 .help(L10n.t("คัดลอกสรุป / ส่งออก Markdown / สร้างร่างอีเมลติดตามผล", "Copy summary / Export Markdown / Draft follow-up email"))
 
+                let summarizeChars = meeting.transcript.reduce(0) { $0 + $1.text.count + $1.speaker.count + 10 }
+                    + meeting.slides.reduce(0) { $0 + $1.ocrText.count }
+                let summarizeEst = AIUsageTracker.shared.estimateMeetingActionCostLabel(
+                    inputChars: summarizeChars,
+                    estimatedOutputTokens: 1500,
+                    settings: store.settings
+                )
                 Menu {
+                    Text(L10n.t("ประมาณการค่า API: \(summarizeEst)", "Est. API cost: \(summarizeEst)"))
+                    Divider()
                     ForEach(SummaryTemplate.allCases) { tpl in
                         Button(tpl.displayName) {
                             Task { await coordinator.processMeeting(meetingID: meeting.id, template: tpl) }
@@ -347,7 +412,7 @@ extension MeetingsView {
                 .menuStyle(.borderedButton)
                 .controlSize(.small)
                 .fixedSize()
-                .help(L10n.t("สรุปการประชุมใหม่ด้วยเทมเพลตอื่น", "Re-summarize this meeting with another template"))
+                .help(L10n.t("สรุปการประชุมใหม่ด้วยเทมเพลตอื่น (ประมาณการ: \(summarizeEst))", "Re-summarize this meeting with another template (est.: \(summarizeEst))"))
 
                 Button(role: .destructive) {
                     meetingToDelete = meeting

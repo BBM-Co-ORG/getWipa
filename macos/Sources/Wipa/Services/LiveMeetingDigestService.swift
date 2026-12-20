@@ -53,7 +53,7 @@ final class LiveMeetingDigestService: ObservableObject {
 
     /// Called whenever a new live transcript segment settles.
     func handleNewSettledSegment(_ segment: TranscriptSegment) {
-        guard isActive, !isGeneratingDigest else { return }
+        guard isActive, !isGeneratingDigest, settingsSnapshot.enableLiveMeetingDigest else { return }
         let allSegments = LiveMeetingTranscriptionService.shared.segments
         let undigested = allSegments.filter { !digestedSegmentIDs.contains($0.id) }
         let charCount = undigested.reduce(0) { $0 + $1.text.count }
@@ -117,7 +117,9 @@ final class LiveMeetingDigestService: ObservableObject {
         """
 
         do {
-            let raw = try await AIService.shared.generateText(system: system, user: user, settings: settingsSnapshot)
+            let raw = try await AIUsageContext.$current.withValue(AIUsageContext(feature: .meetingSummary, meetingID: nil)) {
+                try await AIService.shared.generateText(system: system, user: user, settings: settingsSnapshot)
+            }
             if Task.isCancelled { return }
             if let parsed = parseBlockDigestJSON(raw, startT: startT, endT: endT, sourceIDs: batch.map(\.id)) {
                 digests.append(parsed)
@@ -152,7 +154,9 @@ final class LiveMeetingDigestService: ObservableObject {
         let system = "You are Wipa's live meeting copilot. Give a super concise 3-bullet catch-up in Thai (or English if the meeting is English)."
         let user = "Summarize what was just discussed in the last few minutes in 3 short bullet points:\n\n\(recentText)"
         do {
-            let answer = try await AIService.shared.generateText(system: system, user: user, settings: settings)
+            let answer = try await AIUsageContext.$current.withValue(AIUsageContext(feature: .meetingSummary, meetingID: nil)) {
+                try await AIService.shared.generateText(system: system, user: user, settings: settings)
+            }
             catchUpText = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         } catch {
             catchUpText = L10n.t("สรุปตามให้ทันไม่สำเร็จ: \(error.localizedDescription)", "Catch-up failed: \(error.localizedDescription)")
@@ -204,7 +208,9 @@ final class LiveMeetingDigestService: ObservableObject {
         """
 
         do {
-            let reply = try await AIService.shared.generateText(system: system, user: user, settings: settings)
+            let reply = try await AIUsageContext.$current.withValue(AIUsageContext(feature: .askWipa, meetingID: nil)) {
+                try await AIService.shared.generateText(system: system, user: user, settings: settings)
+            }
             liveAskHistory.append(ChatMessage(role: "assistant", content: reply.trimmingCharacters(in: .whitespacesAndNewlines)))
         } catch {
             liveAskHistory.append(ChatMessage(role: "assistant", content: L10n.t("ตอบคำถามไม่สำเร็จ: \(error.localizedDescription)", "Live Ask failed: \(error.localizedDescription)")))

@@ -1,6 +1,24 @@
 import SwiftUI
 import AppKit
 
+private enum TranscriptSlideThumbCache {
+    static let shared: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 40
+        return cache
+    }()
+
+    static func image(for url: URL) -> NSImage? {
+        let key = url.path as NSString
+        if let cached = shared.object(forKey: key) {
+            return cached
+        }
+        guard let loaded = NSImage(contentsOf: url) else { return nil }
+        shared.setObject(loaded, forKey: key)
+        return loaded
+    }
+}
+
 extension MeetingsView {
     func transcriptTabView(_ meeting: MeetingRecording) -> some View {
         let audioURL = activePlaybackURL(for: meeting)
@@ -8,20 +26,21 @@ extension MeetingsView {
         let isTranslating = coordinator.translatingMeetingIDs.contains(meeting.id)
         let hasTranslation = meeting.transcript.contains { ($0.translatedText ?? "").isEmpty == false }
 
-        let activeSegmentID: UUID? = {
+        let activeSegment: TranscriptSegment? = {
             guard isThisPlaying, !meeting.transcript.isEmpty else { return nil }
             let currentTime = recorder.playbackCurrentTime + 0.05
-            var matchedID: UUID?
+            var matched: TranscriptSegment?
             var matchedStart: TimeInterval = -1
             for seg in meeting.transcript {
-                let start = parseTimestampSeconds(seg.timestamp)
+                let start = TranscriptRangeHelper.segmentStartTime(seg)
                 if start <= currentTime && start >= matchedStart {
                     matchedStart = start
-                    matchedID = seg.id
+                    matched = seg
                 }
             }
-            return matchedID
+            return matched ?? meeting.transcript.first
         }()
+        let activeSegmentID = activeSegment?.id
 
         let activeSlide: MeetingSlideSnapshot? = {
             guard isThisPlaying, !meeting.slides.isEmpty else { return nil }
@@ -29,16 +48,25 @@ extension MeetingsView {
             return meeting.slides.last(where: { $0.timestamp <= t }) ?? meeting.slides.first
         }()
 
-        let uniqueSpeakers: [String] = {
-            var seen = Set<String>()
-            return meeting.transcript.map(\.speaker).filter { !$0.isEmpty && seen.insert($0).inserted }
-        }()
+        var uniqueSpeakers: [String] = []
+        var seenSpeakers = Set<String>()
+        var voiceprintMatchedSpeakers = Set<String>()
+        for seg in meeting.transcript {
+            if !seg.speaker.isEmpty {
+                if seenSpeakers.insert(seg.speaker).inserted {
+                    uniqueSpeakers.append(seg.speaker)
+                }
+                if seg.isVoiceprintMatched == true {
+                    voiceprintMatchedSpeakers.insert(seg.speaker)
+                }
+            }
+        }
 
         return VStack(spacing: 0) {
             if let slide = activeSlide {
                 let slideImgURL = store.slideURL(for: slide.imageFileName)
                 HStack(spacing: 12) {
-                    if let nsImg = NSImage(contentsOf: slideImgURL) {
+                    if let nsImg = TranscriptSlideThumbCache.image(for: slideImgURL) {
                         Image(nsImage: nsImg)
                             .resizable()
                             .scaledToFill()
@@ -86,90 +114,190 @@ extension MeetingsView {
             }
 
             ScrollViewReader { scrollProxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 8) {
-                            Text(L10n.t("คำถอดเสียง (\(meeting.transcript.count) ช่วง)", "Transcript (\(meeting.transcript.count) segments)"))
-                                .font(.headline)
-
-                            Spacer()
-
-                            // Translate menu
-                            let translateReadiness = WipaReadinessService.shared.meetingLLMReadiness
-                            Menu {
-                                Button {
-                                    Task { await coordinator.translateMeetingTranscript(meetingID: meeting.id, targetLanguageCode: "th") }
-                                } label: {
-                                    Label(L10n.t("แปลเป็นภาษาไทย", "Translate to Thai"), systemImage: "character.bubble")
-                                }
-                                Button {
-                                    Task { await coordinator.translateMeetingTranscript(meetingID: meeting.id, targetLanguageCode: "en") }
-                                } label: {
-                                    Label("Translate to English", systemImage: "character.bubble")
-                                }
-                                if hasTranslation {
-                                    Divider()
-                                    ForEach(TranscriptDisplayMode.allCases) { mode in
-                                        Button {
-                                            transcriptDisplayMode = mode
-                                        } label: {
-                                            if transcriptDisplayMode == mode {
-                                                Label(mode.title, systemImage: "checkmark")
-                                            } else {
-                                                Text(mode.title)
-                                            }
-                                        }
-                                    }
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    if isTranslating {
-                                        ProgressView().controlSize(.mini)
-                                    } else {
-                                        Image(systemName: "translate")
-                                    }
-                                    Text(isTranslating ? L10n.t("กำลังแปล...", "Translating...") : L10n.t("แปลภาษา", "Translate"))
-                                }
-                            }
-                            .menuStyle(.borderedButton)
-                            .controlSize(.small)
-                            .fixedSize()
-                            .disabled(meeting.transcript.isEmpty || isTranslating || !translateReadiness.isReady)
-                            .opacity(translateReadiness.isReady ? 1.0 : 0.5)
-                            .help(translateReadiness.reason ?? L10n.t("แปลคำถอดเสียงเป็นภาษาไทยหรืออังกฤษ (เลือกดูเทียบ 2 ภาษาได้)", "Translate transcript to Thai or English"))
-
-                            // Re-transcribe & Pre-process popover button
-                            Button {
-                                retranscribeVoiceIsolation = store.settings.voiceIsolationForMeetings
-                                retranscribeLanguage = store.settings.language
-                                showRetranscribePopover.toggle()
-                            } label: {
-                                Label(L10n.t("ถอดเสียงใหม่", "Re-transcribe"), systemImage: "waveform.badge.magnifyingglass")
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .fixedSize()
-                            .disabled(audioURL == nil)
-                            .popover(isPresented: $showRetranscribePopover, arrowEdge: .bottom) {
-                                retranscribePopoverContent(meeting: meeting)
-                            }
-                            .help(L10n.t("เลือกภาษา / โมเดล หรือเปิด Voice Isolation ตัดเสียงเพลงแล้วถอดเสียงใหม่", "Pick language, engine, or Voice Isolation to re-transcribe"))
-
-                            Button {
-                                NSPasteboard.general.clearContents()
-                                let copied: String = {
-                                    if hasTranslation && transcriptDisplayMode == .translated {
-                                        return meeting.transcript.map { "[\($0.timestamp)] \($0.speaker): \($0.translatedText ?? $0.text)" }.joined(separator: "\n")
-                                    }
-                                    return meeting.fullTranscriptText
-                                }()
-                                NSPasteboard.general.setString(copied, forType: .string)
-                            } label: {
-                                Label(L10n.t("คัดลอกทั้งหมด", "Copy All"), systemImage: "doc.on.doc")
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                if let playingSeg = activeSegment {
+                    HStack(spacing: 10) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "speaker.wave.2.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(playingSeg.timestamp)
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
                         }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(WipaTheme.meetingsInk)
+                        .clipShape(Capsule())
+
+                        Text(playingSeg.speaker)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(WipaTheme.meetingsInk)
+                            .lineLimit(1)
+
+                        Text(playingSeg.text)
+                            .font(.system(size: 12))
+                            .foregroundStyle(WipaTheme.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        Spacer(minLength: 6)
+
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                scrollProxy.scrollTo(playingSeg.id, anchor: .center)
+                            }
+                        } label: {
+                            Label(L10n.t("ไปที่ท่อนนี้", "Jump to Playing"), systemImage: "scope")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                    .background(WipaTheme.meetingsSoft.opacity(0.65))
+                    Divider()
+                }
+
+                HStack(spacing: 8) {
+                    Text(L10n.t("คำถอดเสียง (\(meeting.transcript.count) ช่วง)", "Transcript (\(meeting.transcript.count) segments)"))
+                        .font(.headline)
+
+                    Spacer()
+
+                    if !meeting.transcript.isEmpty {
+                        Button {
+                            isSelectingTranscriptSegments.toggle()
+                            if !isSelectingTranscriptSegments {
+                                selectedTranscriptSegmentIDs.removeAll()
+                                lastClickedTranscriptSegmentID = nil
+                                selectionBaseTranscriptSegmentIDs.removeAll()
+                            }
+                        } label: {
+                            Label(
+                                isSelectingTranscriptSegments
+                                    ? L10n.t("เสร็จสิ้น", "Done")
+                                    : L10n.t("เลือกหลายท่อน", "Select"),
+                                systemImage: isSelectingTranscriptSegments ? "checkmark.circle.fill" : "checklist"
+                            )
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .fixedSize()
+                        .help(L10n.t("เลือกหลายท่อนเพื่อลบหรือถอดเสียงใหม่พร้อมกัน (กด Shift+คลิก เพื่อเลือกเป็นช่วง)", "Select multiple segments to delete or re-transcribe (Shift+Click to select a range)"))
+                    }
+
+                    // Translate menu
+                    let translateReadiness = WipaReadinessService.shared.meetingLLMReadiness
+                    let translateChars = meeting.transcript.reduce(0) { $0 + $1.text.count }
+                    let translateEst = AIUsageTracker.shared.estimateMeetingActionCostLabel(
+                        inputChars: translateChars,
+                        estimatedOutputTokens: max(200, Int(ceil(Double(translateChars) / 3.0))),
+                        settings: store.settings
+                    )
+                    Menu {
+                        Text(L10n.t("ประมาณการค่า API: \(translateEst)", "Est. API cost: \(translateEst)"))
+                        Divider()
+                        Button {
+                            Task { await coordinator.translateMeetingTranscript(meetingID: meeting.id, targetLanguageCode: "th") }
+                        } label: {
+                            Label(L10n.t("แปลเป็นภาษาไทย", "Translate to Thai"), systemImage: "character.bubble")
+                        }
+                        Button {
+                            Task { await coordinator.translateMeetingTranscript(meetingID: meeting.id, targetLanguageCode: "en") }
+                        } label: {
+                            Label("Translate to English", systemImage: "character.bubble")
+                        }
+                        if hasTranslation {
+                            Divider()
+                            ForEach(TranscriptDisplayMode.allCases) { mode in
+                                Button {
+                                    transcriptDisplayMode = mode
+                                } label: {
+                                    if transcriptDisplayMode == mode {
+                                        Label(mode.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(mode.title)
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            if isTranslating {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "translate")
+                            }
+                            Text(isTranslating ? L10n.t("กำลังแปล...", "Translating...") : L10n.t("แปลภาษา", "Translate"))
+                        }
+                    }
+                    .menuStyle(.borderedButton)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .disabled(meeting.transcript.isEmpty || isTranslating || !translateReadiness.isReady)
+                    .opacity(translateReadiness.isReady ? 1.0 : 0.5)
+                    .help(translateReadiness.reason ?? L10n.t("แปลคำถอดเสียงเป็นภาษาไทยหรืออังกฤษ (ประมาณการ: \(translateEst))", "Translate transcript to Thai or English (est.: \(translateEst))"))
+
+                    // Re-transcribe & Pre-process popover button
+                    let isRetranscribingRange = coordinator.retranscribingRangeMeetingIDs.contains(meeting.id)
+                    Button {
+                        retranscribeVoiceIsolation = store.settings.voiceIsolationForMeetings
+                        retranscribeLanguage = store.settings.language
+                        let playhead = isThisPlaying ? recorder.playbackCurrentTime : 0
+                        let totalDur = max(meeting.durationSeconds, 1)
+                        let defaultStart = max(0, min(playhead, max(0, totalDur - 1)))
+                        let defaultEnd = min(totalDur, defaultStart + 60)
+                        retranscribeRangeStartText = TranscriptRangeHelper.formatTimestamp(defaultStart)
+                        retranscribeRangeEndText = TranscriptRangeHelper.formatTimestamp(defaultEnd)
+                        showRetranscribePopover.toggle()
+                    } label: {
+                        if isRetranscribingRange {
+                            HStack(spacing: 5) {
+                                ProgressView().controlSize(.mini)
+                                Text(L10n.t("กำลังถอดช่วง...", "Re-transcribing..."))
+                            }
+                        } else {
+                            Label(L10n.t("ถอดเสียงใหม่", "Re-transcribe"), systemImage: "waveform.badge.magnifyingglass")
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .disabled(audioURL == nil || meeting.isProcessing || isRetranscribingRange)
+                    .popover(isPresented: $showRetranscribePopover, arrowEdge: .bottom) {
+                        retranscribePopoverContent(meeting: meeting)
+                    }
+                    .help(L10n.t("ถอดเสียงใหม่ทั้งไฟล์หรือเฉพาะช่วงเวลา เลือกภาษา / โมเดล หรือเปิด Voice Isolation ได้", "Re-transcribe full audio or a specific time range with engine, language, or Voice Isolation"))
+
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        let copied: String = {
+                            if hasTranslation && transcriptDisplayMode == .translated {
+                                return meeting.transcript.map { "[\($0.timestamp)] \($0.speaker): \($0.translatedText ?? $0.text)" }.joined(separator: "\n")
+                            }
+                            return meeting.fullTranscriptText
+                        }()
+                        NSPasteboard.general.setString(copied, forType: .string)
+                    } label: {
+                        Label(L10n.t("คัดลอกทั้งหมด", "Copy All"), systemImage: "doc.on.doc")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .background(WipaTheme.canvas)
+                Divider()
+
+                if isSelectingTranscriptSegments {
+                    transcriptSelectionActionBar(meeting: meeting)
+                    Divider()
+                }
+
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
 
                         // Quick speaker diarization status & toggle bar
                         HStack(spacing: 8) {
@@ -246,7 +374,7 @@ extension MeetingsView {
                                         .font(.caption2)
                                         .foregroundStyle(WipaTheme.textTertiary)
                                     ForEach(uniqueSpeakers, id: \.self) { speaker in
-                                        let isKnownVP = meeting.transcript.contains(where: { $0.speaker == speaker && $0.isVoiceprintMatched == true })
+                                        let isKnownVP = voiceprintMatchedSpeakers.contains(speaker)
                                             || openThai.voiceprints.contains(where: { $0.name.caseInsensitiveCompare(speaker) == .orderedSame })
                                         Button {
                                             speakerToRename = speaker
@@ -281,9 +409,24 @@ extension MeetingsView {
                                 .textSelection(.enabled)
                         } else {
                             ForEach(meeting.transcript) { seg in
-                                let seekSeconds = parseTimestampSeconds(seg.timestamp)
+                                let seekSeconds = TranscriptRangeHelper.segmentStartTime(seg)
                                 let isActive = seg.id == activeSegmentID
+                                let isSelected = isSelectingTranscriptSegments && selectedTranscriptSegmentIDs.contains(seg.id)
                                 HStack(alignment: .top, spacing: 14) {
+                                    if isSelectingTranscriptSegments {
+                                        Button {
+                                            toggleTranscriptSegmentSelection(seg.id, in: meeting.transcript)
+                                        } label: {
+                                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                                .font(.system(size: 16))
+                                                .foregroundStyle(isSelected ? WipaTheme.meetingsInk : WipaTheme.textTertiary)
+                                                .frame(width: 22, height: 22)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .padding(.top, 1)
+                                    }
+
                                     Button {
                                         if let audioURL {
                                             recorder.playAndSeek(url: audioURL, to: seekSeconds)
@@ -295,7 +438,9 @@ extension MeetingsView {
                                             Text(seg.timestamp)
                                                 .font(.system(size: 11.5, design: .monospaced))
                                                 .monospacedDigit()
+                                                .lineLimit(1)
                                         }
+                                        .fixedSize(horizontal: true, vertical: false)
                                         .foregroundStyle(isActive ? Color.white : WipaTheme.dictationInk)
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 3)
@@ -304,7 +449,7 @@ extension MeetingsView {
                                     }
                                     .buttonStyle(.plain)
                                     .disabled(audioURL == nil)
-                                    .frame(width: 62, alignment: .leading)
+                                    .frame(minWidth: 70, alignment: .leading)
                                     .padding(.top, 1)
                                     .help(L10n.t("คลิกเพื่อฟังเสียงตั้งแต่นาทีที่ \(seg.timestamp)", "Click to play audio from \(seg.timestamp)"))
 
@@ -341,48 +486,125 @@ extension MeetingsView {
                                                     tint: WipaTheme.agentSoft
                                                 )
                                             }
+
+                                            Spacer(minLength: 4)
+
+                                            if coordinator.retranscribingSegmentIDs.contains(seg.id) {
+                                                HStack(spacing: 4) {
+                                                    ProgressView().controlSize(.mini)
+                                                    Text(L10n.t("กำลังถอดใหม่...", "Re-transcribing..."))
+                                                        .font(.caption2)
+                                                        .foregroundStyle(WipaTheme.textTertiary)
+                                                }
+                                            } else if audioURL != nil {
+                                                Button {
+                                                    let range = TranscriptRangeHelper.segmentTimeRange(
+                                                        for: seg,
+                                                        in: meeting.transcript,
+                                                        totalDuration: meeting.durationSeconds
+                                                    )
+                                                    retranscribeVoiceIsolation = store.settings.voiceIsolationForMeetings
+                                                    retranscribeLanguage = store.settings.language
+                                                    segmentRetranscribeStartText = TranscriptRangeHelper.formatTimestamp(range.start)
+                                                    segmentRetranscribeEndText = TranscriptRangeHelper.formatTimestamp(range.end)
+                                                    segmentToRetranscribeID = seg.id
+                                                } label: {
+                                                    Image(systemName: "arrow.clockwise")
+                                                        .font(.system(size: 11, weight: .medium))
+                                                        .foregroundStyle(WipaTheme.textTertiary)
+                                                        .padding(.horizontal, 5)
+                                                        .padding(.vertical, 3)
+                                                        .contentShape(Rectangle())
+                                                }
+                                                .buttonStyle(.plain)
+                                                .disabled(meeting.isProcessing)
+                                                .help(L10n.t("ถอดเสียงท่อนนี้ใหม่", "Re-transcribe this segment"))
+                                                .popover(
+                                                    isPresented: Binding(
+                                                        get: { segmentToRetranscribeID == seg.id },
+                                                        set: { if !$0 && segmentToRetranscribeID == seg.id { segmentToRetranscribeID = nil } }
+                                                    ),
+                                                    arrowEdge: .trailing
+                                                ) {
+                                                    segmentRetranscribePopoverContent(meeting: meeting, segment: seg)
+                                                }
+                                            }
                                         }
 
-                                        if let translated = seg.translatedText, !translated.isEmpty {
-                                            if transcriptDisplayMode == .translated {
-                                                Text(translated)
-                                                    .wipaReadingBody()
-                                                    .textSelection(.enabled)
-                                            } else if transcriptDisplayMode == .bilingual {
-                                                Text(seg.text)
-                                                    .wipaReadingBody()
-                                                    .textSelection(.enabled)
-                                                Text(translated)
-                                                    .font(.system(size: 13))
-                                                    .foregroundStyle(WipaTheme.dictationInk)
-                                                    .padding(.top, 2)
-                                                    .textSelection(.enabled)
+                                        Group {
+                                            if let translated = seg.translatedText, !translated.isEmpty {
+                                                if transcriptDisplayMode == .translated {
+                                                    Text(translated)
+                                                        .wipaReadingBody()
+                                                        .textSelection(.enabled)
+                                                } else if transcriptDisplayMode == .bilingual {
+                                                    Text(seg.text)
+                                                        .wipaReadingBody()
+                                                        .textSelection(.enabled)
+                                                    Text(translated)
+                                                        .font(.system(size: 13))
+                                                        .foregroundStyle(WipaTheme.dictationInk)
+                                                        .padding(.top, 2)
+                                                        .textSelection(.enabled)
+                                                } else {
+                                                    Text(seg.text)
+                                                        .wipaReadingBody()
+                                                        .textSelection(.enabled)
+                                                }
                                             } else {
                                                 Text(seg.text)
                                                     .wipaReadingBody()
                                                     .textSelection(.enabled)
                                             }
-                                        } else {
-                                            Text(seg.text)
-                                                .wipaReadingBody()
-                                                .textSelection(.enabled)
                                         }
+                                        .allowsHitTesting(!isSelectingTranscriptSegments)
                                     }
                                 }
                                 .id(seg.id)
                                 .padding(14)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(isActive ? WipaTheme.meetingsSoft : (seg.isHighlighted ? WipaTheme.agentSoft : WipaTheme.surface))
+                                .background(
+                                    isSelected
+                                        ? WipaTheme.aiSoft.opacity(0.75)
+                                        : (isActive ? WipaTheme.meetingsSoft : (seg.isHighlighted ? WipaTheme.agentSoft : WipaTheme.surface))
+                                )
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(isActive ? WipaTheme.meetingsInk.opacity(0.65) : WipaTheme.borderHairline, lineWidth: isActive ? 1.5 : 1)
+                                        .strokeBorder(
+                                            isSelected
+                                                ? WipaTheme.aiInk.opacity(0.75)
+                                                : (isActive ? WipaTheme.meetingsInk.opacity(0.65) : WipaTheme.borderHairline),
+                                            lineWidth: (isSelected || isActive) ? 1.5 : 1
+                                        )
                                 )
+                                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .onTapGesture {
+                                    if isSelectingTranscriptSegments {
+                                        toggleTranscriptSegmentSelection(seg.id, in: meeting.transcript)
+                                    }
+                                }
                                 .animation(.easeInOut(duration: 0.18), value: isActive)
                             }
                         }
                     }
                     .padding(20)
+                }
+                .onAppear {
+                    guard let targetID = activeSegmentID else { return }
+                    DispatchQueue.main.async {
+                        scrollProxy.scrollTo(targetID, anchor: .center)
+                    }
+                }
+                .onChange(of: meeting.id) { _, _ in
+                    selectedTranscriptSegmentIDs.removeAll()
+                    lastClickedTranscriptSegmentID = nil
+                    selectionBaseTranscriptSegmentIDs.removeAll()
+                    isSelectingTranscriptSegments = false
+                    guard let targetID = activeSegmentID else { return }
+                    DispatchQueue.main.async {
+                        scrollProxy.scrollTo(targetID, anchor: .center)
+                    }
                 }
                 .onChange(of: activeSegmentID) { _, newID in
                     guard let newID else { return }
@@ -558,9 +780,76 @@ extension MeetingsView {
     }
 
     private func retranscribePopoverContent(meeting: MeetingRecording) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let parsedStart = TranscriptRangeHelper.parseTimestamp(retranscribeRangeStartText)
+        let parsedEnd = TranscriptRangeHelper.parseTimestamp(retranscribeRangeEndText)
+        let isRangeValid: Bool = {
+            guard retranscribeScope == .range else { return true }
+            guard let s = parsedStart, let e = parsedEnd else { return false }
+            return e - s >= 0.2
+        }()
+
+        return VStack(alignment: .leading, spacing: 12) {
             Text(L10n.t("ถอดเสียง & ประมวลผลใหม่", "Re-transcribe & Re-process"))
                 .font(.headline)
+
+            Picker(L10n.t("ขอบเขต", "Scope"), selection: $retranscribeScope) {
+                ForEach(RetranscribeScope.allCases) { scope in
+                    Text(scope.title).tag(scope)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            if retranscribeScope == .range {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(L10n.t("เริ่ม (MM:SS)", "Start (MM:SS)"))
+                                .font(.caption2)
+                                .foregroundStyle(WipaTheme.textSecondary)
+                            TextField("00:00", text: $retranscribeRangeStartText)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced))
+                                .frame(width: 96)
+                        }
+                        Text("–")
+                            .foregroundStyle(WipaTheme.textTertiary)
+                            .padding(.top, 14)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(L10n.t("สิ้นสุด (MM:SS)", "End (MM:SS)"))
+                                .font(.caption2)
+                                .foregroundStyle(WipaTheme.textSecondary)
+                            TextField("01:00", text: $retranscribeRangeEndText)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced))
+                                .frame(width: 96)
+                        }
+                        Spacer()
+                        Button(L10n.t("จุดที่เล่นอยู่", "At Playhead")) {
+                            let cur = max(0, recorder.playbackCurrentTime)
+                            let end = min(max(meeting.durationSeconds, cur + 1), cur + 60)
+                            retranscribeRangeStartText = TranscriptRangeHelper.formatTimestamp(cur)
+                            retranscribeRangeEndText = TranscriptRangeHelper.formatTimestamp(end)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .padding(.top, 14)
+                    }
+
+                    Text(
+                        isRangeValid
+                            ? L10n.t(
+                                "ความยาวไฟล์รวม \(formatDuration(meeting.durationSeconds)) • แทนที่ข้อความเฉพาะช่วงนี้โดยไม่ลบสรุปเดิม",
+                                "Total duration \(formatDuration(meeting.durationSeconds)) • Replaces only this range without overwriting summary"
+                            )
+                            : L10n.t(
+                                "กรุณาระบุเวลาเริ่ม–สิ้นสุดให้ถูกต้อง (เช่น 03:00 ถึง 04:30)",
+                                "Enter a valid start and end time (e.g. 03:00 to 04:30)"
+                            )
+                    )
+                    .font(.caption2)
+                    .foregroundStyle(isRangeValid ? WipaTheme.textTertiary : Color.orange)
+                }
+            }
 
             Picker(L10n.t("โมเดลถอดเสียง", "Engine"), selection: $retranscribeMode) {
                 ForEach(MeetingTranscriptionMode.allCases) { mode in
@@ -593,13 +882,129 @@ extension MeetingsView {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
-                Button(L10n.t("เริ่มถอดเสียงใหม่", "Start Re-transcribe")) {
+                Button(
+                    retranscribeScope == .range
+                        ? L10n.t("ถอดเสียงช่วงนี้ใหม่", "Re-transcribe Range")
+                        : L10n.t("เริ่มถอดเสียงใหม่", "Start Re-transcribe")
+                ) {
                     let tpl = meeting.summary?.templateUsed ?? coordinator.draftMeetingTemplate
                     showRetranscribePopover = false
+                    if retranscribeScope == .range, let s = parsedStart, let e = parsedEnd {
+                        Task {
+                            await coordinator.retranscribeMeetingRange(
+                                meetingID: meeting.id,
+                                targetSegmentID: nil,
+                                startTime: s,
+                                endTime: e,
+                                transcriptionMode: retranscribeMode,
+                                languageOverride: retranscribeLanguage,
+                                useVoiceIsolation: retranscribeVoiceIsolation
+                            )
+                        }
+                    } else {
+                        Task {
+                            await coordinator.processMeeting(
+                                meetingID: meeting.id,
+                                template: tpl,
+                                transcriptionMode: retranscribeMode,
+                                languageOverride: retranscribeLanguage,
+                                useVoiceIsolation: retranscribeVoiceIsolation
+                            )
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(WipaTheme.meetingsInk)
+                .controlSize(.small)
+                .disabled(!isRangeValid)
+            }
+        }
+        .padding(16)
+        .frame(width: 390)
+    }
+
+    private func segmentRetranscribePopoverContent(meeting: MeetingRecording, segment: TranscriptSegment) -> some View {
+        let parsedStart = TranscriptRangeHelper.parseTimestamp(segmentRetranscribeStartText)
+        let parsedEnd = TranscriptRangeHelper.parseTimestamp(segmentRetranscribeEndText)
+        let isRangeValid: Bool = {
+            guard let s = parsedStart, let e = parsedEnd else { return false }
+            return e - s >= 0.2
+        }()
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.clockwise")
+                    .foregroundStyle(WipaTheme.meetingsInk)
+                Text(L10n.t("ถอดเสียงท่อนนี้ใหม่", "Re-transcribe Segment"))
+                    .font(.headline)
+            }
+
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L10n.t("เริ่ม", "Start"))
+                        .font(.caption2)
+                        .foregroundStyle(WipaTheme.textSecondary)
+                    TextField("00:00", text: $segmentRetranscribeStartText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(width: 90)
+                }
+                Text("–")
+                    .foregroundStyle(WipaTheme.textTertiary)
+                    .padding(.top, 14)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L10n.t("สิ้นสุด", "End"))
+                        .font(.caption2)
+                        .foregroundStyle(WipaTheme.textSecondary)
+                    TextField("00:15", text: $segmentRetranscribeEndText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(width: 90)
+                }
+                Spacer()
+            }
+
+            if !isRangeValid {
+                Text(L10n.t("กรุณาระบุเวลาเริ่ม–สิ้นสุดให้ถูกต้อง", "Enter a valid start and end time"))
+                    .font(.caption2)
+                    .foregroundStyle(Color.orange)
+            }
+
+            Picker(L10n.t("โมเดลถอดเสียง", "Engine"), selection: $retranscribeMode) {
+                ForEach(MeetingTranscriptionMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+
+            Picker(L10n.t("ภาษาของเสียง", "Audio Language"), selection: $retranscribeLanguage) {
+                ForEach(SpeechLanguage.allCases) { lang in
+                    Text(lang.displayName).tag(lang)
+                }
+            }
+
+            Toggle(isOn: $retranscribeVoiceIsolation) {
+                Text(L10n.t("แยกเฉพาะเสียงพูด (Voice Isolation)", "Isolate Speech (Voice Isolation)"))
+                    .font(.caption)
+            }
+            .toggleStyle(.checkbox)
+
+            HStack {
+                Spacer()
+                Button(L10n.t("ยกเลิก", "Cancel")) {
+                    segmentToRetranscribeID = nil
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button(L10n.t("ถอดท่อนนี้ใหม่", "Re-transcribe")) {
+                    guard let s = parsedStart, let e = parsedEnd else { return }
+                    segmentToRetranscribeID = nil
                     Task {
-                        await coordinator.processMeeting(
+                        await coordinator.retranscribeMeetingRange(
                             meetingID: meeting.id,
-                            template: tpl,
+                            targetSegmentID: segment.id,
+                            startTime: s,
+                            endTime: e,
                             transcriptionMode: retranscribeMode,
                             languageOverride: retranscribeLanguage,
                             useVoiceIsolation: retranscribeVoiceIsolation
@@ -609,10 +1014,207 @@ extension MeetingsView {
                 .buttonStyle(.borderedProminent)
                 .tint(WipaTheme.meetingsInk)
                 .controlSize(.small)
+                .disabled(!isRangeValid)
             }
         }
         .padding(16)
-        .frame(width: 360)
+        .frame(width: 340)
+    }
+
+    private func toggleTranscriptSegmentSelection(_ segmentID: UUID, in segments: [TranscriptSegment]) {
+        let flags = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
+        let isShiftPressed = flags.contains(.shift) || NSEvent.modifierFlags.contains(.shift)
+        TranscriptRangeHelper.applySelection(
+            clickedID: segmentID,
+            isShiftPressed: isShiftPressed,
+            in: segments,
+            selectedIDs: &selectedTranscriptSegmentIDs,
+            anchorID: &lastClickedTranscriptSegmentID,
+            baseSelection: &selectionBaseTranscriptSegmentIDs
+        )
+    }
+
+    private func selectFromFirstSelectedToEnd(in segments: [TranscriptSegment]) {
+        guard let firstIdx = segments.firstIndex(where: { selectedTranscriptSegmentIDs.contains($0.id) }) else { return }
+        if lastClickedTranscriptSegmentID == nil {
+            lastClickedTranscriptSegmentID = segments[firstIdx].id
+        }
+        for idx in firstIdx..<segments.count {
+            selectedTranscriptSegmentIDs.insert(segments[idx].id)
+        }
+        selectionBaseTranscriptSegmentIDs = selectedTranscriptSegmentIDs
+    }
+
+    private func clearTranscriptSelection() {
+        selectedTranscriptSegmentIDs.removeAll()
+        lastClickedTranscriptSegmentID = nil
+        selectionBaseTranscriptSegmentIDs.removeAll()
+    }
+
+    private func transcriptSelectionActionBar(meeting: MeetingRecording) -> some View {
+        let selectedCount = selectedTranscriptSegmentIDs.count
+        let totalCount = meeting.transcript.count
+        let allSelected = totalCount > 0 && selectedCount >= totalCount
+        let isBusy = meeting.isProcessing || coordinator.retranscribingRangeMeetingIDs.contains(meeting.id)
+
+        return HStack(spacing: 8) {
+            WipaPillBadge(
+                text: L10n.t("เลือกแล้ว \(selectedCount) ท่อน", "\(selectedCount) selected"),
+                icon: "checkmark.circle.fill",
+                ink: WipaTheme.aiInk,
+                tint: WipaTheme.aiSoft
+            )
+
+            Button(L10n.t("เลือกทั้งหมด", "Select All")) {
+                selectedTranscriptSegmentIDs = Set(meeting.transcript.map(\.id))
+                lastClickedTranscriptSegmentID = meeting.transcript.first?.id
+                selectionBaseTranscriptSegmentIDs = selectedTranscriptSegmentIDs
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .disabled(allSelected || totalCount == 0)
+
+            Button(L10n.t("ยกเลิกที่เลือก", "Unselect")) {
+                clearTranscriptSelection()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .disabled(selectedCount == 0)
+            .help(L10n.t("ยกเลิกการเลือกทั้งหมด", "Clear all selected segments"))
+
+            Button(L10n.t("เลือกถึงท้าย", "Select to End")) {
+                selectFromFirstSelectedToEnd(in: meeting.transcript)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .disabled(selectedCount == 0)
+            .help(L10n.t("เลือกตั้งแต่ท่อนแรกที่เลือกไว้ไปจนจบไฟล์ (เหมาะสำหรับลบช่วงเงียบท้ายคลิป)", "Select from the first selected segment through the end of the transcript"))
+
+            Text(L10n.t("Shift+คลิก เพิ่ม/ลดช่วง", "Shift+Click to adjust range"))
+                .font(.caption2)
+                .foregroundStyle(WipaTheme.textTertiary)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            Button {
+                retranscribeVoiceIsolation = store.settings.voiceIsolationForMeetings
+                retranscribeLanguage = store.settings.language
+                showBatchRetranscribePopover = true
+            } label: {
+                Label(L10n.t("ถอดเสียงใหม่", "Re-transcribe"), systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(selectedCount == 0 || activePlaybackURL(for: meeting) == nil || isBusy)
+            .popover(isPresented: $showBatchRetranscribePopover, arrowEdge: .bottom) {
+                batchRetranscribePopoverContent(meeting: meeting)
+            }
+
+            Button(role: .destructive) {
+                showConfirmDeleteSegments = true
+            } label: {
+                Label(L10n.t("ลบ (\(selectedCount))", "Delete (\(selectedCount))"), systemImage: "trash")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
+            .controlSize(.small)
+            .disabled(selectedCount == 0 || isBusy)
+            .alert(
+                L10n.t(
+                    "ลบข้อความถอดเสียง \(selectedCount) ท่อน?",
+                    "Delete \(selectedCount) Transcript Segment\(selectedCount == 1 ? "" : "s")?"
+                ),
+                isPresented: $showConfirmDeleteSegments
+            ) {
+                Button(L10n.t("ยกเลิก", "Cancel"), role: .cancel) {}
+                Button(L10n.t("ลบเลย", "Delete"), role: .destructive) {
+                    let ids = selectedTranscriptSegmentIDs
+                    clearTranscriptSelection()
+                    coordinator.deleteTranscriptSegments(meetingID: meeting.id, segmentIDs: ids)
+                }
+            } message: {
+                Text(L10n.t(
+                    "ข้อความที่เลือก \(selectedCount) ท่อนจะถูกลบออกจากบันทึกนี้ (ไฟล์เสียงต้นฉบับไม่ถูกลบ สามารถถอดเสียงใหม่ช่วงนี้ทีหลังได้)",
+                    "\(selectedCount) selected segment\(selectedCount == 1 ? "" : "s") will be removed from this transcript. The original audio file is preserved so you can re-transcribe this range later."
+                ))
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .background(WipaTheme.elevated)
+    }
+
+    private func batchRetranscribePopoverContent(meeting: MeetingRecording) -> some View {
+        let selectedIDs = selectedTranscriptSegmentIDs
+        let runs = TranscriptRangeHelper.contiguousRuns(for: selectedIDs, in: meeting.transcript)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.clockwise")
+                    .foregroundStyle(WipaTheme.meetingsInk)
+                Text(L10n.t("ถอดเสียงใหม่ \(selectedIDs.count) ท่อนที่เลือก", "Re-transcribe \(selectedIDs.count) Selected"))
+                    .font(.headline)
+            }
+
+            Text(
+                runs.count == 1
+                    ? L10n.t("จะรวมเป็น 1 ช่วงต่อเนื่องแล้วถอดเสียงใหม่แทนที่โดยไม่ลบสรุปเดิม", "Will re-transcribe as 1 contiguous clip without overwriting your summary.")
+                    : L10n.t("จะประมวลผลทีละช่วง (\(runs.count) ช่วง) ตามลำดับเพื่อป้องกันเซิร์ฟเวอร์ค้าง", "Will process \(runs.count) ranges sequentially to avoid saturating the ASR server.")
+            )
+            .font(.caption2)
+            .foregroundStyle(WipaTheme.textSecondary)
+
+            Picker(L10n.t("โมเดลถอดเสียง", "Engine"), selection: $retranscribeMode) {
+                ForEach(MeetingTranscriptionMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+
+            Picker(L10n.t("ภาษาของเสียง", "Audio Language"), selection: $retranscribeLanguage) {
+                ForEach(SpeechLanguage.allCases) { lang in
+                    Text(lang.displayName).tag(lang)
+                }
+            }
+
+            Toggle(isOn: $retranscribeVoiceIsolation) {
+                Text(L10n.t("แยกเฉพาะเสียงพูด (Voice Isolation)", "Isolate Speech (Voice Isolation)"))
+                    .font(.caption)
+            }
+            .toggleStyle(.checkbox)
+
+            HStack {
+                Spacer()
+                Button(L10n.t("ยกเลิก", "Cancel")) {
+                    showBatchRetranscribePopover = false
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button(L10n.t("เริ่มถอดเสียงใหม่", "Start Re-transcribe")) {
+                    let ids = selectedTranscriptSegmentIDs
+                    showBatchRetranscribePopover = false
+                    selectedTranscriptSegmentIDs.removeAll()
+                    lastClickedTranscriptSegmentID = nil
+                    isSelectingTranscriptSegments = false
+                    Task {
+                        await coordinator.retranscribeSelectedSegments(
+                            meetingID: meeting.id,
+                            segmentIDs: ids,
+                            transcriptionMode: retranscribeMode,
+                            languageOverride: retranscribeLanguage,
+                            useVoiceIsolation: retranscribeVoiceIsolation
+                        )
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(WipaTheme.meetingsInk)
+                .controlSize(.small)
+                .disabled(selectedIDs.isEmpty)
+            }
+        }
+        .padding(16)
+        .frame(width: 350)
     }
 
     @ViewBuilder
@@ -621,7 +1223,7 @@ extension MeetingsView {
             let imgURL = store.slideURL(for: activeSlide.imageFileName)
             let slideNum = (meeting.slides.firstIndex(where: { $0.id == activeSlide.id }) ?? 0) + 1
             HStack(spacing: 12) {
-                if let nsImage = NSImage(contentsOf: imgURL) {
+                if let nsImage = TranscriptSlideThumbCache.image(for: imgURL) {
                     Image(nsImage: nsImage)
                         .resizable()
                         .aspectRatio(contentMode: .fit)

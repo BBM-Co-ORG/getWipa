@@ -8,7 +8,7 @@
 
 ---
 
-## ความสามารถหลัก (v0.4.0-preview.5)
+## ความสามารถหลัก (v0.4.0-preview.6)
 
 ### 1. พิมพ์เสียงทันที (Quick Dictate — `⌥ ขวา` กดค้าง / `⌥D`)
 - **Hold-to-Talk & Hands-Free Lock:** กด `⌥ ขวา` (หรือ `Fn` / `⌘ ขวา` / `⌃ ขวา`) ค้างไว้แล้วพูด ปล่อยมือปุ๊บวางข้อความทันที หรือแตะ 2 ทีเพื่อล็อกโหมดแฮนด์ฟรี และกด `Esc` ยกเลิกได้ตลอดเวลา
@@ -19,15 +19,15 @@
 
 ### 2. บันทึก & สรุปการประชุมไร้บอท (Voice Notes & Meetings — `⌘⇧R`)
 - **อัดเสียงไร้บอท 3 โหมด:** `ไมค์+ในเครื่อง`, `ในเครื่อง` (System Audio ผ่าน `ScreenCaptureKit`), และ `ไมค์` (ใช้ได้แม้ใส่หูฟัง)
-- **Auto Meeting Detection & Silence Guard:** ตรวจจับการประชุมอัตโนมัติ (Zoom, Google Meet, Microsoft Teams, Slack Huddle, FaceTime, Discord) ผ่าน `CoreAudio` + หน้าต่างแอปเพื่อถามก่อนเริ่มอัด และเตือนเบาๆ บนแถบลอยเมื่อเงียบต่อเนื่อง (`3 / 5 / 10 นาที`) ป้องกันลืมกดหยุดอัด
+- **Auto Meeting Detection, Silence Guard & ระบบกันงบบานปลาย:** ตรวจจับการประชุมอัตโนมัติ (Zoom, Google Meet, Microsoft Teams, Slack Huddle, FaceTime, Discord) ผ่าน `CoreAudio` + หน้าต่างแอปเพื่อถามก่อนเริ่มอัด พร้อม **นับถอยหลัง 10 วิ แล้วหยุดอัดอัตโนมัติ** เมื่อเงียบต่อเนื่อง (`3 / 5 / 10 นาที`) หรือจับลูปข้อความซ้ำจากเสียงรบกวน (Whisper hallucination), มี **เพดานเวลาอัดสูงสุด** (`2 / 4 / 6 / 8 ชม.`) และข้ามการเรียก Paid AI สรุปอัตโนมัติเมื่อหยุดเองหรือไฟล์ยาว >2 ชม. เพื่อให้ลบช่วงเงียบก่อนได้
 - **Floating Meeting Mini-Bar:** ย่อหน้าต่างใหญ่หลบอัตโนมัติเหลือแถบลอย Liquid Glass พร้อมปุ่มย่อ/ขยาย Toggle, พัก/ต่อ, ไฮไลต์ (`⌘⇧H`), ยกเลิกพร้อมยืนยัน และหยุดสรุป
 - **เก็บสไลด์ 3 โหมด (`⌥S`), Floating Window Picker & Slide OCR:** เลือกเก็บ **ทั้งหน้าจอ (ซ่อน Wipa)**, **เฉพาะหน้าต่างที่เลือก** (พร้อมหน้าต่างเลือกเป้าลอยติด Mini-Bar), หรือ **ลากครอบกรอบสไลด์** พร้อมพรีวิวภาพจริงและตัดสไลด์ซ้ำด้วย `dHash` อ่านข้อความบนสไลด์ด้วย **OpenThai OCR / Typhoon OCR**, **Gemini Vision**, **Claude Vision** หรือ **Apple Vision On-Device** ส่งเข้าสรุป ค้นหา และ `Ask Wipa`
-- **Local Speaker Diarization, Reprocess แบบไม่บล็อกจอ & Click-to-Seek:** แยกผู้พูดจากโทนเสียงจริงออฟไลน์ (Pyannote 3.0 + TitaNet), คลิกเปลี่ยนชื่อผู้พูดครั้งเดียวอัปเดตทั้งเทปและสรุป, ประมวลผลใหม่ในพื้นหลังพร้อมแถบสถานะด้านบนโดยยังเปิดอ่านเทป/สไลด์/สรุปเดิมได้ตลอด และคลิกปุ่มเวลาเพื่อกระโดดไฟล์เสียงไปฟังทันที
+- **Local Speaker Diarization, ถอดเสียงใหม่เฉพาะช่วง & ตัวเล่นเสียงลื่นไหล:** แยกผู้พูดจากโทนเสียงจริงออฟไลน์ (Pyannote 3.0 + TitaNet), คลิกเปลี่ยนชื่อผู้พูดครั้งเดียวอัปเดตทั้งเทปและสรุป, แถบเครื่องมือ Transcript แบบปักหมุด + `LazyVStack` สลับหน้าได้ทันที, เล่น/พัก (**Pause/Resume**) และ **กรอหน้า/หลัง ±10 วิ** พร้อมแถบกำลังเล่น, **ถอดเสียงใหม่เฉพาะท่อนหรือเฉพาะช่วงเวลา**, และ **เลือกหลายท่อน (`Shift+คลิก` เพิ่ม/ลดช่วง + `เลือกถึงท้าย`) เพื่อลบ (พร้อมยืนยัน) หรือถอดเสียงใหม่พร้อมกัน**
 - **ส่งออก 1 คลิก (`⌘⇧E`):** คัดลอกสำหรับ LINE/Slack, ส่งออก Markdown พร้อมรูปสไลด์ลง `~/Documents/WipaNotes`, และสร้างร่างอีเมล Follow-up ใน Apple Mail
 
 ### 3. ผู้ช่วยวิภา (Wipa Assistant — `⌥A`), แดชบอร์ดค่าใช้จ่าย AI และปลั๊กอิน Wasm
 - สั่งงานด้วยเสียงหรือข้อความให้สร้างรายการงาน, เพิ่ม **Apple Reminders**, สร้างนัดใน **Apple Calendar**, ร่างอีเมลใน **Apple Mail**, บันทึกโน้ต Markdown, รัน **macOS Shortcuts** และส่ง **Webhook** (n8n / Make / Backend)
-- **แดชบอร์ดใช้งาน & ค่าใช้จ่าย AI (SQLite WAL):** ติดตามทุกการเรียก LLM, ASR, Slide OCR และ CLI (`API`, `Local ฟรี` พร้อมยอดประหยัด, `CLI Plan`) สลับ `THB / USD`, ตั้ง Soft Budget Guard รายเดือน, Export CSV และแสดงป้ายค่าใช้จ่ายรายประชุม
+- **ระบบควบคุมค่าใช้จ่าย & แดชบอร์ด AI (SQLite WAL — ดู [`docs/COST_CONTROL.md`](docs/COST_CONTROL.md)):** ติดตามทุกการเรียก LLM, ASR, Slide OCR และ CLI (รวม Gemini Audio input tokens และ Anthropic cache creation 1.25×) พร้อมช่องกรอกงบตามสกุลเงิน `THB / USD`, ปรับเรต `1 USD = ฿...` เองได้, **Hard Monthly Budget Cap** ครอบคลุมทั้ง LLM & Slide OCR, **Auto-Fallback ไป Local**, แจ้งเตือนเชิงรุก **80% / 100%**, เพดาน Output Tokens (`8192`), **ปุ่มยอดใช้จ่ายบน Toolbox & Sidebar**, ป้ายค่าใช้จ่ายบนทุก **Dictation** & **โน้ตประชุม**, และ **ประมาณการค่า API ล่วงหน้า** บนเมนูสรุป/แปล
 - **ปลั๊กอิน Wasm แบบ Sandbox (`wasmi`):** รันปลั๊กอิน `.wasm` (ABI v1) ภายนอกพร้อมจำกัด Fuel และ RAM แบบไม่เข้าถึงไฟล์/อินเทอร์เน็ต ได้โดยตรงจาก **ตั้งค่า > เชื่อมต่อ > Wasm Plugins**
 
 ---
@@ -43,7 +43,7 @@
 
 | แพลตฟอร์ม | สถานะ | ดาวน์โหลด |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon, macOS 14+) | **เปิดให้ทดลองแล้ว (`v0.4.0-preview.5`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
+| **macOS** (Apple Silicon, macOS 14+) | **เปิดให้ทดลองแล้ว (`v0.4.0-preview.6`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
 | **Windows / Android / iOS** | อยู่ในแผนพัฒนา | เร็วๆ นี้ |
 
 ### วิธีติดตั้งบน macOS

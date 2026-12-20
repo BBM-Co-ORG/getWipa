@@ -43,3 +43,7 @@ Tracked feature enhancements for future releases of **Wipa • วิภา** (m
 ### 7. Phase 3: Sandboxed Wasm Plugin Runtime
 - **Status:** Implemented (`v0.4.0-preview.5`)
 - **Summary:** Added canonical `shared/schemas/plugin-manifest.schema.json`, `wipa-plugin-host` (`wasmi` fuel-metered, memory-capped, zero-network sandbox + `wipa-plugin-cli`), working 60 KB example `.wasm` plugin (`shared/plugins/thai-meeting-formatter`), and macOS `WipaPluginService` + `Settings → Integrations → Wasm Plugins` UI with live sandbox Test Run.
+
+### 8. End-to-End AI Cost Control, Budget Guardrails & Workspace Visibility
+- **Status:** Implemented (`v0.4.0-preview.6`)
+- **Summary:** Hard Budget Cap across `AIService` & `SlideOCRService`, Auto-Fallback to Local, proactive 80%/100% alerts, Gemini audio & Anthropic 1.25× cache-creation pricing accuracy, custom `USD → THB` rate, `8192` output token caps, Live Digest toggle, Rust/Wasm core parity, pre-flight cost estimates, Toolbox/Sidebar spend pills, per-item Dictation/Meeting cost badges, and canonical `docs/COST_CONTROL.md`.

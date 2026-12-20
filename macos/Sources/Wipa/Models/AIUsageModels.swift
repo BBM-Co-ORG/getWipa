@@ -57,7 +57,7 @@ enum AIBillingMode: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .apiMetered: return "API"
         case .localFree: return L10n.t("Local ฟรี", "Local Free")
-        case .cliSubscription: return "CLI Plan"
+        case .cliSubscription: return L10n.t("แพ็กเกจ CLI", "CLI Plan")
         }
     }
 
@@ -132,11 +132,13 @@ struct ModelPriceEntry: Codable, Equatable, Sendable {
     var inputPer1MUSD: Double = 0
     var outputPer1MUSD: Double = 0
     var cachedInputPer1MUSD: Double = 0
+    var audioInputPer1MUSD: Double = 0
+    var cacheCreationMultiplier: Double = 1.0
     var audioPerMinuteUSD: Double = 0
     var imagePerUnitUSD: Double = 0
 
     enum CodingKeys: String, CodingKey {
-        case provider, modelPattern, inputPer1MUSD, outputPer1MUSD, cachedInputPer1MUSD, audioPerMinuteUSD, imagePerUnitUSD
+        case provider, modelPattern, inputPer1MUSD, outputPer1MUSD, cachedInputPer1MUSD, audioInputPer1MUSD, cacheCreationMultiplier, audioPerMinuteUSD, imagePerUnitUSD
     }
 
     init(
@@ -145,6 +147,8 @@ struct ModelPriceEntry: Codable, Equatable, Sendable {
         inputPer1MUSD: Double = 0,
         outputPer1MUSD: Double = 0,
         cachedInputPer1MUSD: Double = 0,
+        audioInputPer1MUSD: Double = 0,
+        cacheCreationMultiplier: Double = 1.0,
         audioPerMinuteUSD: Double = 0,
         imagePerUnitUSD: Double = 0
     ) {
@@ -153,6 +157,8 @@ struct ModelPriceEntry: Codable, Equatable, Sendable {
         self.inputPer1MUSD = inputPer1MUSD
         self.outputPer1MUSD = outputPer1MUSD
         self.cachedInputPer1MUSD = cachedInputPer1MUSD
+        self.audioInputPer1MUSD = audioInputPer1MUSD
+        self.cacheCreationMultiplier = cacheCreationMultiplier
         self.audioPerMinuteUSD = audioPerMinuteUSD
         self.imagePerUnitUSD = imagePerUnitUSD
     }
@@ -164,6 +170,8 @@ struct ModelPriceEntry: Codable, Equatable, Sendable {
         inputPer1MUSD = try c.decodeIfPresent(Double.self, forKey: .inputPer1MUSD) ?? 0
         outputPer1MUSD = try c.decodeIfPresent(Double.self, forKey: .outputPer1MUSD) ?? 0
         cachedInputPer1MUSD = try c.decodeIfPresent(Double.self, forKey: .cachedInputPer1MUSD) ?? 0
+        audioInputPer1MUSD = try c.decodeIfPresent(Double.self, forKey: .audioInputPer1MUSD) ?? 0
+        cacheCreationMultiplier = try c.decodeIfPresent(Double.self, forKey: .cacheCreationMultiplier) ?? 1.0
         audioPerMinuteUSD = try c.decodeIfPresent(Double.self, forKey: .audioPerMinuteUSD) ?? 0
         imagePerUnitUSD = try c.decodeIfPresent(Double.self, forKey: .imagePerUnitUSD) ?? 0
     }
@@ -182,20 +190,22 @@ struct PricingCatalog: Codable, Equatable, Sendable {
         usdToThb: 34.5,
         localBaseline: .fallback,
         models: [
-            ModelPriceEntry(provider: "gemini", modelPattern: "gemini-2.5-flash-lite", inputPer1MUSD: 0.10, outputPer1MUSD: 0.40, cachedInputPer1MUSD: 0.025, audioPerMinuteUSD: 0.002),
-            ModelPriceEntry(provider: "gemini", modelPattern: "gemini-2.5-flash", inputPer1MUSD: 0.30, outputPer1MUSD: 2.50, cachedInputPer1MUSD: 0.075, audioPerMinuteUSD: 0.003),
-            ModelPriceEntry(provider: "gemini", modelPattern: "gemini-2.5-pro", inputPer1MUSD: 1.25, outputPer1MUSD: 10.00, cachedInputPer1MUSD: 0.3125, audioPerMinuteUSD: 0.006),
-            ModelPriceEntry(provider: "gemini", modelPattern: "*", inputPer1MUSD: 0.30, outputPer1MUSD: 2.50, cachedInputPer1MUSD: 0.075, audioPerMinuteUSD: 0.003),
-            ModelPriceEntry(provider: "claude_api", modelPattern: "claude-opus-4", inputPer1MUSD: 15.0, outputPer1MUSD: 75.0, cachedInputPer1MUSD: 1.5),
-            ModelPriceEntry(provider: "claude_api", modelPattern: "claude-sonnet-4", inputPer1MUSD: 3.0, outputPer1MUSD: 15.0, cachedInputPer1MUSD: 0.3),
-            ModelPriceEntry(provider: "claude_api", modelPattern: "claude-haiku", inputPer1MUSD: 0.8, outputPer1MUSD: 4.0, cachedInputPer1MUSD: 0.08),
-            ModelPriceEntry(provider: "claude_api", modelPattern: "*", inputPer1MUSD: 3.0, outputPer1MUSD: 15.0, cachedInputPer1MUSD: 0.3),
+            ModelPriceEntry(provider: "gemini", modelPattern: "gemini-2.5-flash-lite", inputPer1MUSD: 0.10, outputPer1MUSD: 0.40, cachedInputPer1MUSD: 0.025, audioInputPer1MUSD: 0.30, audioPerMinuteUSD: 0.002),
+            ModelPriceEntry(provider: "gemini", modelPattern: "gemini-2.5-flash", inputPer1MUSD: 0.30, outputPer1MUSD: 2.50, cachedInputPer1MUSD: 0.075, audioInputPer1MUSD: 1.00, audioPerMinuteUSD: 0.003),
+            ModelPriceEntry(provider: "gemini", modelPattern: "gemini-2.5-pro", inputPer1MUSD: 1.25, outputPer1MUSD: 10.00, cachedInputPer1MUSD: 0.3125, audioInputPer1MUSD: 1.25, audioPerMinuteUSD: 0.006),
+            ModelPriceEntry(provider: "gemini", modelPattern: "*", inputPer1MUSD: 0.30, outputPer1MUSD: 2.50, cachedInputPer1MUSD: 0.075, audioInputPer1MUSD: 1.00, audioPerMinuteUSD: 0.003),
+            ModelPriceEntry(provider: "claude_api", modelPattern: "claude-opus-4", inputPer1MUSD: 15.0, outputPer1MUSD: 75.0, cachedInputPer1MUSD: 1.5, cacheCreationMultiplier: 1.25),
+            ModelPriceEntry(provider: "claude_api", modelPattern: "claude-sonnet-4", inputPer1MUSD: 3.0, outputPer1MUSD: 15.0, cachedInputPer1MUSD: 0.3, cacheCreationMultiplier: 1.25),
+            ModelPriceEntry(provider: "claude_api", modelPattern: "claude-haiku", inputPer1MUSD: 0.8, outputPer1MUSD: 4.0, cachedInputPer1MUSD: 0.08, cacheCreationMultiplier: 1.25),
+            ModelPriceEntry(provider: "claude_api", modelPattern: "*", inputPer1MUSD: 3.0, outputPer1MUSD: 15.0, cachedInputPer1MUSD: 0.3, cacheCreationMultiplier: 1.25),
             ModelPriceEntry(provider: "openai", modelPattern: "whisper-1", audioPerMinuteUSD: 0.006),
             ModelPriceEntry(provider: "openai", modelPattern: "gpt-4o-mini", inputPer1MUSD: 0.15, outputPer1MUSD: 0.60, cachedInputPer1MUSD: 0.075),
             ModelPriceEntry(provider: "openai", modelPattern: "gpt-4o", inputPer1MUSD: 2.50, outputPer1MUSD: 10.00, cachedInputPer1MUSD: 1.25),
             ModelPriceEntry(provider: "openai", modelPattern: "*", inputPer1MUSD: 0.50, outputPer1MUSD: 2.00, cachedInputPer1MUSD: 0.125, audioPerMinuteUSD: 0.006),
             ModelPriceEntry(provider: "openai_compatible", modelPattern: "*", inputPer1MUSD: 0.50, outputPer1MUSD: 2.00, cachedInputPer1MUSD: 0.125),
-            ModelPriceEntry(provider: "anthropic_compatible", modelPattern: "*", inputPer1MUSD: 3.00, outputPer1MUSD: 15.00, cachedInputPer1MUSD: 0.30)
+            ModelPriceEntry(provider: "anthropic_compatible", modelPattern: "*", inputPer1MUSD: 3.00, outputPer1MUSD: 15.00, cachedInputPer1MUSD: 0.30, cacheCreationMultiplier: 1.25),
+            ModelPriceEntry(provider: "openthai", modelPattern: "*", inputPer1MUSD: 0.50, outputPer1MUSD: 2.00, cachedInputPer1MUSD: 0.125),
+            ModelPriceEntry(provider: "openthai_ocr", modelPattern: "*", inputPer1MUSD: 0.50, outputPer1MUSD: 2.00, cachedInputPer1MUSD: 0.125, imagePerUnitUSD: 0.0015)
         ]
     )
 
@@ -231,12 +241,15 @@ struct PricingCatalog: Codable, Equatable, Sendable {
         outputTokens: Int,
         cachedInputTokens: Int,
         audioSeconds: Double,
-        imageCount: Int
+        imageCount: Int,
+        audioInputTokens: Int = 0,
+        cacheCreationInputTokens: Int = 0
     ) -> (costUSD: Double, savingsUSD: Double) {
         let safeInput = max(0, inputTokens)
         let safeOutput = max(0, outputTokens)
         let safeCached = min(max(0, cachedInputTokens), safeInput)
-        let uncachedInput = max(0, safeInput - safeCached)
+        let safeCacheCreate = min(max(0, cacheCreationInputTokens), max(0, safeInput - safeCached))
+        let uncachedInput = max(0, safeInput - safeCached - safeCacheCreate)
         let safeAudioMin = max(0, audioSeconds) / 60.0
         let safeImages = max(0, imageCount)
 
@@ -255,13 +268,23 @@ struct PricingCatalog: Codable, Equatable, Sendable {
             guard let entry = priceEntry(provider: provider, model: model) else {
                 return (0.0, 0.0)
             }
-            let inputCost = (Double(uncachedInput) / 1_000_000.0) * entry.inputPer1MUSD
+            let inferredAudioTokens = audioInputTokens > 0
+                ? audioInputTokens
+                : (entry.audioInputPer1MUSD > 0 && audioSeconds > 0 && uncachedInput > 0 ? Int(ceil(audioSeconds * 32.0)) : 0)
+            let safeAudioInput = min(max(0, inferredAudioTokens), uncachedInput)
+            let textInput = max(0, uncachedInput - safeAudioInput)
+            let audioInputRate = entry.audioInputPer1MUSD > 0 ? entry.audioInputPer1MUSD : entry.inputPer1MUSD
+            let cacheCreateMult = entry.cacheCreationMultiplier > 0 ? entry.cacheCreationMultiplier : 1.0
+
+            let textInputCost = (Double(textInput) / 1_000_000.0) * entry.inputPer1MUSD
+            let audioInputCost = (Double(safeAudioInput) / 1_000_000.0) * audioInputRate
             let cachedCost = (Double(safeCached) / 1_000_000.0) * entry.cachedInputPer1MUSD
+            let cacheCreateCost = (Double(safeCacheCreate) / 1_000_000.0) * entry.inputPer1MUSD * cacheCreateMult
             let outputCost = (Double(safeOutput) / 1_000_000.0) * entry.outputPer1MUSD
             // Only charge per-minute audio when token counts aren't already billing the audio (e.g. Whisper)
             let audioCost = (safeInput == 0 && safeOutput == 0) ? safeAudioMin * entry.audioPerMinuteUSD : 0.0
             let imageCost = Double(safeImages) * entry.imagePerUnitUSD
-            return (max(0.0, inputCost + cachedCost + outputCost + audioCost + imageCost), 0.0)
+            return (max(0.0, textInputCost + audioInputCost + cachedCost + cacheCreateCost + outputCost + audioCost + imageCost), 0.0)
         }
     }
 }

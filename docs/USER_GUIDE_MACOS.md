@@ -2,7 +2,7 @@
 
 # Wipa — Complete User Guide (English)
 
-**Wipa** (`v0.4.0-preview.5`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and an 18-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
+**Wipa** (`v0.4.0-preview.6`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and an 18-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
 
 ---
 
@@ -190,11 +190,12 @@ Configure in **Settings (`⌘,`) > AI & Models > Slide OCR**:
   - `iapp/openthai2.0-ocr-markdown` / `iapp/openthai2.1-ocr-markdown`
   - `scb10x/typhoon-ocr-7b` / `typhoon-ai/typhoon-ocr1.5-2b`
 
-### 6.3 AI Usage & Cost Dashboard (`Settings ⌘,` > AI & Models > 4. Usage & Cost)
-- Automatically records every LLM, ASR, Vision OCR, and CLI call into a local **SQLite3 WAL ledger** (`~/Library/Application Support/Wipa/usage.db`).
-- Tracks three billing modes: **API Metered** (actual token/audio cost from provider responses), **Local Free** (`$0` plus estimated cloud savings), and **CLI Plan** (`agy`, `claude`, `codex`, `thClaws`).
-- Includes period filters (`Today / 7 Days / This Month / All Time`), `THB / USD` toggle, a **Monthly Soft Budget Guard**, Provider/Model & Feature breakdowns, **CSV Export**, and per-meeting cost/token badges in the Meetings header.
-- Reference pricing lives in `shared/pricing/pricing.json` and can be overridden locally via `~/Library/Application Support/Wipa/pricing_override.json`.
+### 6.3 AI Usage & Cost Control (`Settings ⌘,` > AI & Models > 4. Usage & Cost)
+- Automatically records every LLM, ASR, Vision OCR, and CLI call into a local **SQLite3 WAL ledger** (`~/Library/Application Support/Wipa/usage.db`), including Gemini audio-modality input tokens and Anthropic 1.25x cache-creation tokens.
+- Tracks three billing modes: **API Metered** (actual token/audio cost from provider responses, including remote OpenThai endpoints), **Local Free** (`$0` plus estimated cloud savings), and **CLI Plan** (`agy`, `claude`, `codex`, `thClaws`).
+- **Monthly Budget Guard:** Set a monthly budget directly in your chosen display currency (`THB ฿` or `USD $`), enable **Hard Budget Cap** (blocks paid LLM + Slide OCR APIs when reached), optionally enable **Auto-Fallback to Local**, and receive proactive **80% / 100%** banners & macOS notifications.
+- **Cost Visibility Everywhere:** View monthly spend in the **Toolbox** footer and **Main Sidebar**, see per-item cost badges on every **Dictation** card and **Meeting Note** row, and preview **pre-flight estimated API costs** before clicking **Summarize** or **Translate**.
+- Adjust the `1 USD = ฿...` exchange rate inline or override model prices locally via `~/Library/Application Support/Wipa/pricing_override.json` (see `docs/COST_CONTROL.md`).
 
 ### 6.4 Sandboxed Wasm Plugins (`Settings ⌘,` > Integrations > Wasm Plugins)
 - Runs external ABI v1 `.wasm` plugins inside a pure-Rust **`wasmi` sandbox** with strict **Fuel Metering** (stops infinite loops), **Memory Caps**, and **Zero Network / Filesystem access** by default.

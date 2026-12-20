@@ -88,6 +88,8 @@
         "inputPer1MUSD": { "type": "number", "minimum": 0 },
         "outputPer1MUSD": { "type": "number", "minimum": 0 },
         "cachedInputPer1MUSD": { "type": "number", "minimum": 0 },
+        "audioInputPer1MUSD": { "type": "number", "minimum": 0 },
+        "cacheCreationMultiplier": { "type": "number", "minimum": 0 },
         "audioPerMinuteUSD": { "type": "number", "minimum": 0 },
         "imagePerUnitUSD": { "type": "number", "minimum": 0 }
       }

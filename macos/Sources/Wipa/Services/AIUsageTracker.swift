@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+@preconcurrency import UserNotifications
 
 // MARK: - Task-Local Context for Zero-Boilerplate Metering Propagation
 
@@ -16,7 +17,21 @@ struct ExtractedTokenUsage: Equatable, Sendable {
     var inputTokens: Int = 0
     var outputTokens: Int = 0
     var cachedInputTokens: Int = 0
+    var audioInputTokens: Int = 0
+    var cacheCreationInputTokens: Int = 0
     var isEstimated: Bool = false
+}
+
+enum BudgetAlertLevel: Int, Equatable, Sendable {
+    case warning80 = 80
+    case exceeded100 = 100
+}
+
+struct BudgetAlertNotice: Equatable, Sendable {
+    let level: BudgetAlertLevel
+    let spentUSD: Double
+    let budgetUSD: Double
+    let percent: Int
 }
 
 // MARK: - Central Metering Wrapper & Usage Ledger
@@ -28,6 +43,7 @@ final class AIUsageTracker: ObservableObject {
     @Published private(set) var totalEventCount: Int = 0
     @Published private(set) var revision: Int = 0
     @Published private(set) var pricing: PricingCatalog = .fallback
+    @Published var activeBudgetAlert: BudgetAlertNotice? = nil
 
     var hasEvents: Bool { totalEventCount > 0 }
 
@@ -58,11 +74,21 @@ final class AIUsageTracker: ObservableObject {
         let candidates = meta["candidatesTokenCount"] as? Int ?? 0
         let thoughts = meta["thoughtsTokenCount"] as? Int ?? 0
         let cached = meta["cachedContentTokenCount"] as? Int ?? 0
+        var audioTokens = 0
+        if let details = meta["promptTokensDetails"] as? [[String: Any]] {
+            for item in details {
+                if let modality = item["modality"] as? String, modality.uppercased() == "AUDIO",
+                   let count = item["tokenCount"] as? Int {
+                    audioTokens += max(0, count)
+                }
+            }
+        }
         guard prompt > 0 || candidates > 0 || thoughts > 0 else { return nil }
         return ExtractedTokenUsage(
             inputTokens: prompt,
             outputTokens: candidates + thoughts,
             cachedInputTokens: cached,
+            audioInputTokens: audioTokens,
             isEstimated: false
         )
     }
@@ -95,6 +121,7 @@ final class AIUsageTracker: ObservableObject {
             inputTokens: input + cacheRead + cacheCreate,
             outputTokens: output,
             cachedInputTokens: cacheRead,
+            cacheCreationInputTokens: cacheCreate,
             isEstimated: false
         )
     }
@@ -104,6 +131,65 @@ final class AIUsageTracker: ObservableObject {
         let count = text.trimmingCharacters(in: .whitespacesAndNewlines).count
         guard count > 0 else { return 0 }
         return max(1, Int(ceil(Double(count) / 3.0)))
+    }
+
+    nonisolated static func estimateTextCallCostUSD(
+        catalog: PricingCatalog,
+        provider: String,
+        model: String,
+        billingMode: AIBillingMode,
+        inputChars: Int,
+        estimatedOutputTokens: Int
+    ) -> Double {
+        let inTok = max(0, Int(ceil(Double(max(0, inputChars)) / 3.0)))
+        let outTok = max(0, estimatedOutputTokens)
+        return catalog.calculateCostAndSavings(
+            provider: provider,
+            model: model,
+            billingMode: billingMode,
+            inputTokens: inTok,
+            outputTokens: outTok,
+            cachedInputTokens: 0,
+            audioSeconds: 0,
+            imageCount: 0
+        ).costUSD
+    }
+
+    func estimateMeetingActionCostLabel(
+        inputChars: Int,
+        estimatedOutputTokens: Int = 1500,
+        settings: AppSettings? = nil
+    ) -> String {
+        let resolvedSettings = settings ?? WipaStore.shared.settings
+        let provider = AIService.shared.effectiveProvider(settings: resolvedSettings)
+        let billingMode: AIBillingMode = {
+            switch provider {
+            case .onDevice:
+                return .localFree
+            case .claudeCLI, .codexCLI, .agyCLI, .thClawsCLI:
+                return .cliSubscription
+            default:
+                return AIService.isPaidCloudProvider(provider, settings: resolvedSettings) ? .apiMetered : .localFree
+            }
+        }()
+
+        switch billingMode {
+        case .localFree:
+            return L10n.t("Local ฟรี", "Local Free")
+        case .cliSubscription:
+            return L10n.t("แพ็กเกจ CLI", "CLI Plan")
+        case .apiMetered:
+            let model = resolvedSettings.defaultModel(for: provider)
+            let usd = Self.estimateTextCallCostUSD(
+                catalog: pricing,
+                provider: provider.rawValue,
+                model: model,
+                billingMode: .apiMetered,
+                inputChars: inputChars,
+                estimatedOutputTokens: estimatedOutputTokens
+            )
+            return "~\(formatCurrency(usd))"
+        }
     }
 
     nonisolated static func audioDurationSeconds(for url: URL) async -> Double {
@@ -133,6 +219,8 @@ final class AIUsageTracker: ObservableObject {
         inputTokens: Int = 0,
         outputTokens: Int = 0,
         cachedInputTokens: Int = 0,
+        audioInputTokens: Int = 0,
+        cacheCreationInputTokens: Int = 0,
         audioSeconds: Double = 0,
         imageCount: Int = 0,
         latencyMs: Int = 0,
@@ -153,7 +241,9 @@ final class AIUsageTracker: ObservableObject {
             outputTokens: outputTokens,
             cachedInputTokens: cachedInputTokens,
             audioSeconds: audioSeconds,
-            imageCount: imageCount
+            imageCount: imageCount,
+            audioInputTokens: audioInputTokens,
+            cacheCreationInputTokens: cacheCreationInputTokens
         )
 
         let event = AIUsageEvent(
@@ -181,6 +271,86 @@ final class AIUsageTracker: ObservableObject {
         dbStore.insert(event)
         totalEventCount += 1
         revision &+= 1
+
+        if status == .success && resolvedBilling == .apiMetered && calc.costUSD > 0 {
+            checkMonthlyBudgetAlertsIfNeeded()
+        }
+    }
+
+    // MARK: - Proactive Monthly Budget Alerts (80% / 100%)
+
+    nonisolated static func evaluateBudgetThresholdCrossed(
+        spentUSD: Double,
+        budgetUSD: Double,
+        lastAlertedThreshold: Int
+    ) -> BudgetAlertLevel? {
+        guard budgetUSD > 0 else { return nil }
+        let ratio = spentUSD / budgetUSD
+        if ratio >= 1.0 && lastAlertedThreshold < BudgetAlertLevel.exceeded100.rawValue {
+            return .exceeded100
+        }
+        if ratio >= 0.8 && lastAlertedThreshold < BudgetAlertLevel.warning80.rawValue {
+            return .warning80
+        }
+        return nil
+    }
+
+    func dismissBudgetAlert() {
+        activeBudgetAlert = nil
+    }
+
+    private func checkMonthlyBudgetAlertsIfNeeded(now: Date = Date()) {
+        let budgetUSD = WipaStore.shared.settings.monthlyBudgetUSD
+        guard budgetUSD > 0 else { return }
+
+        let spentUSD = summary(for: .thisMonth, now: now).totalCostUSD
+        let comps = Calendar.current.dateComponents([.year, .month], from: now)
+        let monthKey = String(format: "%04d-%02d", comps.year ?? 0, comps.month ?? 0)
+        let defaultsKey = "wipa.budgetAlert.lastThreshold.\(monthKey)"
+        let lastThreshold = UserDefaults.standard.integer(forKey: defaultsKey)
+
+        guard let crossed = Self.evaluateBudgetThresholdCrossed(
+            spentUSD: spentUSD,
+            budgetUSD: budgetUSD,
+            lastAlertedThreshold: lastThreshold
+        ) else { return }
+
+        UserDefaults.standard.set(crossed.rawValue, forKey: defaultsKey)
+        let pct = Int(((spentUSD / budgetUSD) * 100.0).rounded())
+        activeBudgetAlert = BudgetAlertNotice(
+            level: crossed,
+            spentUSD: spentUSD,
+            budgetUSD: budgetUSD,
+            percent: pct
+        )
+
+        let spentLabel = formatCurrency(spentUSD)
+        let budgetLabel = formatCurrency(budgetUSD)
+        let title = crossed == .exceeded100
+            ? L10n.t("งบประมาณ API รายเดือนเต็มแล้ว (100%)", "Monthly API Budget Reached (100%)")
+            : L10n.t("งบประมาณ API รายเดือนใกล้เต็ม (\(pct)%)", "Monthly API Budget Warning (\(pct)%)")
+        let body = L10n.t(
+            "ใช้ไปเดือนนี้ \(spentLabel) จากงบ \(budgetLabel)",
+            "Spent \(spentLabel) of \(budgetLabel) this month"
+        )
+        WipaLogger.shared.warning("BudgetGuard", "\(title) — \(body)")
+        postLocalBudgetNotification(title: title, body: body, identifier: "wipa.budget.\(monthKey).\(crossed.rawValue)")
+    }
+
+    private func postLocalBudgetNotification(title: String, body: String, identifier: String) {
+        // Guard against swift test / non-bundled CLI runs where UNUserNotificationCenter crashes
+        guard Bundle.main.bundleIdentifier != nil,
+              Bundle.main.bundleURL.pathExtension == "app" else { return }
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.sound = .default
+            let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+            center.add(request)
+        }
     }
 
     // MARK: - Aggregation & Queries
@@ -303,10 +473,16 @@ final class AIUsageTracker: ObservableObject {
 
     // MARK: - Formatting Helpers
 
+    var effectiveUsdToThb: Double {
+        let custom = WipaStore.shared.settings.customUsdToThb
+        if custom >= 1 { return custom }
+        return pricing.usdToThb >= 1 ? pricing.usdToThb : 34.5
+    }
+
     func formatCurrency(_ usd: Double, currency: String? = nil) -> String {
         let code = currency ?? WipaStore.shared.settings.usageCurrency
         if code == "THB" {
-            let thb = usd * pricing.usdToThb
+            let thb = usd * effectiveUsdToThb
             if thb == 0 { return "฿0.00" }
             if thb < 0.01 { return String(format: "฿%.4f", thb) }
             return String(format: "฿%.2f", thb)

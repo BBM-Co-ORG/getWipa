@@ -675,7 +675,7 @@ final class AIService {
             maxFastLen = 48
         case .aiPrompt:
             maxFastLen = 36 // Instant ping-pong replies ("ทำเลย", "เอาข้อ 2"); longer specs get structured
-        case .formal, .bulletPoints, .technical:
+        case .promptEnhancer, .formal, .bulletPoints, .technical:
             return false
         }
         guard trimmed.count <= maxFastLen else { return false }
@@ -2556,39 +2556,257 @@ final class AIService {
         }
     }
 
+    /// Transcribes a sliced meeting audio clip `[startTime, endTime]` using the selected engine, language, and optional Voice Isolation.
+    /// Every provider branch records usage via `AIUsageTracker` (respecting `@TaskLocal AIUsageContext.current`).
+    func transcribeMeetingAudioRange(
+        clipURL: URL,
+        startTime: TimeInterval,
+        endTime: TimeInterval,
+        transcriptionMode: MeetingTranscriptionMode,
+        languageOverride: SpeechLanguage?,
+        useVoiceIsolation: Bool,
+        dictionaryContext: String,
+        settings: AppSettings
+    ) async throws -> (text: String, diarizedSegments: [TranscriptSegment]?) {
+        var workingURL = clipURL
+        var isolatedTempURL: URL? = nil
+        defer {
+            if let isolatedTempURL {
+                try? FileManager.default.removeItem(at: isolatedTempURL)
+            }
+        }
+
+        if useVoiceIsolation, let isolated = await VoiceIsolationService.shared.isolateSpeech(from: clipURL) {
+            workingURL = isolated
+            isolatedTempURL = isolated
+        }
+
+        var effectiveSettings = settings
+        if let languageOverride {
+            effectiveSettings.language = languageOverride
+        }
+
+        let resolvedMode: MeetingTranscriptionMode = {
+            if transcriptionMode != .auto { return transcriptionMode }
+            switch effectiveSettings.asrEngine {
+            case .geminiAudio: return .geminiAudio
+            case .openAIWhisper: return .openAIWhisper
+            case .localWhisper: return .localWhisper
+            case .appleSpeech: return .appleSpeech
+            case .openThaiStreaming: return .openThaiDiarized
+            case .auto: return .auto
+            }
+        }()
+
+        let start = Date()
+        let audioSecs = await AIUsageTracker.audioDurationSeconds(for: workingURL)
+
+        switch resolvedMode {
+        case .geminiAudio:
+            let langHint: String
+            switch effectiveSettings.language {
+            case .thai: langHint = "The audio is primarily in Thai."
+            case .english: langHint = "The audio is primarily in English."
+            case .auto: langHint = "Transcribe in the original spoken language (Thai, English, or mixed Thai-English)."
+            }
+            let dictHint = dictionaryContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? ""
+                : "\nDomain vocabulary / proper nouns to spell accurately:\n\(dictionaryContext)"
+            let prompt = """
+            Transcribe this meeting audio clip accurately and verbatim without adding commentary or markdown.
+            \(langHint)\(dictHint)
+            Return ONLY the clean transcript text.
+            """
+            let text = try await callGeminiAudio(
+                audioURL: workingURL,
+                prompt: prompt,
+                settings: effectiveSettings,
+                timeoutSeconds: 120
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            return (text, nil)
+
+        case .openAIWhisper:
+            let text = try await callOpenAIWhisper(
+                audioURL: workingURL,
+                language: effectiveSettings.language,
+                settings: effectiveSettings
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            return (text, nil)
+
+        case .localWhisper:
+            let text = try await OpenThaiStreamingService.shared.transcribeFile(
+                audioURL: workingURL,
+                baseURL: effectiveSettings.openThaiASRBaseURL,
+                engine: "whisper",
+                language: effectiveSettings.language.rawValue
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
+            AIUsageTracker.shared.record(
+                feature: .asrTranscription,
+                provider: "local_whisper",
+                model: "sherpa-onnx-whisper-turbo",
+                billingMode: .localFree,
+                audioSeconds: audioSecs,
+                latencyMs: latency,
+                status: .success
+            )
+            return (text, nil)
+
+        case .appleSpeech:
+            let text = try await SpeechService.shared.transcribeAudioFile(
+                url: workingURL,
+                language: effectiveSettings.language
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
+            AIUsageTracker.shared.record(
+                feature: .asrTranscription,
+                provider: "apple_speech",
+                model: "on-device",
+                billingMode: .localFree,
+                audioSeconds: audioSecs,
+                latencyMs: latency,
+                status: .success
+            )
+            return (text, nil)
+
+        case .openThaiDiarized:
+            let openThai = OpenThaiStreamingService.shared
+            let serverOK = await openThai.pingASRServer(baseURL: effectiveSettings.openThaiASRBaseURL)
+            if serverOK && openThai.diarizationReady && (endTime - startTime) >= 12.0 {
+                let diarized = try await openThai.transcribeFileDiarized(
+                    audioURL: workingURL,
+                    baseURL: effectiveSettings.openThaiASRBaseURL,
+                    numSpeakers: effectiveSettings.diarizationExpectedSpeakers,
+                    speakerPrefix: "Speaker",
+                    matchVoiceprints: effectiveSettings.enableVoiceprintMatching,
+                    voiceprintThreshold: effectiveSettings.voiceprintMatchThreshold
+                )
+                let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
+                AIUsageTracker.shared.record(
+                    feature: .asrTranscription,
+                    provider: "openthai_asr",
+                    model: "openthai-diarized",
+                    billingMode: .localFree,
+                    audioSeconds: audioSecs,
+                    latencyMs: latency,
+                    status: .success
+                )
+                let offsetSegments = diarized.segments.map { seg -> TranscriptSegment in
+                    let absStart = startTime + (seg.startTime ?? 0)
+                    let absEnd = seg.endTime.map { startTime + $0 }
+                    return TranscriptSegment(
+                        speaker: seg.speaker,
+                        timestamp: TranscriptRangeHelper.formatTimestamp(absStart),
+                        text: seg.text,
+                        isHighlighted: seg.isHighlighted,
+                        startTime: absStart,
+                        endTime: absEnd,
+                        isVoiceprintMatched: seg.isVoiceprintMatched,
+                        sourceTrack: seg.sourceTrack,
+                        refinementState: .final
+                    )
+                }
+                return (diarized.fullText.trimmingCharacters(in: .whitespacesAndNewlines), offsetSegments.isEmpty ? nil : offsetSegments)
+            }
+            let text = try await openThai.transcribeFile(
+                audioURL: workingURL,
+                baseURL: effectiveSettings.openThaiASRBaseURL
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
+            AIUsageTracker.shared.record(
+                feature: .asrTranscription,
+                provider: "openthai_asr",
+                model: "openthai-streaming",
+                billingMode: .localFree,
+                audioSeconds: audioSecs,
+                latencyMs: latency,
+                status: .success
+            )
+            return (text, nil)
+
+        case .auto:
+            let text = try await transcribeWithOpenThaiOrApple(
+                audioURL: workingURL,
+                settings: effectiveSettings
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            return (text, nil)
+        }
+    }
+
     // MARK: - Provider Helpers
 
     func shouldUseOpenThaiASR(settings: AppSettings) -> Bool {
         settings.asrEngine == .openThaiStreaming
     }
 
+    nonisolated static func isPaidCloudProvider(_ provider: AIProvider, settings: AppSettings) -> Bool {
+        switch provider {
+        case .gemini, .claudeAPI, .openAI:
+            return true
+        case .openThai:
+            return !isLocalHostURLStatic(settings.openThaiLLMBaseURL)
+        case .openAICompatible:
+            return !isLocalHostURLStatic(settings.openAICompatBaseURL)
+        case .anthropicCompatible:
+            return !isLocalHostURLStatic(settings.anthropicCompatBaseURL)
+        case .onDevice, .claudeCLI, .codexCLI, .agyCLI, .thClawsCLI:
+            return false
+        }
+    }
+
+    nonisolated private static func isLocalHostURLStatic(_ raw: String) -> Bool {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower.contains("127.0.0.1") || lower.contains("localhost") || lower.contains("[::1]")
+    }
+
+    nonisolated static func shouldFallbackToLocalForBudget(
+        provider: AIProvider,
+        settings: AppSettings,
+        spentUSD: Double
+    ) -> Bool {
+        guard settings.fallbackToLocalOnBudgetCap,
+              isPaidCloudProvider(provider, settings: settings) else {
+            return false
+        }
+        return isMonthlyBudgetExceeded(spentUSD: spentUSD, budgetUSD: settings.monthlyBudgetUSD, enforce: true)
+    }
+
     func effectiveProvider(settings: AppSettings) -> AIProvider {
+        let resolved: AIProvider
         switch settings.provider {
         case .openThai where !settings.openThaiLLMBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-            return .openThai
+            resolved = .openThai
         case .claudeCLI where LocalCLIService.shared.resolveExecutable(name: "claude", customPath: settings.claudeCLIPath) != nil:
-            return .claudeCLI
+            resolved = .claudeCLI
         case .codexCLI where LocalCLIService.shared.resolveExecutable(name: "codex", customPath: settings.codexCLIPath) != nil:
-            return .codexCLI
+            resolved = .codexCLI
         case .agyCLI where LocalCLIService.shared.resolveExecutable(name: "agy", customPath: settings.agyCLIPath) != nil:
-            return .agyCLI
+            resolved = .agyCLI
         case .thClawsCLI where LocalCLIService.shared.resolveExecutable(name: "thclaws", customPath: settings.thClawsCLIPath) != nil:
-            return .thClawsCLI
+            resolved = .thClawsCLI
         case .gemini where !settings.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-            return .gemini
+            resolved = .gemini
         case .claudeAPI where !settings.claudeAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-            return .claudeAPI
+            resolved = .claudeAPI
         case .openAI where !settings.openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-            return .openAI
+            resolved = .openAI
         case .openAICompatible where !settings.openAICompatBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !settings.openAICompatModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-            return .openAICompatible
+            resolved = .openAICompatible
         case .anthropicCompatible where !settings.anthropicCompatBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !settings.anthropicCompatModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-            return .anthropicCompatible
+            resolved = .anthropicCompatible
         default:
-            return .onDevice
+            resolved = .onDevice
         }
+
+        if settings.fallbackToLocalOnBudgetCap && settings.monthlyBudgetUSD > 0 {
+            let spentUSD = AIUsageTracker.shared.summary(for: .thisMonth).totalCostUSD
+            if Self.shouldFallbackToLocalForBudget(provider: resolved, settings: settings, spentUSD: spentUSD) {
+                return .onDevice
+            }
+        }
+        return resolved
     }
 
     private func transcribeWithOpenThaiOrApple(audioURL: URL, settings: AppSettings) async throws -> String {
@@ -2661,6 +2879,7 @@ final class AIService {
         guard let url = URL(string: base + "/chat/completions") else {
             throw NSError(domain: "Wipa.OpenThaiLLM", code: 1, userInfo: [NSLocalizedDescriptionKey: "URL ของ OpenThai LLM ไม่ถูกต้อง"])
         }
+        try enforceMonthlyBudgetCapIfNeeded(settings: settings, isLocalEndpoint: isLocalHostURL(base))
 
         let model = settings.openThaiLLMModel.trimmingCharacters(in: .whitespacesAndNewlines)
         var request = URLRequest(url: url)
@@ -2676,6 +2895,7 @@ final class AIService {
         let body: [String: Any] = [
             "model": resolvedModel,
             "temperature": 0.2,
+            "max_tokens": Self.defaultMaxOutputTokens,
             "messages": [
                 ["role": "system", "content": system],
                 ["role": "user", "content": user]
@@ -2824,23 +3044,71 @@ final class AIService {
         return try await executeGeminiRequest(body: body, settings: settings, timeoutSeconds: timeoutSeconds)
     }
 
+    /// Returns true if hard monthly budget enforcement should block paid cloud API calls.
+    nonisolated static func isMonthlyBudgetExceeded(spentUSD: Double, budgetUSD: Double, enforce: Bool) -> Bool {
+        guard enforce, budgetUSD > 0 else { return false }
+        return spentUSD >= budgetUSD
+    }
+
+    func enforceMonthlyBudgetCapIfNeeded(settings: AppSettings, isLocalEndpoint: Bool = false) throws {
+        guard !isLocalEndpoint else { return }
+        let spentUSD = AIUsageTracker.shared.summary(for: .thisMonth).totalCostUSD
+        if Self.isMonthlyBudgetExceeded(
+            spentUSD: spentUSD,
+            budgetUSD: settings.monthlyBudgetUSD,
+            enforce: settings.enforceMonthlyBudgetCap || settings.fallbackToLocalOnBudgetCap
+        ) {
+            let spentLabel = AIUsageTracker.shared.formatCurrency(spentUSD)
+            let capLabel = AIUsageTracker.shared.formatCurrency(settings.monthlyBudgetUSD)
+            WipaLogger.shared.warning("BudgetGuard", "Blocked paid cloud API call: monthly spend \(spentLabel) reached cap \(capLabel)")
+            throw NSError(
+                domain: "Wipa.Budget",
+                code: 402,
+                userInfo: [
+                    NSLocalizedDescriptionKey: L10n.t(
+                        "หยุดการเรียก Paid API อัตโนมัติเนื่องจากยอดใช้จ่ายเดือนนี้ (\(spentLabel)) ถึงงบที่ตั้งไว้ (\(capLabel)) แล้ว สามารถปรับงบหรือปิด Hard Budget Cap ได้ใน Settings → Usage & Cost",
+                        "Paid API call blocked: this month's spend (\(spentLabel)) has reached your budget cap (\(capLabel)). Adjust your budget or disable Hard Budget Cap in Settings → Usage & Cost."
+                    )
+                ]
+            )
+        }
+    }
+
+    nonisolated static let defaultMaxOutputTokens: Int = 8192
+
+    nonisolated static func openAIMaxTokensKey(for model: String) -> String {
+        let lower = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower.hasPrefix("o1") || lower.hasPrefix("o3") || lower.hasPrefix("o4") || lower.hasPrefix("gpt-5") {
+            return "max_completion_tokens"
+        }
+        return "max_tokens"
+    }
+
     private func executeGeminiRequest(
         body: [String: Any],
         settings: AppSettings,
         timeoutSeconds: TimeInterval = 180,
         audioSeconds: Double = 0
     ) async throws -> String {
+        try enforceMonthlyBudgetCapIfNeeded(settings: settings)
         let apiKey = settings.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = settings.geminiModel.isEmpty ? "gemini-2.5-flash" : settings.geminiModel
         guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(apiKey)") else {
             throw NSError(domain: "Wipa.Gemini", code: 1, userInfo: [NSLocalizedDescriptionKey: "URL ของ Gemini API ไม่ถูกต้อง"])
         }
 
+        var guardedBody = body
+        var genConfig = (guardedBody["generationConfig"] as? [String: Any]) ?? [:]
+        if genConfig["maxOutputTokens"] == nil {
+            genConfig["maxOutputTokens"] = Self.defaultMaxOutputTokens
+        }
+        guardedBody["generationConfig"] = genConfig
+
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = timeoutSeconds
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.httpBody = try JSONSerialization.data(withJSONObject: guardedBody)
 
         let start = Date()
         let (data, response) = try await URLSession.shared.data(for: request)
@@ -2867,6 +3135,7 @@ final class AIService {
             inputTokens: extracted?.inputTokens ?? 0,
             outputTokens: extracted?.outputTokens ?? AIUsageTracker.estimateTokens(for: text),
             cachedInputTokens: extracted?.cachedInputTokens ?? 0,
+            audioInputTokens: extracted?.audioInputTokens ?? 0,
             audioSeconds: audioSeconds,
             latencyMs: latency,
             status: .success,
@@ -2889,6 +3158,7 @@ final class AIService {
     }
 
     private func callOpenAIWhisper(audioURL: URL, language: SpeechLanguage, settings: AppSettings) async throws -> String {
+        try enforceMonthlyBudgetCapIfNeeded(settings: settings)
         let apiKey = settings.openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: "https://api.openai.com/v1/audio/transcriptions") else {
             throw NSError(domain: "Wipa.OpenAI", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid OpenAI URL"])
@@ -2941,6 +3211,7 @@ final class AIService {
     }
 
     private func callOpenAIChat(system: String, user: String, settings: AppSettings) async throws -> String {
+        try enforceMonthlyBudgetCapIfNeeded(settings: settings)
         let apiKey = settings.openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = settings.openAIModel.isEmpty ? "gpt-4o-mini" : settings.openAIModel
         guard let url = URL(string: "https://api.openai.com/v1/chat/completions") else {
@@ -2953,14 +3224,18 @@ final class AIService {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 120
 
-        let body: [String: Any] = [
+        let maxTokensKey = Self.openAIMaxTokensKey(for: model)
+        var body: [String: Any] = [
             "model": model,
-            "temperature": 0.2,
+            maxTokensKey: Self.defaultMaxOutputTokens,
             "messages": [
                 ["role": "system", "content": system],
                 ["role": "user", "content": user]
             ]
         ]
+        if maxTokensKey == "max_tokens" {
+            body["temperature"] = 0.2
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let start = Date()
@@ -3031,6 +3306,7 @@ final class AIService {
         let body: [String: Any] = [
             "model": model.trimmingCharacters(in: .whitespacesAndNewlines),
             "temperature": 0.2,
+            "max_tokens": Self.defaultMaxOutputTokens,
             "messages": [
                 ["role": "system", "content": system],
                 ["role": "user", "content": user]
@@ -3041,6 +3317,7 @@ final class AIService {
         let start = Date()
         let resolvedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
         let billing: AIBillingMode = isLocalHostURL(cleanBase) ? .localFree : .apiMetered
+        try enforceMonthlyBudgetCapIfNeeded(settings: WipaStore.shared.settings, isLocalEndpoint: billing == .localFree)
         let (data, response) = try await URLSession.shared.data(for: request)
         let latency = max(1, Int(Date().timeIntervalSince(start) * 1000))
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
@@ -3095,6 +3372,7 @@ final class AIService {
         guard let url = URL(string: endpoint) else {
             throw NSError(domain: "Wipa.Anthropic", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid Anthropic Base URL: \(baseURL)"])
         }
+        try enforceMonthlyBudgetCapIfNeeded(settings: WipaStore.shared.settings, isLocalEndpoint: isLocalHostURL(cleanBase))
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -3155,6 +3433,7 @@ final class AIService {
             inputTokens: extracted?.inputTokens ?? AIUsageTracker.estimateTokens(for: system + user),
             outputTokens: extracted?.outputTokens ?? AIUsageTracker.estimateTokens(for: text),
             cachedInputTokens: extracted?.cachedInputTokens ?? 0,
+            cacheCreationInputTokens: extracted?.cacheCreationInputTokens ?? 0,
             latencyMs: latency,
             status: .success,
             isEstimated: extracted == nil

@@ -4,6 +4,26 @@
 
 ## [Unreleased]
 
+## [0.4.0-preview.6] - 2026-12-20
+
+### Added
+- **Full AI Cost Control & Budget Guardrails (`docs/COST_CONTROL.md`):**
+  - **Hard Monthly Budget Cap Everywhere:** Enforced `enforceMonthlyBudgetCapIfNeeded` across all paid cloud endpoints in both `AIService` (including remote OpenThai LLM) and `SlideOCRService` (Gemini Vision, Claude Vision, remote OpenThai OCR).
+  - **Auto-Fallback to Local on Budget Cap:** Added optional `fallbackToLocalOnBudgetCap` toggle so reaching the monthly budget seamlessly falls back to on-device mode (and Apple Vision for Slide OCR) instead of stopping work.
+  - **Proactive 80% & 100% Budget Alerts:** Fires once per threshold per month with an in-app dismissible banner in `MainWindowView` (with 1-click **View Budget**) plus native macOS notifications.
+  - **Pricing Accuracy & Custom THB Exchange Rate:** Added Gemini multimodal audio input pricing (`audioInputPer1MUSD` via `promptTokensDetails`), Anthropic 1.25× cache-creation pricing (`cacheCreationMultiplier`), remote `openthai` / `openthai_ocr` reference rates, inline `1 USD = ฿...` custom rate control, and 1-click Reload Pricing in Settings.
+  - **Output Token Caps & Live Digest Toggle:** Applied `8192` output token caps across Gemini, OpenAI (`max_tokens` / `max_completion_tokens`), OpenAI-compatible, and OpenThai LLM, plus an `enableLiveMeetingDigest` toggle to pause background auto-summarization during Live Copilot meetings.
+  - **Shared Rust Core Parity:** Synced Gemini audio input, Anthropic cache creation, remote OpenThai pricing, and budget-cap / threshold helpers into `shared/core` (`wipa-core` Native FFI + WebAssembly).
+- **Cost Visibility Outside Settings:**
+  - **Toolbox & Main Sidebar Spend Pills:** Added clickable monthly spend/budget pills (color-coded at 80% / 100%) in the Toolbox footer (`MenuBarContentView`) and Main Window sidebar footer (`MainWindowView`).
+  - **Per-Item Cost Badges:** Added cost & token badges to every **Dictation** history card (`DictationView`) and every **Meeting Note** row (`MeetingListSidebarView`, live-updating via `AIUsageTracker`).
+  - **Pre-flight Cost Estimates:** Displays estimated API cost (`~฿...` / `Local Free` / `CLI Plan`) inside the **Summarize** (`MeetingDetailView`) and **Translate** (`MeetingTranscriptView`) menus before running heavy actions.
+- **Cost-Safety Recording & Transcript Guards:** Added Silence Guard auto-stop countdown with raw audio level fix, hallucination-loop auto-stop, Max Recording Duration Cap, unattended-stop skip auto-summarize, range re-transcribe, and multi-select transcript actions with confirmation.
+
+### Fixed
+- **Budget Guard Currency & Thai UI:** Aligned the Budget Guard input field in `SettingsUsageCostTab` with the active display currency (`฿` / `$`) instead of hardcoding USD, and completed Thai localization for remaining usage labels and units.
+- **Live Meeting Digest Usage Attribution:** Tagged `LiveMeetingDigestService` calls (`runBlockDigest`, `generateCatchUp`, `askLive`) with accurate `@TaskLocal AIUsageContext` features (`.meetingSummary` / `.askWipa`) instead of defaulting to `.quickDictate`.
+
 ## [0.4.0-preview.5] - 2026-12-19
 
 ### Added

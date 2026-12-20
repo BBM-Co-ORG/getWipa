@@ -14,6 +14,7 @@ struct MeetingsView: View {
     @ObservedObject var liveASR = LiveMeetingTranscriptionService.shared
     @ObservedObject var liveDigest = LiveMeetingDigestService.shared
     @ObservedObject var coordinator = WipaCoordinator.shared
+    @ObservedObject var usageTracker = AIUsageTracker.shared
 
     @State var selectedAudioSource: MeetingAudioSource = .micAndSystem
     @State var searchQuery: String = ""
@@ -34,6 +35,18 @@ struct MeetingsView: View {
     @State var selectedTrack: PlaybackTrackChoice = .mix
     @State var transcriptDisplayMode: TranscriptDisplayMode = .bilingual
     @State var showRetranscribePopover: Bool = false
+    @State var retranscribeScope: RetranscribeScope = .full
+    @State var retranscribeRangeStartText: String = "00:00"
+    @State var retranscribeRangeEndText: String = "01:00"
+    @State var segmentToRetranscribeID: UUID? = nil
+    @State var segmentRetranscribeStartText: String = "00:00"
+    @State var segmentRetranscribeEndText: String = "00:15"
+    @State var isSelectingTranscriptSegments: Bool = false
+    @State var selectedTranscriptSegmentIDs: Set<UUID> = []
+    @State var lastClickedTranscriptSegmentID: UUID? = nil
+    @State var selectionBaseTranscriptSegmentIDs: Set<UUID> = []
+    @State var showBatchRetranscribePopover: Bool = false
+    @State var showConfirmDeleteSegments: Bool = false
     @State var retranscribeMode: MeetingTranscriptionMode = .auto
     @State var retranscribeLanguage: SpeechLanguage = .auto
     @State var retranscribeVoiceIsolation: Bool = false
@@ -51,6 +64,18 @@ struct MeetingsView: View {
             case .mix: return L10n.t("รวม", "Mix")
             case .mic: return L10n.t("ไมค์", "Mic")
             case .system: return L10n.t("ในเครื่อง", "System")
+            }
+        }
+    }
+
+    enum RetranscribeScope: String, CaseIterable, Identifiable {
+        case full = "full"
+        case range = "range"
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .full: return L10n.t("ทั้งไฟล์", "Full Audio")
+            case .range: return L10n.t("เฉพาะช่วงเวลา", "Time Range")
             }
         }
     }
