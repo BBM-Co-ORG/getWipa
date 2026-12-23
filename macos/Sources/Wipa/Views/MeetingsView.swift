@@ -14,14 +14,36 @@ struct MeetingsView: View {
     @ObservedObject var liveASR = LiveMeetingTranscriptionService.shared
     @ObservedObject var liveDigest = LiveMeetingDigestService.shared
     @ObservedObject var coordinator = WipaCoordinator.shared
+    @ObservedObject var captureRunner = MeetingCaptureRunner.shared
+    @ObservedObject var postProcessRunner = MeetingPostProcessRunner.shared
+    @ObservedObject var meetingHistory = MeetingHistoryStore.shared
     @ObservedObject var usageTracker = AIUsageTracker.shared
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.wipaIsCompactWindow) private var isCompactWindow
+
+    enum MeetingSurfaceMode: String, CaseIterable, Identifiable {
+        case liveStudio
+        case library
+        var id: String { rawValue }
+    }
+
+    let isPopoutWindow: Bool
+    @State var surfaceMode: MeetingSurfaceMode
+    @State var showRecorderOptionsPopover: Bool = false
+
+    init(initialSurface: MeetingSurfaceMode? = nil, isPopoutWindow: Bool = false) {
+        self.isPopoutWindow = isPopoutWindow
+        // Always default to Record-First (.liveStudio) so Voice Notes matches Dictate & Assistant
+        // and users never accidentally misclick inside Library thinking they are recording.
+        let resolved: MeetingSurfaceMode = initialSurface ?? .liveStudio
+        _surfaceMode = State(initialValue: resolved)
+    }
 
     @State var selectedAudioSource: MeetingAudioSource = .micAndSystem
     @State var searchQuery: String = ""
     @State var detailTab: MeetingDetailTab = .summary
     @State var askInput: String = ""
     @State var liveAskInput: String = ""
-    @State var showPastMeetingDuringLive: Bool = false
     @AppStorage("wipa.liveTranscriptNewestFirst") var liveTranscriptNewestFirst: Bool = false
     @State var showCancelRecordingConfirm: Bool = false
     @State var speakerToRename: String? = nil
@@ -130,12 +152,24 @@ struct MeetingsView: View {
     }
 
     var body: some View {
-        HSplitView {
-            leftListColumn
-                .frame(minWidth: 300, idealWidth: 330, maxWidth: 390)
+        VStack(spacing: 0) {
+            meetingsHeaderBar
+            Divider()
 
-            rightDetailColumn
-                .frame(minWidth: 440, maxWidth: .infinity)
+            Group {
+                if isPopoutWindow {
+                    if surfaceMode == .liveStudio {
+                        liveStudioSurface
+                    } else {
+                        librarySurface
+                    }
+                } else if captureRunner.isMeetingRecordingActive {
+                    liveStudioSurface
+                } else {
+                    librarySurface
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .alert(L10n.t("เปลี่ยนชื่อบันทึกการประชุม", "Rename Meeting Note"), isPresented: Binding(
             get: { meetingToRename != nil },
@@ -191,6 +225,363 @@ struct MeetingsView: View {
                 "จับเสียงได้เพียงไม่กี่คำ ต้องการเก็บการประชุมนี้ไว้หรือลบทิ้ง?",
                 "Only a few words were captured. Keep this meeting or discard it."
             ))
+        }
+    }
+
+    // MARK: - Surface Header & Split Surfaces (Phase 2.2)
+
+    private var meetingsHeaderBar: some View {
+        let compactHeader = isPopoutWindow || isCompactWindow
+        return HStack(alignment: .center, spacing: compactHeader ? 8 : 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(isPopoutWindow
+                         ? (surfaceMode == .liveStudio
+                            ? L10n.t("สตูดิโออัดประชุมสด", "Live Meeting Studio")
+                            : L10n.t("คลังบันทึกการประชุม", "Meeting Library"))
+                         : (isCompactWindow
+                            ? L10n.t("บันทึก & สรุป", "Voice Notes")
+                            : L10n.t("บันทึกประชุม", "Voice Notes")))
+                        .font(.system(size: compactHeader ? 15.5 : 20, weight: .semibold))
+                        .kerning(-0.25)
+                        .lineLimit(1)
+                        .foregroundStyle(WipaTheme.textPrimary)
+
+                    if captureRunner.isMeetingRecordingActive {
+                        WipaPillBadge(
+                            text: captureRunner.isMeetingPaused
+                                ? L10n.t("พักอัด", "Paused")
+                                : L10n.t("สด • \(formatDuration(captureRunner.activeMeetingElapsedTime))", "Live • \(formatDuration(captureRunner.activeMeetingElapsedTime))"),
+                            icon: "record.circle.fill",
+                            ink: WipaTheme.statusRecording,
+                            tint: WipaTheme.statusRecordingSoft
+                        )
+                    }
+
+                    if !postProcessRunner.activeProcessingMeetingIDs.isEmpty {
+                        WipaPillBadge(
+                            text: L10n.t("สรุป \(postProcessRunner.activeProcessingMeetingIDs.count)", "Processing \(postProcessRunner.activeProcessingMeetingIDs.count)"),
+                            icon: "sparkles",
+                            ink: WipaTheme.aiInk,
+                            tint: WipaTheme.aiSoft
+                        )
+                    }
+                }
+                if !compactHeader {
+                    Text(L10n.t("พร้อมเริ่มบันทึกเสียงได้ทันที หรือเลือกดูสรุปและสไลด์ย้อนหลัง", "Ready to record immediately, or browse past summaries and slides."))
+                        .font(.system(size: 12))
+                        .foregroundStyle(WipaTheme.textSecondary)
+                }
+            }
+            .layoutPriority(1)
+
+            Spacer(minLength: 6)
+
+            if !isPopoutWindow {
+                if captureRunner.isMeetingRecordingActive {
+                    Button {
+                        Task { await coordinator.finishMeetingRecording(title: coordinator.draftMeetingTitle, template: coordinator.draftMeetingTemplate) }
+                    } label: {
+                        Label(L10n.t("หยุด & สรุป", "Stop & Summarize"), systemImage: "stop.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(WipaTheme.statusRecording)
+                    .controlSize(.small)
+                    .fixedSize()
+                } else {
+                    HStack(spacing: 6) {
+                        if !isCompactWindow {
+                            Menu {
+                                ForEach(MeetingAudioSource.allCases) { src in
+                                    Button {
+                                        selectedAudioSource = src
+                                    } label: {
+                                        if selectedAudioSource == src {
+                                            Label(src.displayName, systemImage: "checkmark")
+                                        } else {
+                                            Text(src.displayName)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Text(selectedAudioSource.shortName)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .lineLimit(1)
+                            }
+                            .menuStyle(.borderedButton)
+                            .controlSize(.small)
+                            .fixedSize()
+                            .help(L10n.t("เลือกแหล่งเสียงสำหรับอัดประชุม", "Choose audio source for recording"))
+                        }
+
+                        Button {
+                            Task { await coordinator.startMeetingRecording(source: selectedAudioSource) }
+                        } label: {
+                            Label(L10n.t("อัดประชุม", "Record"), systemImage: "record.circle.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(WipaTheme.statusRecording)
+                        .controlSize(.small)
+                        .fixedSize()
+                        .help(L10n.t("เริ่มอัดเสียงประชุมทันที (⌘⇧R)", "Start meeting recording immediately (⌘⇧R)"))
+
+                        if !isCompactWindow {
+                            Button {
+                                importAudioFile()
+                            } label: {
+                                Label(L10n.t("นำเข้า", "Import"), systemImage: "square.and.arrow.down")
+                                    .font(.system(size: 11.5, weight: .medium))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .fixedSize()
+                            .help(L10n.t("นำเข้าไฟล์เสียง .m4a / .mp3 / .wav (⌘I)", "Import .m4a / .mp3 / .wav audio file (⌘I)"))
+
+                            Button {
+                                showRecorderOptionsPopover.toggle()
+                            } label: {
+                                Image(systemName: "slider.horizontal.3")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help(L10n.t("ตัวเลือกการอัด (ชื่อเรื่อง, เทมเพลต, สไลด์อัตโนมัติ)", "Recording options (title, template, auto-slides)"))
+                            .popover(isPresented: $showRecorderOptionsPopover, arrowEdge: .bottom) {
+                                recorderOptionsPopoverContent
+                            }
+
+                            Button {
+                                openWindow(id: "meeting-studio")
+                            } label: {
+                                Image(systemName: "arrow.up.forward.square")
+                                    .font(.system(size: 13, weight: .semibold))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help(L10n.t("เปิดสตูดิโออัดสดแยกหน้าต่าง (Pop-out)", "Pop out Live Meeting Studio in a separate window"))
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, compactHeader ? 14 : 20)
+        .padding(.vertical, compactHeader ? 9 : 12)
+        .background(Color.clear)
+    }
+
+    @ViewBuilder
+    private var liveStudioSurface: some View {
+        if isPopoutWindow || isCompactWindow {
+            if captureRunner.isMeetingRecordingActive {
+                VStack(spacing: 0) {
+                    recorderPanel
+                    Divider()
+                    liveMeetingFullPane
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        recorderPanel
+                        if !isPopoutWindow && !meetingHistory.meetings.isEmpty {
+                            recentMeetingsQuickList(isCompact: true)
+                                .padding(.horizontal, 12)
+                        }
+                    }
+                    .padding(.bottom, 12)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else {
+            HSplitView {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        recorderPanel
+                        if !captureRunner.isMeetingRecordingActive && !meetingHistory.meetings.isEmpty {
+                            recentMeetingsQuickList(isCompact: false)
+                                .padding(.horizontal, 12)
+                                .padding(.bottom, 12)
+                        }
+                    }
+                }
+                .frame(minWidth: 260, idealWidth: 295, maxWidth: 380)
+
+                Group {
+                    if captureRunner.isMeetingRecordingActive {
+                        liveMeetingFullPane
+                    } else if !meetingHistory.meetings.isEmpty {
+                        rightDetailColumn
+                    } else {
+                        liveStudioIdleGuide
+                    }
+                }
+                .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func recentMeetingsQuickList(isCompact: Bool) -> some View {
+        let recent = Array(meetingHistory.meetings.prefix(5))
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(L10n.t("บันทึกล่าสุด (\(meetingHistory.meetings.count))", "Recent Notes (\(meetingHistory.meetings.count))"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(WipaTheme.textSecondary)
+                Spacer()
+                Button {
+                    if isCompact {
+                        WipaWindowModeController.shared.setCompactMode(false)
+                    }
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        surfaceMode = .library
+                    }
+                } label: {
+                    Text(isCompact ? L10n.t("เปิดคลังเต็ม ⤢", "Open Library ⤢") : L10n.t("ดูทั้งหมด →", "View All →"))
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(WipaTheme.dictationInk)
+            }
+            .padding(.horizontal, 2)
+
+            ForEach(recent) { meeting in
+                let isSelected = store.selectedMeetingID == meeting.id
+                Button {
+                    store.selectedMeetingID = meeting.id
+                    if isCompact {
+                        WipaWindowModeController.shared.setCompactMode(false)
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            surfaceMode = .library
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(meeting.title)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(WipaTheme.textPrimary)
+                                .lineLimit(1)
+                            HStack(spacing: 5) {
+                                Text(meeting.createdAt, style: .date)
+                                if meeting.durationSeconds > 0 {
+                                    Text("• \(formatDuration(meeting.durationSeconds))")
+                                        .monospacedDigit()
+                                }
+                            }
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(WipaTheme.textSecondary)
+                        }
+                        Spacer(minLength: 4)
+                        if meeting.isProcessing {
+                            ProgressView().controlSize(.mini)
+                        } else if !meeting.slides.isEmpty {
+                            WipaPillBadge(
+                                text: L10n.t("\(meeting.slides.count) สไลด์", "\(meeting.slides.count) slides"),
+                                ink: WipaTheme.meetingsInk,
+                                tint: WipaTheme.meetingsSoft
+                            )
+                        } else if let actions = meeting.summary?.actionItems.count, actions > 0 {
+                            WipaPillBadge(
+                                text: L10n.t("\(actions) งาน", "\(actions) tasks"),
+                                ink: WipaTheme.agentInk,
+                                tint: WipaTheme.agentSoft
+                            )
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(!isCompact && isSelected ? WipaTheme.meetingsSoft : WipaTheme.cardSurfaceTint(for: store.settings.glassFinish, isHero: false))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(!isCompact && isSelected ? WipaTheme.meetingsInk.opacity(0.45) : WipaTheme.borderHairline, lineWidth: 1)
+                            )
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var liveStudioIdleGuide: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "waveform.badge.mic")
+                .font(.system(size: 44))
+                .foregroundStyle(WipaTheme.meetingsInk.gradient)
+
+            Text(L10n.t("พร้อมเริ่มบันทึกการประชุม", "Ready to Capture Meeting"))
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(WipaTheme.textPrimary)
+
+            Text(L10n.t(
+                "ตั้งชื่อประชุม เลือกแหล่งเสียง (ไมค์ + เสียงในเครื่อง) แล้วกดเริ่มอัดทางด้านซ้าย — หรือนำเข้าไฟล์เสียง .m4a / .mp3 / .wav ได้ทันที",
+                "Set a title, choose an audio source (Mic + System Audio), and start recording on the left — or import an .m4a / .mp3 / .wav file."
+            ))
+            .font(.system(size: 13.5))
+            .foregroundStyle(WipaTheme.textSecondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 440)
+
+            HStack(spacing: 10) {
+                Button {
+                    importAudioFile()
+                } label: {
+                    Label(L10n.t("นำเข้าไฟล์เสียง", "Import Audio File"), systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(.bordered)
+
+                if !isPopoutWindow && !meetingHistory.meetings.isEmpty {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            surfaceMode = .library
+                        }
+                    } label: {
+                        Label(L10n.t("เปิดคลังบันทึก (\(meetingHistory.meetings.count))", "Open Library (\(meetingHistory.meetings.count))"), systemImage: "books.vertical")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(WipaTheme.prismCobalt)
+                }
+            }
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private var librarySurface: some View {
+        if isCompactWindow && !isPopoutWindow {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Text(L10n.t("เลือกบันทึกเพื่อขยายดูสรุปเต็มจอ", "Select a note to expand full details"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(WipaTheme.textSecondary)
+                    Spacer()
+                    Button {
+                        WipaWindowModeController.shared.setCompactMode(false)
+                    } label: {
+                        Label(L10n.t("ขยายเต็มจอ", "Expand"), systemImage: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                Divider()
+                leftListColumn
+            }
+        } else {
+            HSplitView {
+                leftListColumn
+                    .frame(minWidth: 220, idealWidth: 245, maxWidth: 320)
+
+                rightDetailColumn
+                    .frame(minWidth: 300, maxWidth: .infinity)
+            }
         }
     }
 

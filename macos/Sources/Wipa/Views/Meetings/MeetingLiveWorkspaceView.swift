@@ -22,7 +22,7 @@ extension MeetingsView {
                         Text("•")
                             .foregroundStyle(.secondary)
                         Text(liveASR.statusNote.isEmpty
-                             ? L10n.t("กำลังฟังเสียง (~6–11 วิ/ช่วง) • ฟรี Local ASR", "Listening (~6–11s chunks) • Free Local ASR")
+                             ? L10n.t("กำลังฟังเสียง (~3–6 วิ/ช่วง) • ฟรี Local ASR", "Listening (~3–6s chunks) • Free Local ASR")
                              : liveASR.statusNote)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -65,11 +65,13 @@ extension MeetingsView {
                 .controlSize(.small)
                 .disabled(liveASR.segments.isEmpty)
 
-                if selectedMeeting != nil {
+                if !isPopoutWindow && selectedMeeting != nil {
                     Button {
-                        showPastMeetingDuringLive = true
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            surfaceMode = .library
+                        }
                     } label: {
-                        Text(L10n.t("ดูประชุมเก่า", "Past Meeting"))
+                        Text(L10n.t("ดูคลังบันทึก", "Open Library"))
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -142,7 +144,7 @@ extension MeetingsView {
                                     .foregroundStyle(WipaTheme.prismCobalt.opacity(0.6))
                                 Text(L10n.t("กำลังฟังเสียงพูด...", "Listening for speech..."))
                                     .font(.headline)
-                                Text(L10n.t("ข้อความถอดเสียงสดจะไหลขึ้นมาอัตโนมัติทุก ~6–11 วินาที (แยกฝั่ง ฉัน / คู่สนทนา ทันที และแยกผู้พูดละเอียดด้วย Pyannote/TitaNet ตอนจบโดยไม่จ่ายซ้ำ)", "Live transcript turns appear every ~6–11 seconds, with full Pyannote/TitaNet speaker alignment at finish with zero duplicate ASR billing."))
+                                Text(L10n.t("ข้อความถอดเสียงสดจะไหลขึ้นมาอัตโนมัติทุก ~3–6 วินาที (แยกฝั่ง ฉัน / คู่สนทนา ทันที และแยกผู้พูดละเอียดด้วย Pyannote/TitaNet ตอนจบโดยไม่จ่ายซ้ำ)", "Live transcript turns appear every ~3–6 seconds, with full Pyannote/TitaNet speaker alignment at finish with zero duplicate ASR billing."))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .multilineTextAlignment(.center)

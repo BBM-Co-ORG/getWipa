@@ -1,0 +1,80 @@
+name: "🐛 Bug Report (แจ้งปัญหา)"
+description: "รายงานบั๊กหรือพฤติกรรมที่ผิดพลาดใน Wipa / Report a bug or unexpected behavior"
+title: "[Bug]: "
+labels: ["type:bug"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Area / ฟีเจอร์ที่พบปัญหา"
+      options:
+        - "Dictation (พิมพ์เสียงทันที)"
+        - "Meetings (บันทึกและสรุปการประชุม)"
+        - "Assistant (ผู้ช่วยสั่งงาน & Task Board)"
+        - "Settings / Usage & Cost / Library"
+        - "Shared Core / Wasm / Plugins"
+        - "Audio / Hardware / Hotkeys"
+        - "Other"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: "Platform / แพลตฟอร์ม"
+      options:
+        - "macOS Native"
+        - "Windows Native"
+        - "Web (Desktop / Mobile)"
+        - "Android / iOS"
+        - "Shared Core (Rust / Wasm)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: priority
+    attributes:
+      label: "Priority / ความเร่งด่วน"
+      options:
+        - "P0-urgent (ใช้งานไม่ได้ / Crash / ข้อมูลหาย)"
+        - "P1-high (กระทบการใช้งานหลักแต่มีวิธีเลี่ยง)"
+        - "P2-normal (ปัญหาเล็กน้อย / UI)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: "What happened? / เกิดอะไรขึ้น?"
+      description: "อธิบายปัญหาที่พบอย่างกระชับ"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to Reproduce / ขั้นตอนการทำซ้ำ"
+      placeholder: |
+        1. เปิดหน้า ...
+        2. กดปุ่ม / คีย์ลัด ...
+        3. สังเกตเห็นว่า ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Expected Behavior / พฤติกรรมที่ควรจะเป็น"
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: "Environment & Logs / สภาพแวดล้อมและล็อก (ถ้ามี)"
+      placeholder: |
+        - OS / App Version:
+        - AI Provider / ASR Engine:
+        - Error message / Log snippet:
+    validations:
+      required: false

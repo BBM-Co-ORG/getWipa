@@ -116,6 +116,7 @@ extension SettingsView {
         s.openThaiLLMBaseURL = draft.openThaiLLMBaseURL
         s.openThaiLLMModel = draft.openThaiLLMModel
         s.openThaiLLMAPIKey = draft.openThaiLLMAPIKey
+        s.autoStartLocalOllama = draft.autoStartLocalOllama
         s.claudeCLIPath = draft.claudeCLIPath
         s.claudeCLIModel = draft.claudeCLIModel
         s.codexCLIPath = draft.codexCLIPath
@@ -148,6 +149,7 @@ extension SettingsView {
         draft.openThaiLLMBaseURL = s.openThaiLLMBaseURL
         draft.openThaiLLMModel = s.openThaiLLMModel
         draft.openThaiLLMAPIKey = s.openThaiLLMAPIKey
+        draft.autoStartLocalOllama = s.autoStartLocalOllama
         draft.claudeCLIPath = s.claudeCLIPath
         draft.claudeCLIModel = s.claudeCLIModel
         draft.codexCLIPath = s.codexCLIPath
@@ -188,6 +190,9 @@ extension SettingsView {
         WipaSoundService.shared.playSuccess()
         let presetLabel = SimpleSettingsPreset.matchingPreset(for: s)?.title ?? L10n.t("กำหนดเอง", "Custom")
         store.lastStatusBanner = L10n.t("บันทึกพรีเซ็ต (\(presetLabel)) แล้ว", "Saved preset (\(presetLabel))")
+        Task {
+            await LocalOllamaService.shared.autoStartIfNeeded(settings: s)
+        }
     }
 
     func revertPresetChanges() {
@@ -312,6 +317,7 @@ extension SettingsView {
         s.openThaiLLMBaseURL = draft.openThaiLLMBaseURL
         s.openThaiLLMModel = draft.openThaiLLMModel
         s.openThaiLLMAPIKey = draft.openThaiLLMAPIKey
+        s.autoStartLocalOllama = draft.autoStartLocalOllama
         s.claudeCLIPath = draft.claudeCLIPath
         s.claudeCLIModel = draft.claudeCLIModel
         s.codexCLIPath = draft.codexCLIPath
@@ -361,6 +367,9 @@ extension SettingsView {
         showPresetPicker = false
         WipaSoundService.shared.playSuccess()
         store.lastStatusBanner = L10n.t("บันทึกการตั้งค่า AI & Models แล้ว", "Saved AI & Models settings")
+        Task {
+            await LocalOllamaService.shared.autoStartIfNeeded(settings: s)
+        }
     }
 
     func revertAllAIModelChanges() {

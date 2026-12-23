@@ -2,64 +2,60 @@ import Foundation
 import Combine
 import AppKit
 
+/// Backward-compatible Facade over independent feature stores during Modular Redesign (Phase 0–2).
+///
+/// New views and feature runners should observe the dedicated feature stores directly
+/// (`SettingsStore`, `LibraryStore`, `DictationHistoryStore`, `MeetingHistoryStore`,
+/// `AssistantHistoryStore`, `TaskStore`) to avoid unrelated SwiftUI redraws.
 @MainActor
 final class WipaStore: ObservableObject {
     static let shared = WipaStore()
 
-    @Published var settings: AppSettings {
-        didSet {
-            saveSettings()
-            applyAppearance()
-            if oldValue.appLanguage != settings.appLanguage {
-                L10n.applyLanguage(settings.appLanguage)
-            }
-            if oldValue.dictationHotkey != settings.dictationHotkey
-                || oldValue.agentHotkey != settings.agentHotkey
-                || oldValue.slideCaptureHotkey != settings.slideCaptureHotkey {
-                HotkeyAndPasteService.shared.registerHotkeys(
-                    dictationPreset: settings.dictationHotkey,
-                    agentPreset: settings.agentHotkey,
-                    slidePreset: settings.slideCaptureHotkey
-                )
-            }
-            if oldValue.holdToTalkKey != settings.holdToTalkKey
-                || oldValue.enableDoubleTapHandsFree != settings.enableDoubleTapHandsFree {
-                HotkeyAndPasteService.shared.configureHoldToTalkMonitor(
-                    preset: settings.holdToTalkKey,
-                    doubleTapEnabled: settings.enableDoubleTapHandsFree
-                )
-            }
-            if oldValue.enableAutoMeetingDetection != settings.enableAutoMeetingDetection {
-                if settings.enableAutoMeetingDetection {
-                    MeetingDetectionService.shared.startMonitoring()
-                } else {
-                    MeetingDetectionService.shared.stopMonitoring()
-                }
-            }
-            if oldValue.mcpServerEnabled != settings.mcpServerEnabled
-                || oldValue.mcpServerPort != settings.mcpServerPort {
-                WipaMCPServerService.shared.restart(settings: settings)
-            }
-        }
+    let settingsStore: SettingsStore
+    let libraryStore: LibraryStore
+    let dictationHistory: DictationHistoryStore
+    let meetingHistory: MeetingHistoryStore
+    let assistantHistory: AssistantHistoryStore
+    let taskStore: TaskStore
+
+    // MARK: - Facade Data Properties (Single Source of Truth in Feature Stores)
+
+    var settings: AppSettings {
+        get { settingsStore.settings }
+        set { settingsStore.settings = newValue }
     }
-    @Published var dictations: [DictationEntry] = [] {
-        didSet { saveDictations() }
+
+    var dictations: [DictationEntry] {
+        get { dictationHistory.entries }
+        set { dictationHistory.entries = newValue }
     }
-    @Published var dictionary: [DictionaryEntry] = [] {
-        didSet { saveDictionary() }
+
+    var dictionary: [DictionaryEntry] {
+        get { libraryStore.dictionary }
+        set { libraryStore.dictionary = newValue }
     }
-    @Published var snippets: [VoiceSnippet] = [] {
-        didSet { saveSnippets() }
+
+    var snippets: [VoiceSnippet] {
+        get { libraryStore.snippets }
+        set { libraryStore.snippets = newValue }
     }
-    @Published var meetings: [MeetingRecording] = [] {
-        didSet { saveMeetings() }
+
+    var meetings: [MeetingRecording] {
+        get { meetingHistory.meetings }
+        set { meetingHistory.meetings = newValue }
     }
-    @Published var tasks: [AgentTask] = [] {
-        didSet { saveTasks() }
+
+    var tasks: [AgentTask] {
+        get { taskStore.tasks }
+        set { taskStore.tasks = newValue }
     }
-    @Published var agentLogs: [AgentRunLog] = [] {
-        didSet { saveAgentLogs() }
+
+    var agentLogs: [AgentRunLog] {
+        get { assistantHistory.logs }
+        set { assistantHistory.logs = newValue }
     }
+
+    // MARK: - App Navigation & Transient HUD State
 
     @Published var selectedSection: SidebarSection = .dictation
     @Published var selectedSettingsTab: SettingsTab = .general
@@ -70,6 +66,11 @@ final class WipaStore: ObservableObject {
     @Published var hudLevel: Float = 0.0
     @Published var lastStatusBanner: String?
     @Published var showQuickGuideSheet: Bool = false
+    @Published var showOnboardingSheet: Bool = false
+
+    func openLibrary(subTab: SettingsLibrarySubTab? = nil) {
+        openSettings(tab: .library, librarySubTab: subTab)
+    }
 
     func openSettings(
         tab: SettingsTab,
@@ -86,329 +87,143 @@ final class WipaStore: ObservableObject {
         selectedSection = .settings
     }
 
-    let baseDirectory: URL
-    let audioDirectory: URL
-    let slidesDirectory: URL
+    var baseDirectory: URL { meetingHistory.baseDirectory }
+    var audioDirectory: URL { meetingHistory.audioDirectory }
+    var slidesDirectory: URL { meetingHistory.slidesDirectory }
 
-    private let encoder: JSONEncoder
-    private let decoder: JSONDecoder
-    private let saveQueue = DispatchQueue(label: "com.wipa.store.save", qos: .utility)
-    private var pendingSaveWorkItems: [String: DispatchWorkItem] = [:]
-    private var isLoading = true
+    private var cancellables: Set<AnyCancellable> = []
 
-    private init() {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        self.baseDirectory = appSupport.appendingPathComponent("Wipa", isDirectory: true)
-        self.audioDirectory = baseDirectory.appendingPathComponent("Audio", isDirectory: true)
-        self.slidesDirectory = baseDirectory.appendingPathComponent("Slides", isDirectory: true)
+    private convenience init() {
+        self.init(
+            settingsStore: .shared,
+            libraryStore: .shared,
+            dictationHistory: .shared,
+            meetingHistory: .shared,
+            assistantHistory: .shared,
+            taskStore: .shared
+        )
+    }
 
-        try? FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: audioDirectory, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: slidesDirectory, withIntermediateDirectories: true)
+    private init(
+        settingsStore: SettingsStore,
+        libraryStore: LibraryStore,
+        dictationHistory: DictationHistoryStore,
+        meetingHistory: MeetingHistoryStore,
+        assistantHistory: AssistantHistoryStore,
+        taskStore: TaskStore
+    ) {
+        self.settingsStore = settingsStore
+        self.libraryStore = libraryStore
+        self.dictationHistory = dictationHistory
+        self.meetingHistory = meetingHistory
+        self.assistantHistory = assistantHistory
+        self.taskStore = taskStore
+        self.selectedMeetingID = meetingHistory.meetings.first?.id
 
-        self.encoder = JSONEncoder()
-        self.encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        self.encoder.dateEncodingStrategy = .iso8601
-
-        self.decoder = JSONDecoder()
-        self.decoder.dateDecodingStrategy = .iso8601
-
-        self.settings = AppSettings()
-        loadAll()
-        L10n.applyLanguage(settings.appLanguage)
-        isLoading = false
+        // Forward feature-store changes so legacy views observing `WipaStore.shared` stay in sync.
+        settingsStore.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        libraryStore.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        dictationHistory.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        meetingHistory.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        assistantHistory.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        taskStore.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
     }
 
     func applyAppearance() {
-        switch settings.appearance {
-        case .system:
-            NSApp?.appearance = nil
-        case .light:
-            NSApp?.appearance = NSAppearance(named: .aqua)
-        case .dark:
-            NSApp?.appearance = NSAppearance(named: .darkAqua)
-        }
+        settingsStore.applyAppearance()
     }
 
-    // MARK: - Helpers
+    // MARK: - Delegated Helpers
 
     func audioURL(for fileName: String) -> URL {
-        audioDirectory.appendingPathComponent(fileName)
+        meetingHistory.audioURL(for: fileName)
     }
 
     func slideURL(for fileName: String) -> URL {
-        slidesDirectory.appendingPathComponent(fileName)
+        meetingHistory.slideURL(for: fileName)
     }
 
     func applyDictionary(to text: String) -> String {
-        var result = text
-        for entry in dictionary where entry.isEnabled && !entry.spokenTerm.isEmpty {
-            result = result.replacingOccurrences(
-                of: entry.spokenTerm,
-                with: entry.replacement,
-                options: [.caseInsensitive]
-            )
-        }
-        return result
+        libraryStore.applyDictionary(to: text)
     }
 
     func dictionaryPromptContext() -> String {
-        let active = dictionary.filter { $0.isEnabled && !$0.spokenTerm.isEmpty }
-        guard !active.isEmpty else { return "" }
-        let lines = active.map { "- \"\($0.spokenTerm)\" -> \"\($0.replacement)\"\($0.note.isEmpty ? "" : " (\($0.note))")" }
-        return "Personal dictionary / preferred spellings:\n" + lines.joined(separator: "\n")
+        libraryStore.dictionaryPromptContext()
     }
 
-    // MARK: - Voice Snippets Expansion (Supports {{date}}, {{time}}, {{weekday}}, {{iso_date}})
-
     func exactSnippetMatch(for spokenText: String) -> VoiceSnippet? {
-        let normalized = normalizeSnippetTrigger(spokenText)
-        guard !normalized.isEmpty else { return nil }
-        return snippets.first { snippet in
-            snippet.isEnabled && normalizeSnippetTrigger(snippet.triggerPhrase) == normalized
-        }
+        libraryStore.exactSnippetMatch(for: spokenText)
     }
 
     func applySnippets(to text: String) -> String {
-        var result = text
-        let active = snippets.filter { $0.isEnabled && !$0.triggerPhrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        // Sort longer triggers first to avoid partial overlap
-        for snippet in active.sorted(by: { $0.triggerPhrase.count > $1.triggerPhrase.count }) {
-            let expanded = expandSnippetTemplate(snippet.expansion)
-            result = result.replacingOccurrences(
-                of: snippet.triggerPhrase,
-                with: expanded,
-                options: [.caseInsensitive]
-            )
-        }
-        return result
+        libraryStore.applySnippets(to: text)
     }
 
     func expandSnippetTemplate(_ template: String, now: Date = Date()) -> String {
-        var out = template
-        let thaiDate = DateFormatter()
-        thaiDate.locale = Locale(identifier: "th_TH")
-        thaiDate.dateStyle = .medium
-        thaiDate.timeStyle = .none
-
-        let timeFmt = DateFormatter()
-        timeFmt.locale = Locale(identifier: "th_TH")
-        timeFmt.dateFormat = "HH:mm"
-
-        let weekdayFmt = DateFormatter()
-        weekdayFmt.locale = Locale(identifier: "th_TH")
-        weekdayFmt.dateFormat = "EEEE"
-
-        let isoFmt = DateFormatter()
-        isoFmt.dateFormat = "yyyy-MM-dd"
-
-        out = out.replacingOccurrences(of: "{{date}}", with: thaiDate.string(from: now))
-        out = out.replacingOccurrences(of: "{{time}}", with: timeFmt.string(from: now))
-        out = out.replacingOccurrences(of: "{{weekday}}", with: weekdayFmt.string(from: now))
-        out = out.replacingOccurrences(of: "{{iso_date}}", with: isoFmt.string(from: now))
-        return out
-    }
-
-    private func normalizeSnippetTrigger(_ text: String) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-        return trimmed
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-            .lowercased()
+        libraryStore.expandSnippetTemplate(template, now: now)
     }
 
     func addTaskFromActionItem(_ item: ActionItem, meetingTitle: String) {
-        let newTask = AgentTask(
-            title: item.title,
-            details: item.owner.isEmpty ? "จากบันทึกเสียง: \(meetingTitle)" : "ผู้รับผิดชอบ: \(item.owner) | จากบันทึกเสียง: \(meetingTitle)",
-            dueDate: item.dueDate,
-            priority: .medium,
-            source: "บันทึกเสียง: \(meetingTitle)"
-        )
-        tasks.insert(newTask, at: 0)
+        taskStore.addTaskFromActionItem(item, meetingTitle: meetingTitle)
     }
 
     func renameSpeaker(in meetingID: UUID, from oldName: String, to newName: String) {
-        let trimmedNew = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedNew.isEmpty, trimmedNew != oldName,
-              let idx = meetings.firstIndex(where: { $0.id == meetingID }) else { return }
-
-        var meeting = meetings[idx]
-        for i in meeting.transcript.indices {
-            if meeting.transcript[i].speaker == oldName {
-                meeting.transcript[i].speaker = trimmedNew
-            }
-        }
-        if !meeting.transcript.isEmpty {
-            meeting.fullTranscriptText = meeting.transcript
-                .map { "[\($0.timestamp)] \($0.speaker): \($0.text)" }
-                .joined(separator: "\n")
-        } else {
-            meeting.fullTranscriptText = meeting.fullTranscriptText.replacingOccurrences(of: oldName, with: trimmedNew)
-        }
-
-        if var summary = meeting.summary {
-            summary.overview = summary.overview.replacingOccurrences(of: oldName, with: trimmedNew)
-            summary.keyPoints = summary.keyPoints.map { $0.replacingOccurrences(of: oldName, with: trimmedNew) }
-            summary.decisions = summary.decisions.map { $0.replacingOccurrences(of: oldName, with: trimmedNew) }
-            for i in summary.actionItems.indices {
-                summary.actionItems[i].owner = summary.actionItems[i].owner.replacingOccurrences(of: oldName, with: trimmedNew)
-                summary.actionItems[i].title = summary.actionItems[i].title.replacingOccurrences(of: oldName, with: trimmedNew)
-            }
-            meeting.summary = summary
-        }
-
-        meetings[idx] = meeting
-        WipaLogger.shared.info("Meeting", "Renamed speaker '\(oldName)' -> '\(trimmedNew)' in '\(meeting.title)'")
+        meetingHistory.renameSpeaker(in: meetingID, from: oldName, to: newName)
     }
 
     func renameMeeting(id: UUID, to newTitle: String) {
-        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let idx = meetings.firstIndex(where: { $0.id == id }) else { return }
-        meetings[idx].title = trimmed
-        WipaLogger.shared.info("Meeting", "Renamed meeting \(id) -> '\(trimmed)'")
+        meetingHistory.renameMeeting(id: id, to: newTitle)
     }
 
     func deleteMeeting(_ meeting: MeetingRecording) {
-        let url = audioURL(for: meeting.audioFileName)
-        try? FileManager.default.removeItem(at: url)
-        if let micName = meeting.micAudioFileName {
-            try? FileManager.default.removeItem(at: audioURL(for: micName))
-        }
-        if let sysName = meeting.systemAudioFileName {
-            try? FileManager.default.removeItem(at: audioURL(for: sysName))
-        }
-        for slide in meeting.slides {
-            try? FileManager.default.removeItem(at: slideURL(for: slide.imageFileName))
-        }
-        meetings.removeAll { $0.id == meeting.id }
+        meetingHistory.deleteMeeting(meeting)
         if selectedMeetingID == meeting.id {
-            selectedMeetingID = meetings.first?.id
+            selectedMeetingID = meetingHistory.meetings.first?.id
         }
     }
 
     // MARK: - Toolbox Pin & Recent Helpers
 
     func isToolPinned(_ tool: WipaToolboxToolID) -> Bool {
-        settings.toolboxPinnedToolIDs.contains(tool.rawValue)
+        settingsStore.isToolPinned(tool)
     }
 
     func toggleToolPin(_ tool: WipaToolboxToolID) {
-        if let idx = settings.toolboxPinnedToolIDs.firstIndex(of: tool.rawValue) {
-            settings.toolboxPinnedToolIDs.remove(at: idx)
-        } else {
-            settings.toolboxPinnedToolIDs.append(tool.rawValue)
-        }
+        settingsStore.toggleToolPin(tool)
     }
 
     func recordToolUsage(_ tool: WipaToolboxToolID) {
-        var list = settings.toolboxRecentToolIDs.filter { $0 != tool.rawValue }
-        list.insert(tool.rawValue, at: 0)
-        if list.count > 8 {
-            list = Array(list.prefix(8))
-        }
-        settings.toolboxRecentToolIDs = list
+        settingsStore.recordToolUsage(tool)
     }
 
     var pinnedToolboxTools: [WipaToolboxToolID] {
-        let resolved = settings.toolboxPinnedToolIDs.compactMap { WipaToolboxToolID(rawValue: $0) }
-        return resolved
+        settingsStore.pinnedToolboxTools
     }
 
     var recentToolboxTools: [WipaToolboxToolID] {
-        settings.toolboxRecentToolIDs.compactMap { WipaToolboxToolID(rawValue: $0) }
+        settingsStore.recentToolboxTools
     }
 
-    // MARK: - Persistence
-
-    private func loadAll() {
-        settings = load(AppSettings.self, from: "settings.json") ?? AppSettings()
-        dictations = load([DictationEntry].self, from: "dictations.json") ?? []
-        dictionary = load([DictionaryEntry].self, from: "dictionary.json") ?? defaultDictionary()
-        snippets = load([VoiceSnippet].self, from: "snippets.json") ?? defaultSnippets()
-        var loadedMeetings = load([MeetingRecording].self, from: "meetings.json") ?? []
-        var recoveredStaleProcessing = false
-        for i in loadedMeetings.indices where loadedMeetings[i].isProcessing {
-            loadedMeetings[i].isProcessing = false
-            recoveredStaleProcessing = true
-        }
-        meetings = loadedMeetings
-        if recoveredStaleProcessing {
-            // Persist healed flags after isLoading finishes
-            DispatchQueue.main.async { [weak self] in
-                self?.saveMeetings()
-            }
-            WipaLogger.shared.warning("Meeting", "Reset stale isProcessing flag(s) left over from a previous app session")
-        }
-        tasks = load([AgentTask].self, from: "tasks.json") ?? []
-        agentLogs = load([AgentRunLog].self, from: "agent_logs.json") ?? []
-        selectedMeetingID = meetings.first?.id
-    }
-
-    private func defaultDictionary() -> [DictionaryEntry] {
-        [
-            DictionaryEntry(spokenTerm: "วิภา", replacement: "Wipa", note: "ชื่อแอป (วิภา)"),
-            DictionaryEntry(spokenTerm: "เอไอ", replacement: "AI", note: "คำย่อ"),
-            DictionaryEntry(spokenTerm: "เอพีไอ", replacement: "API", note: "คำศัพท์เทคนิค")
-        ]
-    }
-
-    private func defaultSnippets() -> [VoiceSnippet] {
-        [
-            VoiceSnippet(
-                triggerPhrase: "ลงท้ายอีเมล",
-                expansion: "ขอแสดงความนับถือ\n[ชื่อของคุณ]\nวันที่ {{date}}",
-                note: "ตัวอย่างลงท้ายอีเมลพร้อมวันที่อัตโนมัติ"
-            ),
-            VoiceSnippet(
-                triggerPhrase: "วันที่วันนี้",
-                expansion: "{{weekday}} {{date}} เวลา {{time}} น.",
-                note: "แทรกวันเวลาปัจจุบันทันที"
-            )
-        ]
-    }
-
-    private func load<T: Decodable>(_ type: T.Type, from filename: String) -> T? {
-        let url = baseDirectory.appendingPathComponent(filename)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? decoder.decode(type, from: data)
-    }
-
-    private func save<T: Encodable & Sendable>(_ value: T, to filename: String) {
-        guard !isLoading else { return }
-        let url = baseDirectory.appendingPathComponent(filename)
-        pendingSaveWorkItems[filename]?.cancel()
-        let workItem = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            let localEncoder = JSONEncoder()
-            localEncoder.outputFormatting = self.encoder.outputFormatting
-            localEncoder.dateEncodingStrategy = .iso8601
-            if let data = try? localEncoder.encode(value) {
-                try? data.write(to: url, options: .atomic)
-            }
-        }
-        pendingSaveWorkItems[filename] = workItem
-        saveQueue.asyncAfter(deadline: .now() + 0.35, execute: workItem)
-    }
+    // MARK: - Persistence Flush
 
     func flushPendingSaves() {
-        let items = pendingSaveWorkItems
-        pendingSaveWorkItems.removeAll()
-        for (_, item) in items {
-            item.cancel()
-            saveQueue.sync {
-                item.perform()
-            }
-        }
+        settingsStore.flushPendingSaves()
+        libraryStore.flushPendingSaves()
+        dictationHistory.flushPendingSaves()
+        meetingHistory.flushPendingSaves()
+        assistantHistory.flushPendingSaves()
+        taskStore.flushPendingSaves()
     }
-
-    private func saveSettings() { save(settings, to: "settings.json") }
-    private func saveDictations() { save(dictations, to: "dictations.json") }
-    private func saveDictionary() { save(dictionary, to: "dictionary.json") }
-    private func saveSnippets() { save(snippets, to: "snippets.json") }
-    private func saveMeetings() { save(meetings, to: "meetings.json") }
-    private func saveTasks() { save(tasks, to: "tasks.json") }
-    private func saveAgentLogs() { save(agentLogs, to: "agent_logs.json") }
 }

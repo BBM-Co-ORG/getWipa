@@ -1,0 +1,78 @@
+name: "✨ Feature Request (เพิ่มฟีเจอร์ / ปรับปรุง)"
+description: "เสนอฟีเจอร์ใหม่หรือปรับปรุงความสามารถของ Wipa / Propose a new feature or enhancement"
+title: "[Feat]: "
+labels: ["type:feature"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Area / ฟีเจอร์ที่เกี่ยวข้อง"
+      options:
+        - "Dictation (พิมพ์เสียงทันที)"
+        - "Meetings (บันทึกและสรุปการประชุม)"
+        - "Assistant (ผู้ช่วยสั่งงาน & Task Board)"
+        - "Settings / Usage & Cost / Library"
+        - "Shared Core / Wasm / Plugins"
+        - "Cross-Platform (Windows / Web / Mobile)"
+        - "Other"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: "Surface / ส่วนที่กระทบ (Command vs. History)"
+      description: "ช่วยแยกขอบเขตระหว่างฝั่งสั่งงานกับฝั่งจัดการประวัติตาม docs/MODULAR_REDESIGN.md"
+      options:
+        - "Command / Live Execution (ฝั่งสั่งงาน)"
+        - "History / Archive Management (ฝั่งจัดการประวัติ)"
+        - "Both Command & History"
+        - "Shared Platform / Infrastructure"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: priority
+    attributes:
+      label: "Priority / ลำดับความสำคัญ"
+      options:
+        - "P0-urgent"
+        - "P1-high"
+        - "P2-normal"
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Problem & Goal / ปัญหาและเป้าหมาย"
+      description: "ฟีเจอร์นี้ช่วยแก้ปัญหาอะไรให้ผู้ใช้?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Proposed Behavior / แนวทางที่ต้องการ"
+      placeholder: "อธิบาย UX / Flow หรือพฤติกรรมที่คาดหวัง..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: "Acceptance Criteria / เงื่อนไขที่ถือว่าเสร็จ"
+      placeholder: |
+        - [ ] ...
+        - [ ] รองรับ 2 ภาษา (L10n.t) และเคารพ AI/ASR Wrapper + Metering
+        - [ ] ผ่าน check-architecture.py และ swift test
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: refactor_dependency
+    attributes:
+      label: "Refactor Timing Check"
+      options:
+        - label: "งานนี้ควรทำหลัง Modular Redesign Phase 0–1 (ถ้าไม่ด่วน)"
+        - label: "งานนี้ต้องแทรกทำก่อนทันที (แยก PR ออกจากงาน Refactor)"

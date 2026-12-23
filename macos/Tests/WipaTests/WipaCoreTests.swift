@@ -576,6 +576,88 @@ final class WipaCoreTests: XCTestCase {
         XCTAssertEqual(state.continuousSilenceSeconds, 0)
     }
 
+    func testSilenceGuardSuppressedDuringSystemAudioRecovery() {
+        var state = SilenceGuardState()
+
+        // While system audio stream is recovering, silence ticks must not accumulate or trigger prompt/auto-stop
+        for _ in 1...120 {
+            let action = state.tick(
+                audioLevel: 0.0,
+                enabled: true,
+                thresholdMinutes: 1,
+                autoStopEnabled: true,
+                elapsedSeconds: 100,
+                maxRecordingHours: 4,
+                suppressSilence: true
+            )
+            XCTAssertEqual(action, .none)
+            XCTAssertEqual(state.continuousSilenceSeconds, 0)
+            XCTAssertFalse(state.isShowingPrompt)
+        }
+
+        // Max recording hours safety cap still triggers even if silence is suppressed
+        let capAction = state.tick(
+            audioLevel: 0.0,
+            enabled: true,
+            thresholdMinutes: 1,
+            autoStopEnabled: true,
+            elapsedSeconds: 4 * 3600,
+            maxRecordingHours: 4,
+            suppressSilence: true
+        )
+        XCTAssertEqual(capAction, .maxDurationStop)
+    }
+
+    func testSystemAudioStreamHealthStallAndRecoveryBudget() {
+        var health = SystemAudioStreamHealth()
+
+        // Never received a buffer yet -> no stall recovery
+        XCTAssertEqual(health.evaluateStall(secondsSinceLastActivity: 30, isPaused: false), .none)
+        XCTAssertFalse(health.shouldSuppressSilenceGuard)
+
+        // Receive a buffer -> below threshold or paused -> no recovery
+        health.recordBufferReceived()
+        XCTAssertEqual(health.evaluateStall(secondsSinceLastActivity: 14.9, isPaused: false), .none)
+        XCTAssertEqual(health.evaluateStall(secondsSinceLastActivity: 30.0, isPaused: true), .none)
+
+        // Stall >= 15s -> triggers attempt 1 and suppresses SilenceGuard while recovering
+        XCTAssertEqual(health.evaluateStall(secondsSinceLastActivity: 15.0, isPaused: false), .recoverFromStall(attempt: 1))
+        XCTAssertTrue(health.shouldSuppressSilenceGuard)
+        XCTAssertEqual(health.evaluateStall(secondsSinceLastActivity: 20.0, isPaused: false), .none)
+
+        // Finish attempt 1 -> SilenceGuard unsuppressed until next stall
+        health.finishRecoveryAttempt(succeeded: true, wasErrorRecovery: false)
+        XCTAssertFalse(health.shouldSuppressSilenceGuard)
+
+        // Second stall -> triggers attempt 2
+        XCTAssertEqual(health.evaluateStall(secondsSinceLastActivity: 15.0, isPaused: false), .recoverFromStall(attempt: 2))
+        health.finishRecoveryAttempt(succeeded: true, wasErrorRecovery: false)
+
+        // Budget exhausted -> no further stall recoveries so real idle silence can still trigger SilenceGuard
+        XCTAssertEqual(health.evaluateStall(secondsSinceLastActivity: 30.0, isPaused: false), .none)
+        XCTAssertFalse(health.shouldSuppressSilenceGuard)
+
+        // Once a buffer arrives again, recovery budget resets
+        health.recordBufferReceived()
+        XCTAssertEqual(health.stallRecoveryAttempts, 0)
+        XCTAssertEqual(health.evaluateStall(secondsSinceLastActivity: 15.0, isPaused: false), .recoverFromStall(attempt: 1))
+    }
+
+    func testSystemAudioStreamHealthErrorRecoveryExhaustion() {
+        var health = SystemAudioStreamHealth()
+
+        for expected in 1...SystemAudioStreamHealth.maxErrorRecoveryAttempts {
+            XCTAssertEqual(health.beginErrorRecovery(), expected)
+            XCTAssertTrue(health.shouldSuppressSilenceGuard)
+            health.finishRecoveryAttempt(succeeded: false, wasErrorRecovery: true)
+        }
+
+        // Exhausted -> permanent stream error keeps SilenceGuard suppressed
+        XCTAssertTrue(health.hasPermanentStreamError)
+        XCTAssertTrue(health.shouldSuppressSilenceGuard)
+        XCTAssertNil(health.beginErrorRecovery())
+    }
+
     // MARK: - Transcript Range Re-Transcribe Helpers
 
     func testTranscriptRangeTimestampParsingAndFormatting() {
@@ -885,5 +967,264 @@ final class WipaCoreTests: XCTestCase {
             estimatedOutputTokens: 1_500
         )
         XCTAssertEqual(localUsd, 0.0, accuracy: 0.0001)
+    }
+
+    // MARK: - Meeting Auto-Detection False Positive Prevention
+
+    func testMeetingDetectionIgnoresBackgroundChatAppsWhenAnotherAppUsesMic() {
+        // Repro: User uses Voice Mode in Antigravity while LINE, Slack, and Discord are open in background.
+        let windows = [
+            MeetingWindowSnapshot(bundleID: "com.google.antigravity", title: "Antigravity"),
+            MeetingWindowSnapshot(bundleID: "jp.naver.line.mac", title: "LINE"),
+            MeetingWindowSnapshot(bundleID: "com.tinyspeck.slackmacgap", title: "Slack - Wipa Workspace"),
+            MeetingWindowSnapshot(bundleID: "com.hnc.Discord", title: "#general - Discord")
+        ]
+        let running: Set<String> = [
+            "com.google.antigravity",
+            "jp.naver.line.mac",
+            "com.tinyspeck.slackmacgap",
+            "com.hnc.Discord"
+        ]
+
+        let result = MeetingDetectionService.matchConferencingApp(
+            visibleWindows: windows,
+            runningBundleIDs: running,
+            frontmostBundleID: "com.google.antigravity",
+            ignoredIDs: []
+        )
+        XCTAssertNil(result)
+
+        // Even with no visible windows (minimized LINE in background), never fall back to LINE.
+        let minimizedResult = MeetingDetectionService.matchConferencingApp(
+            visibleWindows: [],
+            runningBundleIDs: running,
+            frontmostBundleID: "com.google.antigravity",
+            ignoredIDs: []
+        )
+        XCTAssertNil(minimizedResult)
+    }
+
+    func testMeetingDetectionDetectsActiveCallOnChatAppsAndDedicatedApps() {
+        // Explicit LINE Call window (English or Thai) should still trigger.
+        let lineCall = MeetingDetectionService.matchConferencingApp(
+            visibleWindows: [
+                MeetingWindowSnapshot(bundleID: "com.google.antigravity", title: "Antigravity"),
+                MeetingWindowSnapshot(bundleID: "jp.naver.line.mac", title: "Voice Call")
+            ],
+            runningBundleIDs: ["com.google.antigravity", "jp.naver.line.mac"],
+            frontmostBundleID: "com.google.antigravity",
+            ignoredIDs: []
+        )
+        XCTAssertEqual(lineCall?.appName, "LINE Call")
+        XCTAssertEqual(lineCall?.identifier, "jp.naver.line.mac")
+
+        let thaiLineCall = MeetingDetectionService.matchConferencingApp(
+            visibleWindows: [
+                MeetingWindowSnapshot(bundleID: "jp.naver.line.mac", title: "โทรด้วยเสียง")
+            ],
+            runningBundleIDs: ["jp.naver.line.mac"],
+            frontmostBundleID: "com.google.Chrome",
+            ignoredIDs: []
+        )
+        XCTAssertEqual(thaiLineCall?.appName, "LINE Call")
+
+        // Slack Huddle window should trigger.
+        let slackHuddle = MeetingDetectionService.matchConferencingApp(
+            visibleWindows: [
+                MeetingWindowSnapshot(bundleID: "com.tinyspeck.slackmacgap", title: "Huddle - #eng")
+            ],
+            runningBundleIDs: ["com.tinyspeck.slackmacgap"],
+            frontmostBundleID: "com.google.antigravity",
+            ignoredIDs: []
+        )
+        XCTAssertEqual(slackHuddle?.appName, "Slack Huddle")
+
+        // Idle Zoom background window should NOT trigger when Antigravity is frontmost.
+        let idleZoom = MeetingDetectionService.matchConferencingApp(
+            visibleWindows: [
+                MeetingWindowSnapshot(bundleID: "com.google.antigravity", title: "Antigravity"),
+                MeetingWindowSnapshot(bundleID: "us.zoom.xos", title: "Zoom Workplace")
+            ],
+            runningBundleIDs: ["com.google.antigravity", "us.zoom.xos"],
+            frontmostBundleID: "com.google.antigravity",
+            ignoredIDs: []
+        )
+        XCTAssertNil(idleZoom)
+
+        // Active Zoom Meeting window behind another app SHOULD trigger.
+        let activeZoom = MeetingDetectionService.matchConferencingApp(
+            visibleWindows: [
+                MeetingWindowSnapshot(bundleID: "com.google.antigravity", title: "Antigravity"),
+                MeetingWindowSnapshot(bundleID: "us.zoom.xos", title: "Zoom Meeting")
+            ],
+            runningBundleIDs: ["com.google.antigravity", "us.zoom.xos"],
+            frontmostBundleID: "com.google.antigravity",
+            ignoredIDs: []
+        )
+        XCTAssertEqual(activeZoom?.appName, "Zoom")
+
+        // Frontmost Zoom even without window title (no Screen Recording permission) SHOULD trigger.
+        let frontmostZoom = MeetingDetectionService.matchConferencingApp(
+            visibleWindows: [
+                MeetingWindowSnapshot(bundleID: "us.zoom.xos", title: "")
+            ],
+            runningBundleIDs: ["us.zoom.xos"],
+            frontmostBundleID: "us.zoom.xos",
+            ignoredIDs: []
+        )
+        XCTAssertEqual(frontmostZoom?.appName, "Zoom")
+
+        // Google Meet in Chrome behind Antigravity SHOULD trigger.
+        let googleMeet = MeetingDetectionService.matchConferencingApp(
+            visibleWindows: [
+                MeetingWindowSnapshot(bundleID: "com.google.antigravity", title: "Antigravity"),
+                MeetingWindowSnapshot(bundleID: "com.google.Chrome", title: "Meet - abc-defg-hij - Google Chrome")
+            ],
+            runningBundleIDs: ["com.google.antigravity", "com.google.Chrome"],
+            frontmostBundleID: "com.google.antigravity",
+            ignoredIDs: []
+        )
+        XCTAssertEqual(googleMeet?.appName, "Google Meet")
+        XCTAssertEqual(googleMeet?.identifier, "web.google_meet")
+    }
+
+    func testLiveTranscriptOverlapDeduplication() {
+        let deduped = LiveMeetingTranscriptionService.deduplicateOverlapPrefix(
+            previousText: "the closer you can get to",
+            newText: "can get to the edit you're imagining."
+        )
+        XCTAssertEqual(deduped, "the edit you're imagining.")
+
+        // No overlap -> unchanged
+        let unchanged = LiveMeetingTranscriptionService.deduplicateOverlapPrefix(
+            previousText: "The difference is in the details.",
+            newText: "In a reel, I might spend"
+        )
+        XCTAssertEqual(unchanged, "In a reel, I might spend")
+    }
+
+    func testLiveTranscriptWhisperLanguageLock() {
+        // Explicit settings always respected
+        XCTAssertEqual(
+            LiveMeetingTranscriptionService.preferredWhisperLanguage(configured: .thai, recentTrackTexts: []),
+            "th"
+        )
+        XCTAssertEqual(
+            LiveMeetingTranscriptionService.preferredWhisperLanguage(configured: .english, recentTrackTexts: ["สวัสดีครับ", "ทดสอบภาษาไทย"]),
+            "en"
+        )
+
+        // Auto mode with English segments stays "auto"
+        XCTAssertEqual(
+            LiveMeetingTranscriptionService.preferredWhisperLanguage(
+                configured: .auto,
+                recentTrackTexts: ["GPT 6.3 Astra did.", "And that's only day one."]
+            ),
+            "auto"
+        )
+
+        // Auto mode with >= 2 Thai-dominant segments locks to "th" (even with English tech terms)
+        XCTAssertEqual(
+            LiveMeetingTranscriptionService.preferredWhisperLanguage(
+                configured: .auto,
+                recentTrackTexts: ["ผมว่ามันไปไกลละ หลายๆ คนบอกว่า", "AI มันก็ทำงานได้ปกติ"]
+            ),
+            "th"
+        )
+    }
+
+    func testAutoSlideRevisitThresholdsNeverExceedChangeTrigger() {
+        for sensitivity in AutoSlideSensitivity.allCases {
+            let t = SlideFrameFingerprint.revisitThresholds(for: sensitivity)
+            XCTAssertLessThan(t.nearIdentical, t.strict, "nearIdentical must be < strict for \(sensitivity)")
+            XCTAssertLessThan(t.strict, t.strongHash, "strict must be < strongHash for \(sensitivity)")
+            XCTAssertLessThan(
+                t.strongHash,
+                sensitivity.changedTileRatioThreshold,
+                "strongHash revisit ratio must stay strictly below changedTileRatioThreshold for \(sensitivity) so real slide changes are never swallowed"
+            )
+            // A slide that crossed the trigger threshold must NOT be treated as a revisit even with hamming=0
+            XCTAssertFalse(
+                SlideFrameFingerprint.isRevisitMatch(
+                    hamming: 0,
+                    changedRatio: sensitivity.changedTileRatioThreshold,
+                    sensitivity: sensitivity
+                ),
+                "Triggered slide change should not be swallowed as revisit for \(sensitivity)"
+            )
+            // A tiny noise delta (e.g. 1.5% cursor/scrubber flicker) SHOULD match as a revisit
+            XCTAssertTrue(
+                SlideFrameFingerprint.isRevisitMatch(
+                    hamming: 0,
+                    changedRatio: 0.015,
+                    sensitivity: sensitivity
+                ),
+                "Near-identical frame should match as revisit for \(sensitivity)"
+            )
+        }
+    }
+
+    func testAutoSlideFindBestRevisitMatchDistinguishesTemplateSlideFromRevisit() {
+        let count = SlideFrameFingerprint.width * SlideFrameFingerprint.height
+        let basePixels = [UInt8](repeating: 240, count: count)
+        let slideA = SlideFrameFingerprint(pixels: basePixels, dHash: 0x0F0F_0F0F_0F0F_0F0F)
+
+        // Slide B shares the exact same dHash (e.g., same white template) but changes ~15% of inner tiles
+        var slideBPixels = basePixels
+        for y in 40..<100 {
+            for x in 40..<180 {
+                slideBPixels[y * SlideFrameFingerprint.width + x] = 30
+            }
+        }
+        let slideB = SlideFrameFingerprint(pixels: slideBPixels, dHash: slideA.dHash)
+
+        let idA = UUID()
+        let emptyMask = [Bool](repeating: false, count: SlideFrameFingerprint.tileCount)
+
+        // Slide B changed >12% of tiles -> must NOT be falsely deduplicated against Slide A on Balanced or Sensitive
+        XCTAssertNil(
+            SlideFrameFingerprint.findBestRevisitMatch(
+                fingerprint: slideB,
+                committed: [(slideID: idA, fingerprint: slideA)],
+                mask: emptyMask,
+                sensitivity: .balanced
+            )
+        )
+        XCTAssertNil(
+            SlideFrameFingerprint.findBestRevisitMatch(
+                fingerprint: slideB,
+                committed: [(slideID: idA, fingerprint: slideA)],
+                mask: emptyMask,
+                sensitivity: .sensitive
+            )
+        )
+
+        // Returning to Slide A SHOULD match idA
+        let revisit = SlideFrameFingerprint.findBestRevisitMatch(
+            fingerprint: slideA,
+            committed: [(slideID: idA, fingerprint: slideA), (slideID: UUID(), fingerprint: slideB)],
+            mask: emptyMask,
+            sensitivity: .balanced
+        )
+        XCTAssertEqual(revisit?.slideID, idA)
+    }
+
+    func testMeetingSlideSnapshotIsStarredDefaultsFalseAndRoundTrips() throws {
+        // Legacy JSON without isStarred decodes safely as false
+        let legacyJSON = #"{"timestamp": 12.5, "imageFileName": "slide-1.png"}"#.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(MeetingSlideSnapshot.self, from: legacyJSON)
+        XCTAssertFalse(decodedLegacy.isStarred)
+        XCTAssertFalse(decodedLegacy.isAutoCaptured)
+
+        // New manual snapshot defaults to not starred
+        let manual = MeetingSlideSnapshot(timestamp: 30.0, imageFileName: "slide-2.png")
+        XCTAssertFalse(manual.isStarred)
+
+        // Starred snapshot round-trips cleanly
+        var starred = manual
+        starred.isStarred = true
+        let encoded = try JSONEncoder().encode(starred)
+        let decoded = try JSONDecoder().decode(MeetingSlideSnapshot.self, from: encoded)
+        XCTAssertTrue(decoded.isStarred)
     }
 }

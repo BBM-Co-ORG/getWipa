@@ -6,9 +6,10 @@ extension MeetingsView {
         let isMeetingRecording = coordinator.isMeetingRecordingActive
 
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(L10n.t("บันทึกเสียง & สรุป", "Record & Summarize"))
-                    .font(.headline)
+            HStack(spacing: 6) {
+                Text(isMeetingRecording ? L10n.t("กำลังบันทึกเสียง", "Recording") : L10n.t("พร้อมบันทึกเสียง", "Ready to Record"))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(WipaTheme.textPrimary)
                 Spacer()
                 if isMeetingRecording {
                     Button {
@@ -23,9 +24,22 @@ extension MeetingsView {
                     .help(L10n.t("ซ่อนหน้าต่าง Wipa ใหญ่ เหลือแถบลอยเล็กๆ เพื่อมองเห็นสไลด์เต็มจอ", "Collapse Wipa into floating mini-bar"))
                 } else {
                     Button {
+                        showRecorderOptionsPopover.toggle()
+                    } label: {
+                        Label(L10n.t("ตัวเลือก", "Options"), systemImage: "slider.horizontal.3")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(L10n.t("ตั้งค่าเทมเพลตสรุป โหมดสด การเก็บสไลด์ และการย่อแถบลอย", "Summary template, live mode, auto-slide, and mini-bar options"))
+                    .popover(isPresented: $showRecorderOptionsPopover, arrowEdge: .bottom) {
+                        recorderOptionsPopoverContent
+                    }
+
+                    Button {
                         importAudioFile()
                     } label: {
-                        Label(L10n.t("นำเข้าไฟล์", "Import"), systemImage: "square.and.arrow.down")
+                        Label(L10n.t("นำเข้า", "Import"), systemImage: "square.and.arrow.down")
                             .font(.caption)
                     }
                     .buttonStyle(.bordered)
@@ -38,27 +52,31 @@ extension MeetingsView {
             TextField(L10n.t("ชื่อการประชุม / บันทึกเสียง (ไม่ใส่ก็ได้)", "Meeting / Note Title (optional)"), text: $coordinator.draftMeetingTitle)
                 .textFieldStyle(.roundedBorder)
 
-            VStack(alignment: .leading, spacing: 5) {
-                Text(L10n.t("แหล่งเสียง", "Audio Source"))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(WipaTheme.textSecondary)
+            HStack(spacing: 8) {
                 Picker(L10n.t("แหล่งเสียง", "Audio Source"), selection: $selectedAudioSource) {
-                    Text(L10n.t("ไมค์+ในเครื่อง", "Mic+System")).tag(MeetingAudioSource.micAndSystem)
+                    Text(L10n.t("ไมค์+ระบบ", "Mic+Sys")).tag(MeetingAudioSource.micAndSystem)
                     Text(L10n.t("ในเครื่อง", "System")).tag(MeetingAudioSource.systemOnly)
                     Text(L10n.t("ไมค์", "Mic")).tag(MeetingAudioSource.micOnly)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: .infinity)
+                .controlSize(.small)
                 .disabled(isMeetingRecording)
-            }
 
-            Picker(L10n.t("เทมเพลตสรุป", "Summary Template"), selection: $coordinator.draftMeetingTemplate) {
-                ForEach(SummaryTemplate.allCases) { tpl in
-                    Text(tpl.displayName).tag(tpl)
+                Picker(L10n.t("ภาษาถอดเสียง", "Language"), selection: $store.settings.language) {
+                    Text(L10n.t("อัตโนมัติ", "Auto")).tag(SpeechLanguage.auto)
+                    Text(L10n.t("ไทย", "TH")).tag(SpeechLanguage.thai)
+                    Text("EN").tag(SpeechLanguage.english)
                 }
+                .labelsHidden()
+                .frame(width: 90)
+                .controlSize(.small)
+                .disabled(isMeetingRecording)
+                .help(L10n.t(
+                    "เลือกภาษาพูดหลักของการประชุม (แนะนำเลือก EN สำหรับการประชุมภาษาอังกฤษล้วน)",
+                    "Select primary spoken language (use EN for pure-English webinars)"
+                ))
             }
-            .labelsHidden()
 
             if selectedAudioSource != .micOnly && !systemCapture.isScreenCaptureAuthorized && !isMeetingRecording {
                 HStack(spacing: 8) {
@@ -285,59 +303,95 @@ extension MeetingsView {
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
 
-                HStack(spacing: 8) {
-                    Text(L10n.t("โหมดระหว่างอัด:", "Live Mode:"))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(WipaTheme.textSecondary)
-                    Picker("", selection: $store.settings.meetingLiveMode) {
-                        ForEach(MeetingLiveMode.allCases) { mode in
-                            Text(mode.shortName).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.small)
-                }
-
-                Toggle(isOn: $store.settings.autoCaptureSlidesEnabled) {
-                    Text(L10n.t(
-                        "เก็บสไลด์อัตโนมัติ (จับเฉพาะหน้าไม่ซ้ำ + ซิงก์ตามเวลาตอนเล่นซ้ำ)",
-                        "Auto-capture unique slides (time-synced replay)"
-                    ))
-                        .font(.system(size: 11))
-                        .foregroundStyle(WipaTheme.textSecondary)
-                }
-                .toggleStyle(.checkbox)
-
-                Toggle(isOn: $store.settings.autoMinimizeOnMeetingRecord) {
-                    Text(L10n.t(
-                        "ย่อเป็นแถบลอยอัตโนมัติตอนเริ่มอัด (เก็บสไลด์กด \(store.settings.slideCaptureHotkey.symbolLabel))",
-                        "Auto-collapse to Floating Mini-Bar when recording (press \(store.settings.slideCaptureHotkey.symbolLabel) for slides)"
-                    ))
-                        .font(.system(size: 11))
-                        .foregroundStyle(WipaTheme.textSecondary)
-                }
-                .toggleStyle(.checkbox)
-
                 Button {
                     Task { await coordinator.startMeetingRecording(source: selectedAudioSource) }
                 } label: {
-                    HStack {
+                    HStack(spacing: 7) {
                         Image(systemName: recordButtonIcon)
                         Text(recordButtonTitle)
                             .bold()
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 7)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(WipaTheme.statusRecording)
                 .disabled(recorder.isRecording || systemCapture.isCapturingSystemAudio || !recordReadiness.isReady)
                 .help(recordReadiness.reason ?? recordButtonTitle)
+
+                HStack(spacing: 6) {
+                    Text("\(coordinator.draftMeetingTemplate.displayName) • \(store.settings.meetingLiveMode.shortName)")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(WipaTheme.textTertiary)
+                        .lineLimit(1)
+                    Spacer()
+                    if store.settings.autoCaptureSlidesEnabled {
+                        Text(L10n.t("Auto สไลด์", "Auto Slides"))
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(WipaTheme.textTertiary)
+                    }
+                }
             }
         }
         .wipaCard(cornerRadius: 16, padding: 14, role: .hero)
         .padding(12)
+    }
+
+    var recorderOptionsPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L10n.t("ตัวเลือกการบันทึก & สรุป", "Recording & Summary Options"))
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(WipaTheme.textPrimary)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(L10n.t("เทมเพลตสรุป", "Summary Template"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(WipaTheme.textSecondary)
+                Picker(L10n.t("เทมเพลตสรุป", "Summary Template"), selection: $coordinator.draftMeetingTemplate) {
+                    ForEach(SummaryTemplate.allCases) { tpl in
+                        Text(tpl.displayName).tag(tpl)
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: .infinity)
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(L10n.t("โหมดระหว่างอัด", "Live Mode"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(WipaTheme.textSecondary)
+                Picker("", selection: $store.settings.meetingLiveMode) {
+                    ForEach(MeetingLiveMode.allCases) { mode in
+                        Text(mode.shortName).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+            }
+
+            Divider()
+
+            Toggle(isOn: $store.settings.autoCaptureSlidesEnabled) {
+                Text(L10n.t(
+                    "เก็บสไลด์อัตโนมัติ (เฉพาะหน้าไม่ซ้ำ)",
+                    "Auto-capture unique slides"
+                ))
+                .font(.system(size: 11.5))
+            }
+            .toggleStyle(.checkbox)
+
+            Toggle(isOn: $store.settings.autoMinimizeOnMeetingRecord) {
+                Text(L10n.t(
+                    "ย่อเป็นแถบลอยอัตโนมัติตอนเริ่มอัด",
+                    "Auto-collapse to Floating Mini-Bar when recording"
+                ))
+                .font(.system(size: 11.5))
+            }
+            .toggleStyle(.checkbox)
+        }
+        .padding(14)
+        .frame(width: 280)
     }
 
     private var activeSlideModeSummary: String {
@@ -529,8 +583,8 @@ extension MeetingsView {
 
     private var liveCapturedSlidesStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(systemCapture.capturedSlides) { slide in
+            LazyHStack(spacing: 8) {
+                ForEach(Array(systemCapture.capturedSlides.reversed())) { slide in
                     liveCapturedSlideTile(slide)
                 }
             }
@@ -566,6 +620,16 @@ extension MeetingsView {
                 }
 
                 HStack(spacing: 3) {
+                    if slide.isStarred {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(Color(nsColor: NSColor(hex: 0xFBBF24)))
+                            .padding(.horizontal, 3.5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.black.opacity(0.68))
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                    }
+
                     Text(formatDuration(slide.timestamp))
                         .font(.system(size: 9, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.white)

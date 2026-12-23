@@ -8,7 +8,7 @@
 
 ---
 
-## Key Capabilities (v0.4.0-preview.6)
+## Key Capabilities (v0.4.0-preview.7)
 
 ### 1. Quick Dictate (`Right ⌥` Hold-to-Talk / `⌥D`)
 - **Hold-to-Talk & Hands-Free Lock:** Hold **Right `⌥`** (configurable to `Fn`, Right `⌘`, or Right `⌃`) to speak and release to polish & paste instantly — or double-tap to lock hands-free recording. Press `Esc` anytime to cancel.
@@ -20,8 +20,8 @@
 ### 2. Bot-Free Voice Notes & Meetings (`⌘⇧R`)
 - **3 Bot-Free Audio Modes:** **Mic + System**, **System Only** (via Apple `ScreenCaptureKit` — works even with headphones), and **Mic Only**.
 - **Auto Meeting Detection, Silence Guard & Cost-Safety Caps:** Automatically detects active calls (Zoom, Google Meet, Microsoft Teams, Slack Huddle, FaceTime, Discord) via `CoreAudio` mic-in-use + window matching to prompt recording, and triggers a **10-second auto-stop countdown** on sustained silence (`3 / 5 / 10 min`) or Whisper silence-hallucination loops. Includes a configurable **Max Recording Duration Cap** (`2 / 4 / 6 / 8 hrs`) and automatically skips paid LLM auto-summarization on unattended auto-stops or >2h recordings so you can trim quiet tails first.
-- **Floating Meeting Mini-Bar:** Auto-collapses the main window into a draggable Liquid Glass floating bar with expand/collapse toggle, Pause/Resume, Highlight (`⌘⇧H`), Cancel with confirmation, and Stop & Summarize.
-- **3-Mode Slide Capture (`⌥S`), Floating Window Picker & Pluggable Slide OCR:** Capture **Full Screen (auto-hiding Wipa)**, **Selected Window** (with an anchored Floating Window Picker on the Mini-Bar), or **Drag-to-Crop Region** with an instant thumbnail toast and perceptual-hash (`dHash`) deduplication. Automatically extracts slide text/tables/figures via **OpenThai OCR / Typhoon OCR**, **Gemini Vision**, **Claude Vision**, or offline **Apple Vision On-Device**, feeding slide content into summaries, search, and **Ask Wipa**.
+- **Floating Meeting Mini-Bar:** Auto-collapses the main window into a draggable Liquid Glass floating bar (Horizontal or Vertical) with a tightly-sized click-through child drawer for **Live Transcript**, toggleable **Live Slide Gallery** (newest-first thumbnails), Pause/Resume, Highlight (`⌘⇧H`), Cancel with confirmation, and Stop & Summarize.
+- **Auto & 3-Mode Slide Capture (`⌥S`), Floating Window Picker & Pluggable Slide OCR:** Capture **Full Screen (auto-hiding Wipa)**, **Selected Window** (with Floating Window Picker and automatic same-app window re-binding), or **Drag-to-Crop Region** with an instant thumbnail toast, explicit **Star / Unstar** marking while recording, and off-main-thread perceptual-hash (`dHash`) deduplication. Automatically extracts slide text/tables/figures via **OpenThai OCR / Typhoon OCR**, **Gemini Vision**, **Claude Vision**, or offline **Apple Vision On-Device**, feeding slide content into summaries, search, and **Ask Wipa**.
 - **Local Speaker Diarization, Range Re-Transcribe & Smooth Playback:** Offline voiceprint diarization (Pyannote 3.0 + TitaNet) separates `Speaker 1, 2, 3...`, 1-click batch speaker rename updates the whole transcript and summary, non-blocking background reprocessing lets you browse existing notes while live progress runs, and a pinned Transcript toolbar + `LazyVStack` provides instant tab switching, **Pause/Resume & ±10s Rewind/Forward**, Now-Playing auto-scroll, **per-segment / time-range Re-transcribe**, and **multi-select batch Delete (with confirmation) & Re-transcribe** (`Shift+Click` range & `Select to End`).
 - **1-Click Export (`⌘⇧E`):** Copy formatted summaries for LINE/Slack, export Markdown with embedded slide PNG assets to `~/Documents/WipaNotes`, or draft a follow-up email with slide attachments in Apple Mail.
 
@@ -43,7 +43,7 @@
 
 | Platform | Status | Download |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon, macOS 14+) | **Preview Available (`v0.4.0-preview.6`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
+| **macOS** (Apple Silicon, macOS 14+) | **Preview Available (`v0.4.0-preview.7`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
 | **Windows / Android / iOS** | Planned | Coming soon |
 
 ### Installing macOS Preview

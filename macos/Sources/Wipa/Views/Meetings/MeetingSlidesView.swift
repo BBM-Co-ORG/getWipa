@@ -48,6 +48,14 @@ extension MeetingsView {
                                         tint: WipaTheme.meetingsSoft
                                     )
                                 }
+                                if stageSlide.isStarred {
+                                    WipaPillBadge(
+                                        text: L10n.t("ติดดาว", "Starred"),
+                                        icon: "star.fill",
+                                        ink: WipaTheme.agentInk,
+                                        tint: WipaTheme.agentSoft
+                                    )
+                                }
                                 if stageSlide.isAutoCaptured {
                                     WipaPillBadge(
                                         text: "Auto",
@@ -225,6 +233,14 @@ extension MeetingsView {
                                         }
                                         .buttonStyle(.plain)
                                         .help(L10n.t("คลิกเพื่อฟังเสียงช่วงที่เปิดสไลด์นี้", "Click to play audio when this slide appeared"))
+                                    }
+                                    if slide.isStarred {
+                                        WipaPillBadge(
+                                            text: L10n.t("ติดดาว", "Starred"),
+                                            icon: "star.fill",
+                                            ink: WipaTheme.agentInk,
+                                            tint: WipaTheme.agentSoft
+                                        )
                                     }
                                     if isActive && isThisPlaying {
                                         WipaPillBadge(

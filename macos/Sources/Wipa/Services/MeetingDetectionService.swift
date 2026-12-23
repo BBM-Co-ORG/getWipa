@@ -10,6 +10,11 @@ struct DetectedMeetingContext: Equatable {
     let detectedAt: Date
 }
 
+struct MeetingWindowSnapshot: Equatable {
+    let bundleID: String
+    let title: String
+}
+
 @MainActor
 final class MeetingDetectionService: ObservableObject {
     static let shared = MeetingDetectionService()
@@ -26,20 +31,35 @@ final class MeetingDetectionService: ObservableObject {
     private let requiredDebounceSeconds: Int = 4
     private let dismissCooldownSeconds: TimeInterval = 30 * 60
 
-    // Known desktop conferencing apps (Bundle ID -> Display Name)
-    private let conferencingBundleIDs: [String: String] = [
+    // Dedicated desktop conferencing apps (Bundle ID -> Display Name).
+    // Matched when frontmost, when a visible window has a meeting/call title, or for call-only apps (FaceTime).
+    private nonisolated static let dedicatedConferencingBundleIDs: [String: String] = [
         "us.zoom.xos": "Zoom",
         "com.microsoft.teams2": "Microsoft Teams",
         "com.microsoft.teams": "Microsoft Teams",
-        "com.tinyspeck.slackmacgap": "Slack Huddle",
         "com.apple.FaceTime": "FaceTime",
-        "com.hnc.Discord": "Discord",
-        "com.cisco.webexmeetingsapp": "Webex",
-        "jp.naver.line.mac": "LINE Call"
+        "com.cisco.webexmeetingsapp": "Webex"
+    ]
+
+    // Always-open chat apps (Bundle ID -> Display Name + required call/huddle window title keywords).
+    // Never matched via background fallback to avoid false positives when another app uses the mic.
+    private nonisolated static let chatAppCallRules: [String: (displayName: String, titleKeywords: [String])] = [
+        "jp.naver.line.mac": ("LINE Call", ["call", "โทร", "วิดีโอคอล"]),
+        "com.tinyspeck.slackmacgap": ("Slack Huddle", ["huddle", "call"]),
+        "com.hnc.Discord": ("Discord", ["voice", "call", "stage", "huddle"])
+    ]
+
+    // Active meeting/call title keywords for dedicated conferencing apps when running behind another frontmost app.
+    private nonisolated static let dedicatedMeetingTitleKeywords: [String] = [
+        "meeting",
+        "call",
+        "webinar",
+        "huddle",
+        "facetime"
     ]
 
     // Browser bundle IDs where web conferencing tabs may run
-    private let browserBundleIDs: Set<String> = [
+    private nonisolated static let browserBundleIDs: Set<String> = [
         "com.google.Chrome",
         "com.apple.Safari",
         "company.thebrowser.Browser", // Arc
@@ -51,7 +71,7 @@ final class MeetingDetectionService: ObservableObject {
     ]
 
     // Window title patterns for browser-based meetings
-    private let browserMeetingPatterns: [(keyword: String, label: String)] = [
+    private nonisolated static let browserMeetingPatterns: [(keyword: String, label: String)] = [
         ("meet -", "Google Meet"),
         ("google meet", "Google Meet"),
         ("zoom meeting", "Zoom Web"),
@@ -225,17 +245,17 @@ final class MeetingDetectionService: ObservableObject {
     private func detectActiveConferencingApp(ignoredIDs: Set<String>) -> DetectedMeetingContext? {
         let runningApps = NSWorkspace.shared.runningApplications
         var pidToBundle: [pid_t: String] = [:]
-        var runningConfApps: [(bundleID: String, name: String)] = []
+        var runningBundleIDs: Set<String> = []
 
         for app in runningApps {
             guard let bundleID = app.bundleIdentifier else { continue }
             pidToBundle[app.processIdentifier] = bundleID
-            if let displayName = conferencingBundleIDs[bundleID], !ignoredIDs.contains(bundleID) {
-                runningConfApps.append((bundleID, displayName))
-            }
+            runningBundleIDs.insert(bundleID)
         }
 
-        // First pass: check on-screen windows (prefer frontmost matching conferencing app or browser tab)
+        let frontmostBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        var visibleWindows: [MeetingWindowSnapshot] = []
+
         if let windowList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
             for win in windowList {
                 guard let pid = win[kCGWindowOwnerPID as String] as? pid_t,
@@ -244,45 +264,92 @@ final class MeetingDetectionService: ObservableObject {
                       layer == 0 else { continue }
 
                 let title = (win[kCGWindowName as String] as? String) ?? ""
+                visibleWindows.append(MeetingWindowSnapshot(bundleID: bundleID, title: title))
+            }
+        }
 
-                // Desktop conferencing app with visible window
-                if let displayName = conferencingBundleIDs[bundleID], !ignoredIDs.contains(bundleID) {
-                    // For Zoom, avoid prompting on idle main window unless a meeting title or active mic is present
+        return Self.matchConferencingApp(
+            visibleWindows: visibleWindows,
+            runningBundleIDs: runningBundleIDs,
+            frontmostBundleID: frontmostBundleID,
+            ignoredIDs: ignoredIDs
+        )
+    }
+
+    nonisolated static func matchConferencingApp(
+        visibleWindows: [MeetingWindowSnapshot],
+        runningBundleIDs: Set<String>,
+        frontmostBundleID: String?,
+        ignoredIDs: Set<String>,
+        now: Date = Date()
+    ) -> DetectedMeetingContext? {
+        // First pass: check on-screen windows in front-to-back order.
+        for win in visibleWindows {
+            let bundleID = win.bundleID
+            let title = win.title
+            let lowerTitle = title.lowercased()
+
+            // Always-open chat apps (LINE, Slack, Discord): require an explicit call/huddle window title.
+            if let rule = chatAppCallRules[bundleID], !ignoredIDs.contains(bundleID) {
+                if !lowerTitle.isEmpty, rule.titleKeywords.contains(where: { lowerTitle.contains($0) }) {
+                    return DetectedMeetingContext(
+                        appName: rule.displayName,
+                        identifier: bundleID,
+                        windowTitle: title,
+                        detectedAt: now
+                    )
+                }
+                continue
+            }
+
+            // Dedicated conferencing apps (Zoom, Teams, FaceTime, Webex):
+            // match if frontmost, call-only (FaceTime), or the window title indicates an active meeting/call.
+            if let displayName = dedicatedConferencingBundleIDs[bundleID], !ignoredIDs.contains(bundleID) {
+                let isFrontmost = (bundleID == frontmostBundleID)
+                let isCallOnlyApp = (bundleID == "com.apple.FaceTime")
+                let hasMeetingTitle = !lowerTitle.isEmpty
+                    && dedicatedMeetingTitleKeywords.contains(where: { lowerTitle.contains($0) })
+
+                if isFrontmost || isCallOnlyApp || hasMeetingTitle {
                     return DetectedMeetingContext(
                         appName: displayName,
                         identifier: bundleID,
                         windowTitle: title.isEmpty ? nil : title,
-                        detectedAt: Date()
+                        detectedAt: now
                     )
                 }
+                continue
+            }
 
-                // Browser tab matching known web conferencing titles
-                if browserBundleIDs.contains(bundleID), !title.isEmpty {
-                    let lower = title.lowercased()
-                    for pattern in browserMeetingPatterns {
-                        if lower.contains(pattern.keyword) {
-                            let webID = "web.\(pattern.label.lowercased().replacingOccurrences(of: " ", with: "_"))"
-                            if !ignoredIDs.contains(webID) {
-                                return DetectedMeetingContext(
-                                    appName: pattern.label,
-                                    identifier: webID,
-                                    windowTitle: title,
-                                    detectedAt: Date()
-                                )
-                            }
+            // Browser tab matching known web conferencing titles
+            if browserBundleIDs.contains(bundleID), !lowerTitle.isEmpty {
+                for pattern in browserMeetingPatterns {
+                    if lowerTitle.contains(pattern.keyword) {
+                        let webID = "web.\(pattern.label.lowercased().replacingOccurrences(of: " ", with: "_"))"
+                        if !ignoredIDs.contains(webID) {
+                            return DetectedMeetingContext(
+                                appName: pattern.label,
+                                identifier: webID,
+                                windowTitle: title,
+                                detectedAt: now
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Fallback: if a dedicated conferencing app is running and mic is active (e.g., minimized Zoom/Teams)
-        if let first = runningConfApps.first {
+        // Fallback: only match a dedicated conferencing app if it is currently frontmost and running
+        // (never fall back to background chat apps like LINE/Slack/Discord or idle background Zoom/Teams).
+        if let frontmost = frontmostBundleID,
+           runningBundleIDs.contains(frontmost),
+           !ignoredIDs.contains(frontmost),
+           let displayName = dedicatedConferencingBundleIDs[frontmost] {
             return DetectedMeetingContext(
-                appName: first.name,
-                identifier: first.bundleID,
+                appName: displayName,
+                identifier: frontmost,
                 windowTitle: nil,
-                detectedAt: Date()
+                detectedAt: now
             )
         }
 

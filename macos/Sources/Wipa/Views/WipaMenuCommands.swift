@@ -200,7 +200,7 @@ struct WipaMenuCommands: Commands {
 
             Button(L10n.t("คลังข้อมูล (คำศัพท์ / Snippets / Voiceprints)", "Library (Dictionary / Snippets / Voiceprints)")) {
                 FloatingMeetingBarController.shared.restoreMainWindow()
-                store.openSettings(tab: .library)
+                store.openLibrary()
             }
             .keyboardShortcut("4", modifiers: .command)
 
@@ -209,6 +209,16 @@ struct WipaMenuCommands: Commands {
                 store.selectedSection = .settings
             }
             .keyboardShortcut("5", modifiers: .command)
+
+            Divider()
+
+            Button(WipaWindowModeController.shared.isCompact
+                   ? L10n.t("ขยายหน้าต่างเต็มจอ (Full Workspace)", "Expand to Full Workspace")
+                   : L10n.t("ย่อเป็นโหมดข้างจอ (Companion Mode)", "Shrink to Companion Mode")) {
+                FloatingMeetingBarController.shared.restoreMainWindow()
+                WipaWindowModeController.shared.toggleCompactMode()
+            }
+            .keyboardShortcut("\\", modifiers: .command)
 
             Divider()
 
@@ -262,6 +272,11 @@ struct WipaMenuCommands: Commands {
                 store.showQuickGuideSheet = true
             }
             .keyboardShortcut("?", modifiers: .command)
+
+            Button(L10n.t("ตัวช่วยตั้งค่าเริ่มต้น (Setup Wizard)", "First-Run Setup Wizard")) {
+                FloatingMeetingBarController.shared.restoreMainWindow()
+                store.showOnboardingSheet = true
+            }
 
             Button(L10n.t("คู่มือฉบับเต็มออนไลน์ (ภาษาไทย)", "Full Online User Guide (English)")) {
                 let guideURL = L10n.isEnglish

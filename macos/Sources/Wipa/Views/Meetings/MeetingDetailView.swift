@@ -4,22 +4,22 @@ import AppKit
 extension MeetingsView {
     @ViewBuilder
     var rightDetailColumn: some View {
-        if coordinator.isMeetingRecordingActive && store.settings.meetingLiveMode != .postOnly && !showPastMeetingDuringLive {
-            liveMeetingFullPane
-        } else if let meeting = selectedMeeting {
+        if let meeting = selectedMeeting {
             VStack(spacing: 0) {
-                if coordinator.isMeetingRecordingActive && store.settings.meetingLiveMode != .postOnly {
+                if captureRunner.isMeetingRecordingActive {
                     HStack(spacing: 8) {
                         Circle()
                             .fill(WipaTheme.statusRecording)
                             .frame(width: 8, height: 8)
-                        Text(L10n.t("กำลังอัดและถอดเสียงสดอยู่ (\(liveASR.segments.count) ท่อน)", "Live recording & transcription active (\(liveASR.segments.count) turns)"))
+                        Text(L10n.t("กำลังอัดประชุมสดอยู่ในพื้นหลัง (\(liveASR.segments.count) ท่อน)", "Live recording active in background (\(liveASR.segments.count) turns)"))
                             .font(.caption.bold())
                         Spacer()
                         Button {
-                            showPastMeetingDuringLive = false
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                surfaceMode = .liveStudio
+                            }
                         } label: {
-                            Label(L10n.t("กลับไปดูหน้า Live เต็มจอ", "Back to Live View"), systemImage: "waveform")
+                            Label(L10n.t("กลับไปสตูดิโออัดสด", "Open Live Studio"), systemImage: "waveform")
                                 .font(.caption.bold())
                         }
                         .buttonStyle(.borderedProminent)
@@ -27,28 +27,54 @@ extension MeetingsView {
                         .controlSize(.small)
                     }
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 6)
                     .background(WipaTheme.aiSoft)
                     Divider()
                 }
                 meetingHeader(meeting)
                 Divider()
 
-                if isPlayingMeeting(meeting) && !meeting.slides.isEmpty && detailTab != .slides {
-                    syncedSlideMiniStrip(meeting)
-                    Divider()
-                }
-
-                Picker("", selection: $detailTab) {
-                    ForEach(MeetingDetailTab.allCases) { tab in
-                        Text(tab.title).tag(tab)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(MeetingDetailTab.allCases) { tab in
+                            let isSelected = detailTab == tab
+                            Button {
+                                withAnimation(.spring(response: 0.2, dampingFraction: 0.86)) {
+                                    detailTab = tab
+                                }
+                            } label: {
+                                Text(tab.title)
+                                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .foregroundStyle(isSelected ? .white : WipaTheme.textSecondary)
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        Group {
+                                            if isSelected {
+                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                    .fill(WipaTheme.prismGradient)
+                                            } else {
+                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                    .fill(WipaTheme.subtle)
+                                            }
+                                        }
+                                    )
+                                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 7)
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
 
                 Divider()
+
+                if isPlayingMeeting(meeting) && !meeting.slides.isEmpty && detailTab != .slides {
+                    syncedSlideMiniStrip(meeting)
+                }
 
                 if meeting.isProcessing {
                     let isActivelyRunning = coordinator.activeProcessingMeetingIDs.contains(meeting.id)
@@ -56,7 +82,7 @@ extension MeetingsView {
                         ?? L10n.t("กำลังถอดเสียง แยกผู้พูด สร้างสรุปและ Mind Map...", "Transcribing, diarizing speakers & summarizing...")
                     let engineName = AIService.shared.effectiveProvider(settings: store.settings).displayName
 
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         if isActivelyRunning {
                             ProgressView()
                                 .controlSize(.small)
@@ -109,7 +135,7 @@ extension MeetingsView {
                         }
                     }
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 7)
                     .background(
                         (isActivelyRunning ? WipaTheme.prismCobalt : WipaTheme.agentInk).opacity(0.08)
                     )
@@ -185,91 +211,97 @@ extension MeetingsView {
         let isActivelyPlaying = isActivelyPlayingMeeting(meeting)
         let hasMultiTrack = meetingHasMultipleTracks(meeting)
 
-        return HStack(spacing: 14) {
-            HStack(spacing: 6) {
-                if isThisLoaded {
+        return VStack(alignment: .leading, spacing: 8) {
+            // Row 1: Play controls + Full-width Meeting Title
+            HStack(spacing: 10) {
+                HStack(spacing: 5) {
+                    if isThisLoaded {
+                        Button {
+                            recorder.skipPlayback(by: -10, url: audioURL)
+                        } label: {
+                            Image(systemName: "gobackward.10")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(WipaTheme.textSecondary)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.t("ย้อนกลับ 10 วินาที", "Rewind 10 seconds"))
+                    }
+
                     Button {
-                        recorder.skipPlayback(by: -10, url: audioURL)
+                        if let audioURL {
+                            recorder.togglePlayback(url: audioURL)
+                        }
                     } label: {
-                        Image(systemName: "gobackward.10")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(WipaTheme.textSecondary)
-                            .frame(width: 26, height: 26)
-                            .contentShape(Rectangle())
+                        Image(systemName: isActivelyPlaying ? "pause.circle.fill" : "play.circle.fill")
+                            .font(.system(size: 26))
+                            .foregroundStyle(audioURL != nil ? WipaTheme.meetingsInk : Color.secondary.opacity(0.45))
                     }
                     .buttonStyle(.plain)
-                    .help(L10n.t("ย้อนกลับ 10 วินาที", "Rewind 10 seconds"))
+                    .disabled(audioURL == nil)
+                    .help(
+                        audioURL == nil
+                            ? L10n.t("ไม่ได้เก็บไฟล์เสียงสำหรับบันทึกนี้", "No audio file saved for this note")
+                            : (isActivelyPlaying ? L10n.t("พักการเล่นเสียง", "Pause audio") : L10n.t("เล่นเสียงต่อ", "Play audio"))
+                    )
+
+                    if isThisLoaded {
+                        Button {
+                            recorder.skipPlayback(by: 10, url: audioURL)
+                        } label: {
+                            Image(systemName: "goforward.10")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(WipaTheme.textSecondary)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.t("กรอไปข้างหน้า 10 วินาที", "Fast-forward 10 seconds"))
+
+                        Button {
+                            recorder.stopPlayback()
+                        } label: {
+                            Image(systemName: "stop.circle")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(WipaTheme.textTertiary)
+                                .frame(width: 22, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.t("หยุดและรีเซ็ตไปจุดเริ่มต้น", "Stop and reset to start"))
+                    }
                 }
+
+                Text(meeting.title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(WipaTheme.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
 
                 Button {
-                    if let audioURL {
-                        recorder.togglePlayback(url: audioURL)
-                    }
+                    meetingToRename = meeting
+                    meetingRenameDraft = meeting.title
                 } label: {
-                    Image(systemName: isActivelyPlaying ? "pause.circle.fill" : "play.circle.fill")
-                        .font(.system(size: 32))
-                        .foregroundStyle(audioURL != nil ? Color.pink : Color.secondary.opacity(0.45))
+                    Image(systemName: "pencil")
+                        .font(.system(size: 11))
+                        .foregroundStyle(WipaTheme.textTertiary)
                 }
                 .buttonStyle(.plain)
-                .disabled(audioURL == nil)
-                .help(
-                    audioURL == nil
-                        ? L10n.t("ไม่ได้เก็บไฟล์เสียงสำหรับบันทึกนี้", "No audio file saved for this note")
-                        : (isActivelyPlaying ? L10n.t("พักการเล่นเสียง", "Pause audio") : L10n.t("เล่นเสียงต่อ", "Play audio"))
-                )
+                .help(L10n.t("เปลี่ยนชื่อบันทึกการประชุม", "Rename meeting"))
 
-                if isThisLoaded {
-                    Button {
-                        recorder.skipPlayback(by: 10, url: audioURL)
-                    } label: {
-                        Image(systemName: "goforward.10")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(WipaTheme.textSecondary)
-                            .frame(width: 26, height: 26)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(L10n.t("กรอไปข้างหน้า 10 วินาที", "Fast-forward 10 seconds"))
-
-                    Button {
-                        recorder.stopPlayback()
-                    } label: {
-                        Image(systemName: "stop.circle")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(WipaTheme.textTertiary)
-                            .frame(width: 24, height: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(L10n.t("หยุดและรีเซ็ตไปจุดเริ่มต้น", "Stop and reset to start"))
-                }
+                Spacer(minLength: 4)
             }
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(meeting.title)
-                        .font(.system(size: 16.5, weight: .semibold))
-                        .foregroundStyle(WipaTheme.textPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Button {
-                        meetingToRename = meeting
-                        meetingRenameDraft = meeting.title
-                    } label: {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 11))
-                            .foregroundStyle(WipaTheme.textTertiary)
-                    }
-                    .buttonStyle(.plain)
-                    .help(L10n.t("เปลี่ยนชื่อบันทึกการประชุม", "Rename meeting"))
-                }
+            // Row 2: Metadata (left) + Export & Summarize actions (right)
+            HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Text(meeting.createdAt, format: .dateTime.day().month().year().hour().minute())
                     Text("• \(meeting.audioSource.shortName)")
                     if isThisLoaded && recorder.playbackDuration > 0 {
                         let pausedSuffix = isActivelyPlaying ? "" : L10n.t(" (พัก)", " (Paused)")
                         Text("• \(formatDuration(recorder.playbackCurrentTime)) / \(formatDuration(recorder.playbackDuration))\(pausedSuffix)")
-                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
                             .foregroundStyle(WipaTheme.meetingsInk)
                     } else if let tpl = meeting.summary?.templateUsed {
                         Text("• \(tpl.displayName)")
@@ -279,61 +311,18 @@ extension MeetingsView {
                         let costLabel = meetingUsage.totalCostUSD > 0
                             ? AIUsageTracker.shared.formatCurrency(meetingUsage.totalCostUSD)
                             : L10n.t("Local ฟรี", "Local Free")
-                        let tokSuffix = meetingUsage.totalTokens > 0
-                            ? " · \(AIUsageTracker.formatTokenCount(meetingUsage.totalTokens)) tok"
-                            : ""
-                        Text("• \(costLabel)\(tokSuffix)")
+                        Text("• \(costLabel)")
                             .foregroundStyle(meetingUsage.totalCostUSD > 0 ? WipaTheme.aiInk : WipaTheme.statusReady)
                     }
                 }
                 .font(.system(size: 11.5))
                 .foregroundStyle(WipaTheme.textSecondary)
                 .lineLimit(1)
+                .truncationMode(.tail)
 
-                HStack(spacing: 10) {
-                    if isThisLoaded && recorder.playbackDuration > 0 {
-                        Slider(
-                            value: Binding(
-                                get: { recorder.playbackProgress },
-                                set: { recorder.seekPlayback(toFraction: $0) }
-                            ),
-                            in: 0...1
-                        )
-                        .controlSize(.mini)
-                        .tint(WipaTheme.meetingsInk)
-                        .frame(maxWidth: 220)
-                    }
+                Spacer(minLength: 6)
 
-                    if hasMultiTrack {
-                        Picker("", selection: $selectedTrack) {
-                            Text(PlaybackTrackChoice.mix.title).tag(PlaybackTrackChoice.mix)
-                            if meeting.micAudioFileName != nil {
-                                Text(PlaybackTrackChoice.mic.title).tag(PlaybackTrackChoice.mic)
-                            }
-                            if meeting.systemAudioFileName != nil {
-                                Text(PlaybackTrackChoice.system.title).tag(PlaybackTrackChoice.system)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .controlSize(.mini)
-                        .frame(maxWidth: 165)
-                        .onChange(of: selectedTrack) { _, _ in
-                            guard isThisLoaded, let nextURL = activePlaybackURL(for: meeting) else { return }
-                            let currentPos = recorder.playbackCurrentTime
-                            let wasPaused = !isActivelyPlaying
-                            recorder.playAndSeek(url: nextURL, to: currentPos)
-                            if wasPaused {
-                                recorder.pausePlayback()
-                            }
-                        }
-                        .help(L10n.t("สลับฟัง Track เสียง (รวม / ไมค์ / เสียงในเครื่อง)", "Switch playback track (Mix / Mic / System)"))
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack(spacing: 8) {
+                HStack(spacing: 6) {
                 Menu {
                     Button {
                         let chatText = MeetingExportService.shared.formatForChat(meeting)
@@ -423,11 +412,57 @@ extension MeetingsView {
                 .controlSize(.small)
                 .fixedSize()
                 .help(L10n.t("ลบบันทึกการประชุมนี้", "Delete this meeting note"))
+                }
+                .fixedSize()
             }
-            .fixedSize()
+
+            // Row 3 (conditional): Playback Slider & Track Picker
+            if (isThisLoaded && recorder.playbackDuration > 0) || hasMultiTrack {
+                HStack(spacing: 10) {
+                    if isThisLoaded && recorder.playbackDuration > 0 {
+                        Slider(
+                            value: Binding(
+                                get: { recorder.playbackProgress },
+                                set: { recorder.seekPlayback(toFraction: $0) }
+                            ),
+                            in: 0...1
+                        )
+                        .controlSize(.mini)
+                        .tint(WipaTheme.meetingsInk)
+                        .frame(maxWidth: 260)
+                    }
+
+                    if hasMultiTrack {
+                        Picker("", selection: $selectedTrack) {
+                            Text(PlaybackTrackChoice.mix.title).tag(PlaybackTrackChoice.mix)
+                            if meeting.micAudioFileName != nil {
+                                Text(PlaybackTrackChoice.mic.title).tag(PlaybackTrackChoice.mic)
+                            }
+                            if meeting.systemAudioFileName != nil {
+                                Text(PlaybackTrackChoice.system.title).tag(PlaybackTrackChoice.system)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .controlSize(.mini)
+                        .frame(maxWidth: 165)
+                        .onChange(of: selectedTrack) { _, _ in
+                            guard isThisLoaded, let nextURL = activePlaybackURL(for: meeting) else { return }
+                            let currentPos = recorder.playbackCurrentTime
+                            let wasPaused = !isActivelyPlaying
+                            recorder.playAndSeek(url: nextURL, to: currentPos)
+                            if wasPaused {
+                                recorder.pausePlayback()
+                            }
+                        }
+                        .help(L10n.t("สลับฟัง Track เสียง (รวม / ไมค์ / เสียงในเครื่อง)", "Switch playback track (Mix / Mic / System)"))
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
     }
 
 }

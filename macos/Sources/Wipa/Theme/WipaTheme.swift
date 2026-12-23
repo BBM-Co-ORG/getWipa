@@ -187,6 +187,135 @@ enum WipaBrandAssets {
 
 // MARK: - macOS Liquid Glass Window Configurator
 
+// MARK: - Window Mode & Compact Environment
+
+private struct WipaIsCompactWindowKey: EnvironmentKey {
+    static let defaultValue: Bool = false
+}
+
+extension EnvironmentValues {
+    var wipaIsCompactWindow: Bool {
+        get { self[WipaIsCompactWindowKey.self] }
+        set { self[WipaIsCompactWindowKey.self] = newValue }
+    }
+}
+
+@MainActor
+final class WipaWindowModeController: ObservableObject {
+    static let shared = WipaWindowModeController()
+
+    static let compactThreshold: CGFloat = 640
+    static let companionSize = CGSize(width: 396, height: 540)
+    static let defaultFullSize = CGSize(width: 1040, height: 680)
+
+    weak var mainWindow: NSWindow?
+    var openMainWindowHandler: (() -> Void)?
+    @Published var isCompact: Bool = false
+    private var lastFullSize: CGSize = defaultFullSize
+
+    private init() {}
+
+    func register(window: NSWindow) {
+        guard !(window is NSPanel), window.styleMask.contains(.titled) else { return }
+        if mainWindow !== window {
+            mainWindow = window
+        }
+        window.isReleasedWhenClosed = false
+        syncCompactState(width: window.frame.width)
+    }
+
+    private func resolveMainWindow() -> NSWindow? {
+        if let mainWindow {
+            return mainWindow
+        }
+        let candidate = NSApp.windows.first { win in
+            !(win is NSPanel)
+                && win.styleMask.contains(.titled)
+                && (win.identifier?.rawValue == "main" || win.title.contains("Wipa"))
+        } ?? NSApp.windows.first { win in
+            !(win is NSPanel) && win.styleMask.contains(.titled)
+        }
+        if let candidate {
+            mainWindow = candidate
+        }
+        return candidate
+    }
+
+    func showMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = resolveMainWindow() {
+            if window.isMiniaturized {
+                window.deminiaturize(nil)
+            }
+            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+                var frame = window.frame
+                if frame.width < 360 || frame.height < 420 {
+                    frame.size = Self.defaultFullSize
+                }
+                if !visible.intersects(frame) {
+                    frame.origin = CGPoint(
+                        x: visible.midX - frame.width / 2,
+                        y: visible.midY - frame.height / 2
+                    )
+                }
+                window.setFrame(frame, display: true)
+            }
+            window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
+            syncCompactState(width: window.frame.width)
+            return
+        }
+        openMainWindowHandler?()
+    }
+
+    func syncCompactState(width: CGFloat) {
+        let compact = width < Self.compactThreshold
+        if isCompact != compact {
+            isCompact = compact
+        }
+        if !compact && width >= 720, let frame = mainWindow?.frame {
+            lastFullSize = frame.size
+        }
+    }
+
+    func toggleCompactMode() {
+        setCompactMode(!isCompact)
+    }
+
+    func setCompactMode(_ compact: Bool) {
+        guard let window = resolveMainWindow() else {
+            isCompact = compact
+            return
+        }
+        mainWindow = window
+        let current = window.frame
+        if !isCompact && current.width >= 720 {
+            lastFullSize = current.size
+        }
+
+        let targetSize: CGSize = compact
+            ? Self.companionSize
+            : CGSize(
+                width: max(lastFullSize.width, Self.defaultFullSize.width),
+                height: max(lastFullSize.height, Self.defaultFullSize.height)
+            )
+        // Anchor top-right when shrinking/expanding so the companion stays docked nicely at the side of the workspace
+        var newOrigin = CGPoint(
+            x: current.maxX - targetSize.width,
+            y: current.maxY - targetSize.height
+        )
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+            newOrigin.x = max(visible.minX + 8, min(newOrigin.x, visible.maxX - targetSize.width - 8))
+            newOrigin.y = max(visible.minY + 8, min(newOrigin.y, visible.maxY - targetSize.height - 8))
+        }
+
+        let targetFrame = NSRect(origin: newOrigin, size: targetSize)
+        window.setFrame(targetFrame, display: true, animate: true)
+        window.makeKeyAndOrderFront(nil)
+        isCompact = compact
+    }
+}
+
 struct LiquidGlassWindowAccessor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
@@ -198,11 +327,18 @@ struct LiquidGlassWindowAccessor: NSViewRepresentable {
             window.titleVisibility = .hidden
             window.styleMask.insert(.fullSizeContentView)
             window.isMovableByWindowBackground = true
+            WipaWindowModeController.shared.register(window: window)
         }
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            if let window = nsView.window {
+                WipaWindowModeController.shared.register(window: window)
+            }
+        }
+    }
 }
 
 struct LiquidGlassStageBackdrop: View {
@@ -318,7 +454,9 @@ struct WipaPillBadge: View {
             }
             Text(text)
                 .font(.system(size: 11, weight: .semibold))
+                .lineLimit(1)
         }
+        .fixedSize(horizontal: true, vertical: false)
         .foregroundStyle(ink)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)

@@ -5,10 +5,81 @@ import ScreenCaptureKit
 import CoreMedia
 import CoreGraphics
 
-private final class SystemAudioWriterOutput: NSObject, SCStreamOutput {
+struct SystemAudioStreamHealth: Equatable {
+    static let stallThresholdSeconds: TimeInterval = 15.0
+    static let maxStallRecoveryAttempts: Int = 2
+    static let maxErrorRecoveryAttempts: Int = 5
+
+    enum Action: Equatable {
+        case none
+        case recoverFromStall(attempt: Int)
+    }
+
+    var hasReceivedAnyBuffer: Bool = false
+    var stallRecoveryAttempts: Int = 0
+    var errorRecoveryAttempts: Int = 0
+    var isRecovering: Bool = false
+    var hasPermanentStreamError: Bool = false
+
+    /// True while system audio capture is actively reconnecting or has failed permanently,
+    /// so SilenceGuard does not misclassify a dead capture stream as meeting silence.
+    var shouldSuppressSilenceGuard: Bool {
+        isRecovering || hasPermanentStreamError
+    }
+
+    mutating func recordBufferReceived() {
+        hasReceivedAnyBuffer = true
+        stallRecoveryAttempts = 0
+        errorRecoveryAttempts = 0
+        isRecovering = false
+        hasPermanentStreamError = false
+    }
+
+    mutating func evaluateStall(secondsSinceLastActivity: TimeInterval?, isPaused: Bool) -> Action {
+        guard !isPaused, !isRecovering, !hasPermanentStreamError else { return .none }
+        guard hasReceivedAnyBuffer, let elapsed = secondsSinceLastActivity else { return .none }
+        guard elapsed >= Self.stallThresholdSeconds else { return .none }
+        guard stallRecoveryAttempts < Self.maxStallRecoveryAttempts else { return .none }
+
+        stallRecoveryAttempts += 1
+        isRecovering = true
+        return .recoverFromStall(attempt: stallRecoveryAttempts)
+    }
+
+    mutating func beginErrorRecovery() -> Int? {
+        guard !hasPermanentStreamError else { return nil }
+        guard errorRecoveryAttempts < Self.maxErrorRecoveryAttempts else {
+            isRecovering = false
+            hasPermanentStreamError = true
+            return nil
+        }
+        errorRecoveryAttempts += 1
+        isRecovering = true
+        return errorRecoveryAttempts
+    }
+
+    mutating func finishRecoveryAttempt(succeeded: Bool, wasErrorRecovery: Bool) {
+        isRecovering = false
+        if !succeeded && wasErrorRecovery && errorRecoveryAttempts >= Self.maxErrorRecoveryAttempts {
+            hasPermanentStreamError = true
+        }
+    }
+
+    mutating func reset() {
+        hasReceivedAnyBuffer = false
+        stallRecoveryAttempts = 0
+        errorRecoveryAttempts = 0
+        isRecovering = false
+        hasPermanentStreamError = false
+    }
+}
+
+private final class SystemAudioWriterOutput: NSObject, SCStreamOutput, SCStreamDelegate {
     private let assetWriter: AVAssetWriter
     private let audioInput: AVAssetWriterInput
     private var hasStartedSession = false
+    private var lastAppendedPTS: CMTime = .invalid
+    private var hasReportedWriterFailure = false
     private(set) var sampleCount = 0
     var isPaused = false {
         didSet {
@@ -21,6 +92,8 @@ private final class SystemAudioWriterOutput: NSObject, SCStreamOutput {
     }
     var onAudioLevel: ((Float) -> Void)?
     var onPCMMono16k: (([Float]) -> Void)?
+    var onStreamStoppedWithError: ((SCStream, Error) -> Void)?
+    var onWriterError: ((Error) -> Void)?
     private var lastLevelDispatchTime: CFAbsoluteTime = 0
     private var pcmBatch: [Float] = []
     private let pcmBatchTargetSamples = 2400 // ~150ms at 16kHz to avoid ~100+ MainActor hops/sec
@@ -30,6 +103,9 @@ private final class SystemAudioWriterOutput: NSObject, SCStreamOutput {
             try? FileManager.default.removeItem(at: outputURL)
         }
         self.assetWriter = try AVAssetWriter(outputURL: outputURL, fileType: .m4a)
+        // Flush fragmented MP4 headers periodically so recorded audio remains playable
+        // even if writing is interrupted (e.g. Disk Full or unexpected app termination).
+        self.assetWriter.movieFragmentInterval = CMTime(seconds: 10, preferredTimescale: 600)
         let settings: [String: Any] = [
             AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
             AVSampleRateKey: 48000,
@@ -65,18 +141,47 @@ private final class SystemAudioWriterOutput: NSObject, SCStreamOutput {
             }
         }
 
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         if !hasStartedSession {
-            guard assetWriter.startWriting() else { return }
-            let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+            guard assetWriter.startWriting() else {
+                if !hasReportedWriterFailure, let err = assetWriter.error {
+                    hasReportedWriterFailure = true
+                    onWriterError?(err)
+                }
+                return
+            }
             assetWriter.startSession(atSourceTime: pts)
             hasStartedSession = true
         }
 
         if audioInput.isReadyForMoreMediaData && assetWriter.status == .writing {
-            if audioInput.append(sampleBuffer) {
-                sampleCount += 1
+            if !lastAppendedPTS.isValid || CMTimeCompare(pts, lastAppendedPTS) > 0 {
+                if audioInput.append(sampleBuffer) {
+                    sampleCount += 1
+                    lastAppendedPTS = pts
+                } else if !hasReportedWriterFailure {
+                    hasReportedWriterFailure = true
+                    let err = assetWriter.error ?? NSError(
+                        domain: "Wipa.SystemAudioWriter",
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "AVAssetWriter failed to append system audio buffer (status=\(assetWriter.status.rawValue))"]
+                    )
+                    onWriterError?(err)
+                }
             }
+        } else if assetWriter.status == .failed && !hasReportedWriterFailure {
+            hasReportedWriterFailure = true
+            let err = assetWriter.error ?? NSError(
+                domain: "Wipa.SystemAudioWriter",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "AVAssetWriter entered failed state"]
+            )
+            onWriterError?(err)
         }
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        onStreamStoppedWithError?(stream, error)
     }
 
     private static func computeRMSLevel(from sampleBuffer: CMSampleBuffer) -> Float? {
@@ -186,15 +291,19 @@ private final class SystemAudioWriterOutput: NSObject, SCStreamOutput {
         }
     }
 
-    func finish() async -> Bool {
+    func finish() async -> (completed: Bool, sampleCount: Int) {
         if !pcmBatch.isEmpty {
             let batch = pcmBatch
             pcmBatch.removeAll(keepingCapacity: false)
             onPCMMono16k?(batch)
         }
         guard hasStartedSession, assetWriter.status == .writing else {
-            assetWriter.cancelWriting()
-            return false
+            // Only cancelWriting() (which deletes the output file) when no audio was written.
+            // If writer failed mid-recording after flushing fragments, keep the partial file intact.
+            if !hasStartedSession || sampleCount == 0 {
+                assetWriter.cancelWriting()
+            }
+            return (false, sampleCount)
         }
         audioInput.markAsFinished()
         await withCheckedContinuation { continuation in
@@ -202,7 +311,7 @@ private final class SystemAudioWriterOutput: NSObject, SCStreamOutput {
                 continuation.resume()
             }
         }
-        return assetWriter.status == .completed && sampleCount > 0
+        return (assetWriter.status == .completed && sampleCount > 0, sampleCount)
     }
 }
 
@@ -224,13 +333,24 @@ final class SystemMeetingCaptureService: ObservableObject {
     @Published var availableWindows: [CapturableWindowOption] = []
     @Published var selectedWindowID: UInt32? = nil
     @Published var selectedWindowLabel: String = ""
+    private var selectedWindowAppName: String = ""
+    private var selectedWindowBundleID: String = ""
     @Published var latestSlidePreview: MeetingSlideSnapshot? = nil
     @Published var isCapturingSlide: Bool = false
     @Published var liveOCRPendingSlideIDs: Set<UUID> = []
     @Published var liveOCRActiveSlideID: UUID? = nil
     @Published var lastCaptureError: String?
+    @Published var needsScreenCapturePermissionRecovery: Bool = false
+    @Published private(set) var isRecoveringSystemAudio: Bool = false
 
     var onSystemAudioPCM16k: (([Float]) -> Void)?
+    var onSystemAudioStreamInterrupted: ((String) -> Void)?
+
+    /// True while system audio capture is reconnecting or has permanently failed,
+    /// preventing SilenceGuard from misinterpreting a dropped stream as meeting silence.
+    var shouldSuppressSilenceGuard: Bool {
+        streamHealth.shouldSuppressSilenceGuard
+    }
 
     private var stream: SCStream?
     private var outputHandler: SystemAudioWriterOutput?
@@ -245,6 +365,9 @@ final class SystemMeetingCaptureService: ObservableObject {
     private var latestLevel: Float = 0.08
     private var latestRawLevel: Float = 0.0
     private var lastAudioBufferAt: Date? = nil
+    private var lastRecoveryCompletedAt: Date? = nil
+    private var streamHealth = SystemAudioStreamHealth()
+    private var streamRecoveryTask: Task<Void, Never>?
     private let audioQueue = DispatchQueue(label: "com.wipa.system-audio", qos: .userInitiated)
 
     private init() {}
@@ -271,39 +394,33 @@ final class SystemMeetingCaptureService: ObservableObject {
     func startSystemAudioCapture(to outputURL: URL) async throws {
         refreshPermissionStatus()
         guard isScreenCaptureAuthorized else {
+            needsScreenCapturePermissionRecovery = true
             requestScreenCapturePermission()
             throw NSError(
                 domain: "Wipa.ScreenCapture",
                 code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "ยังไม่ได้เปิดสิทธิ์ Screen & System Audio Recording กรุณาอนุญาตให้ Wipa ใน System Settings > Privacy & Security > Screen & System Audio Recording แล้วเปิดแอปใหม่"]
+                userInfo: [NSLocalizedDescriptionKey: L10n.t(
+                    "ยังไม่ได้เปิดสิทธิ์ Screen & System Audio Recording กรุณาอนุญาตให้ Wipa ใน System Settings > Privacy & Security > Screen & System Audio Recording แล้วเปิดแอปใหม่",
+                    "Screen & System Audio Recording permission is not granted. Enable Wipa in System Settings > Privacy & Security > Screen & System Audio Recording, then reopen Wipa."
+                )]
             )
         }
 
         await stopSystemAudioCaptureAndDiscard()
 
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first else {
-            throw NSError(domain: "Wipa.ScreenCapture", code: 2, userInfo: [NSLocalizedDescriptionKey: "ไม่พบหน้าจอหลักสำหรับดักเสียงระบบ"])
-        }
-
-        let filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
-        let config = SCStreamConfiguration()
-        config.capturesAudio = true
-        config.excludesCurrentProcessAudio = true
-        config.sampleRate = 48000
-        config.channelCount = 2
-        // Minimal video footprint since we only need the system audio stream here
-        config.width = 2
-        config.height = 2
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
-        config.showsCursor = false
-
         let writer = try SystemAudioWriterOutput(outputURL: outputURL)
         writer.onAudioLevel = { [weak self] level in
             Task { @MainActor in
-                self?.latestRawLevel = level
-                self?.latestLevel = max(0.06, level)
-                self?.lastAudioBufferAt = Date()
+                guard let self else { return }
+                let wasRecovering = self.streamHealth.isRecovering || self.streamHealth.stallRecoveryAttempts > 0 || self.streamHealth.errorRecoveryAttempts > 0
+                self.latestRawLevel = level
+                self.latestLevel = max(0.06, level)
+                self.lastAudioBufferAt = Date()
+                self.streamHealth.recordBufferReceived()
+                self.isRecoveringSystemAudio = false
+                if wasRecovering {
+                    WipaLogger.shared.info("SystemAudio", "Audio buffers resumed after SCStream recovery")
+                }
             }
         }
         writer.onPCMMono16k = { [weak self] samples in
@@ -311,9 +428,24 @@ final class SystemMeetingCaptureService: ObservableObject {
                 self?.onSystemAudioPCM16k?(samples)
             }
         }
-        let scStream = SCStream(filter: filter, configuration: config, delegate: nil)
-        try scStream.addStreamOutput(writer, type: .audio, sampleHandlerQueue: audioQueue)
-        try await scStream.startCapture()
+        writer.onStreamStoppedWithError = { [weak self] failedStream, error in
+            Task { @MainActor in
+                self?.handleStreamStoppedWithError(failedStream, error: error)
+            }
+        }
+        writer.onWriterError = { [weak self] error in
+            Task { @MainActor in
+                guard let self else { return }
+                let detail = error.localizedDescription
+                WipaLogger.shared.error("SystemAudio", "AVAssetWriter failed while recording system audio: \(detail)")
+                self.lastCaptureError = detail
+                let banner = Self.writerFailureBanner(for: error)
+                self.onSystemAudioStreamInterrupted?(banner)
+            }
+        }
+
+        let scStream = try await createAndStartSCStream(using: writer)
+        self.needsScreenCapturePermissionRecovery = false
 
         self.stream = scStream
         self.outputHandler = writer
@@ -328,6 +460,9 @@ final class SystemMeetingCaptureService: ObservableObject {
         self.latestLevel = 0.08
         self.latestRawLevel = 0.0
         self.lastAudioBufferAt = nil
+        self.lastRecoveryCompletedAt = nil
+        self.streamHealth.reset()
+        self.isRecoveringSystemAudio = false
         self.waveformSamples = Array(repeating: 0.08, count: 36)
         self.highlightTimestamps = []
         self.capturedSlides = []
@@ -339,6 +474,162 @@ final class SystemMeetingCaptureService: ObservableObject {
         )
 
         startMeterTimer()
+    }
+
+    nonisolated static func isScreenCaptureUserDeclinedError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == SCStreamErrorDomain && nsError.code == SCStreamError.userDeclined.rawValue {
+            return true
+        }
+        return nsError.code == -3801
+    }
+
+    nonisolated static func isDiskFullError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == AVFoundationErrorDomain && nsError.code == AVError.Code.diskFull.rawValue {
+            return true
+        }
+        if nsError.code == -11807 || nsError.code == Int(ENOSPC) {
+            return true
+        }
+        let desc = nsError.localizedDescription.lowercased()
+        return desc.contains("disk full") || desc.contains("no space left")
+    }
+
+    nonisolated static func writerFailureBanner(for error: Error) -> String {
+        if isDiskFullError(error) {
+            return L10n.t(
+                "พื้นที่ดิสก์เหลือน้อยจน macOS หยุดเขียนไฟล์เสียงระบบกลางทาง (Disk Full) — ระบบยังเก็บสไลด์และคำถอดเสียงสดต่อให้ และจะพยายามเก็บไฟล์เสียงช่วงก่อนหน้าไว้ให้ตอนกดหยุด",
+                "macOS stopped writing system audio due to low disk space (Disk Full) — slides and live transcript are still being captured, and Wipa will preserve any previously flushed audio when you stop."
+            )
+        }
+        let detail = error.localizedDescription
+        return L10n.t(
+            "เกิดข้อผิดพลาดระหว่างเขียนไฟล์เสียงระบบ (\(detail)) — สไลด์และคำถอดเสียงสดยังทำงานต่อได้",
+            "System audio writer encountered an error (\(detail)) — slides and live transcript will still be preserved."
+        )
+    }
+
+    nonisolated static func screenCaptureDeclinedMessage() -> String {
+        L10n.t(
+            "macOS ปฏิเสธสิทธิ์ Screen & System Audio Recording (-3801) — มักเกิดจากสิทธิ์ค้างหลังอัปเดต/rebuild แอป กรุณาเปิด System Settings > Privacy & Security > Screen & System Audio Recording ลบ Wipa ออก (-) แล้วเพิ่มใหม่ จากนั้นปิด-เปิด Wipa ใหม่อีกครั้ง",
+            "macOS declined Screen & System Audio Recording permission (-3801) — this often happens when permissions become stale after rebuilding or updating the app. Open System Settings > Privacy & Security > Screen & System Audio Recording, remove Wipa (-), re-add it, and reopen Wipa."
+        )
+    }
+
+    private func createAndStartSCStream(using writer: SystemAudioWriterOutput) async throws -> SCStream {
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let display = content.displays.first else {
+                throw NSError(domain: "Wipa.ScreenCapture", code: 2, userInfo: [NSLocalizedDescriptionKey: L10n.t("ไม่พบหน้าจอหลักสำหรับดักเสียงระบบ", "No primary display found for system audio capture.")])
+            }
+
+            let filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
+            let config = SCStreamConfiguration()
+            config.capturesAudio = true
+            config.excludesCurrentProcessAudio = true
+            config.sampleRate = 48000
+            config.channelCount = 2
+            // Minimal video footprint since we only need the system audio stream here
+            config.width = 2
+            config.height = 2
+            config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+            config.showsCursor = false
+
+            let scStream = SCStream(filter: filter, configuration: config, delegate: writer)
+            try scStream.addStreamOutput(writer, type: .audio, sampleHandlerQueue: audioQueue)
+            try await scStream.startCapture()
+            return scStream
+        } catch {
+            if Self.isScreenCaptureUserDeclinedError(error) {
+                isScreenCaptureAuthorized = false
+                needsScreenCapturePermissionRecovery = true
+                let msg = Self.screenCaptureDeclinedMessage()
+                lastCaptureError = msg
+                WipaLogger.shared.error("SystemAudio", "ScreenCaptureKit rejected permission (-3801): \(error.localizedDescription)")
+                throw NSError(domain: "Wipa.ScreenCapture", code: -3801, userInfo: [NSLocalizedDescriptionKey: msg])
+            }
+            throw error
+        }
+    }
+
+    private func handleStreamStoppedWithError(_ failedStream: SCStream, error: Error) {
+        guard isCapturingSystemAudio, stream === failedStream else { return }
+        WipaLogger.shared.warning("SystemAudio", "SCStream stopped unexpectedly: \(error.localizedDescription)")
+        if Self.isScreenCaptureUserDeclinedError(error) {
+            isScreenCaptureAuthorized = false
+            needsScreenCapturePermissionRecovery = true
+            isRecoveringSystemAudio = false
+            let msg = Self.screenCaptureDeclinedMessage()
+            lastCaptureError = msg
+            onSystemAudioStreamInterrupted?(msg)
+            return
+        }
+        guard let attempt = streamHealth.beginErrorRecovery() else {
+            isRecoveringSystemAudio = false
+            reportPermanentStreamFailure(error: error)
+            return
+        }
+        isRecoveringSystemAudio = true
+        scheduleStreamRecovery(reason: "stream-error: \(error.localizedDescription)", attempt: attempt, wasErrorRecovery: true)
+    }
+
+    private func scheduleStreamRecovery(reason: String, attempt: Int, wasErrorRecovery: Bool) {
+        streamRecoveryTask?.cancel()
+        streamRecoveryTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let backoffSeconds: Double = wasErrorRecovery ? min(8.0, pow(2.0, Double(max(0, attempt - 1)))) : 0.5
+            WipaLogger.shared.warning(
+                "SystemAudio",
+                "Attempting SCStream recovery (reason=\(reason), attempt=\(attempt), backoff=\(String(format: "%.1f", backoffSeconds))s)"
+            )
+            try? await Task.sleep(nanoseconds: UInt64(backoffSeconds * 1_000_000_000))
+            guard !Task.isCancelled, self.isCapturingSystemAudio, let writer = self.outputHandler else { return }
+
+            if let oldStream = self.stream {
+                self.stream = nil
+                try? await oldStream.stopCapture()
+            }
+            guard !Task.isCancelled, self.isCapturingSystemAudio else { return }
+
+            do {
+                let newStream = try await self.createAndStartSCStream(using: writer)
+                guard !Task.isCancelled, self.isCapturingSystemAudio else {
+                    try? await newStream.stopCapture()
+                    return
+                }
+                self.stream = newStream
+                self.lastRecoveryCompletedAt = Date()
+                self.streamHealth.finishRecoveryAttempt(succeeded: true, wasErrorRecovery: wasErrorRecovery)
+                self.isRecoveringSystemAudio = self.streamHealth.isRecovering
+                WipaLogger.shared.info("SystemAudio", "SCStream restarted successfully (attempt=\(attempt))")
+            } catch {
+                guard !Task.isCancelled, self.isCapturingSystemAudio else { return }
+                WipaLogger.shared.warning("SystemAudio", "SCStream recovery attempt \(attempt) failed: \(error.localizedDescription)")
+                self.lastRecoveryCompletedAt = Date()
+                self.streamHealth.finishRecoveryAttempt(succeeded: false, wasErrorRecovery: wasErrorRecovery)
+                self.isRecoveringSystemAudio = self.streamHealth.isRecovering
+                if wasErrorRecovery {
+                    if let nextAttempt = self.streamHealth.beginErrorRecovery() {
+                        self.isRecoveringSystemAudio = true
+                        self.scheduleStreamRecovery(reason: "retry-after-error", attempt: nextAttempt, wasErrorRecovery: true)
+                    } else {
+                        self.reportPermanentStreamFailure(error: error)
+                    }
+                }
+            }
+        }
+    }
+
+    private func reportPermanentStreamFailure(error: Error) {
+        let detail = error.localizedDescription
+        lastCaptureError = detail
+        WipaLogger.shared.error("SystemAudio", "SCStream recovery exhausted — system audio capture interrupted: \(detail)")
+        let banner = L10n.t(
+            "ระบบดักเสียงหยุดทำงานกะทันหันและต่อใหม่ไม่สำเร็จ (\(detail)) — กรุณาตรวจสอบสิทธิ์หรือเริ่มอัดใหม่",
+            "System audio capture was interrupted and could not reconnect (\(detail)) — please check audio/permissions or restart recording."
+        )
+        onSystemAudioStreamInterrupted?(banner)
     }
 
     /// Wall-clock accurate elapsed recording duration (immune to App Nap / timer throttling).
@@ -387,31 +678,73 @@ final class SystemMeetingCaptureService: ObservableObject {
                 if updated.count >= 36 { updated.removeFirst() }
                 updated.append(effectiveVisual)
                 self.waveformSamples = updated
+
+                let lastActivity = [self.lastAudioBufferAt, self.lastRecoveryCompletedAt].compactMap { $0 }.max()
+                let stallAction = self.streamHealth.evaluateStall(
+                    secondsSinceLastActivity: lastActivity.map { Date().timeIntervalSince($0) },
+                    isPaused: self.isPaused
+                )
+                if case .recoverFromStall(let attempt) = stallAction {
+                    self.isRecoveringSystemAudio = true
+                    self.scheduleStreamRecovery(reason: "audio-buffer-stall", attempt: attempt, wasErrorRecovery: false)
+                }
             }
         }
     }
 
     func stopSystemAudioCapture() async -> (url: URL, duration: TimeInterval, highlights: [TimeInterval])? {
-        guard let scStream = stream, let writer = outputHandler, let url = currentSystemAudioURL else {
+        streamRecoveryTask?.cancel()
+        streamRecoveryTask = nil
+        guard let writer = outputHandler, let url = currentSystemAudioURL else {
+            if let scStream = stream {
+                try? await scStream.stopCapture()
+            }
             resetState()
             return nil
         }
 
         let duration = currentElapsedTime()
         let highlights = highlightTimestamps
-        try? await scStream.stopCapture()
-        let wroteAudio = await writer.finish()
+        if let scStream = stream {
+            try? await scStream.stopCapture()
+        }
+        let finishResult = await writer.finish()
         resetState()
 
-        if wroteAudio && FileManager.default.fileExists(atPath: url.path) {
+        let fileExists = FileManager.default.fileExists(atPath: url.path)
+        if finishResult.completed && fileExists {
             return (url, duration, highlights)
-        } else {
-            try? FileManager.default.removeItem(at: url)
-            return nil
         }
+
+        // If writer failed mid-recording (e.g. Disk Full), fragmented MP4 data flushed before
+        // the failure may still be readable. Preserve and return it instead of deleting user audio!
+        if fileExists && finishResult.sampleCount > 0 {
+            let salvagedDuration = VoiceIsolationService.shared.audioDuration(of: url)
+            if salvagedDuration > 0 {
+                WipaLogger.shared.warning(
+                    "SystemAudio",
+                    "Preserved partial fragmented system audio (\(String(format: "%.1f", salvagedDuration))s, samples=\(finishResult.sampleCount)) after writer interruption"
+                )
+                return (url, salvagedDuration, highlights)
+            }
+            // Even if duration could not be read, never silently delete a non-empty recording file.
+            let fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
+            if fileSize >= 4096 {
+                WipaLogger.shared.warning(
+                    "SystemAudio",
+                    "Kept unfinalized system audio file on disk (\(fileSize) bytes, samples=\(finishResult.sampleCount)) for manual inspection instead of deleting"
+                )
+                return nil
+            }
+        }
+
+        try? FileManager.default.removeItem(at: url)
+        return nil
     }
 
     func stopSystemAudioCaptureAndDiscard() async {
+        streamRecoveryTask?.cancel()
+        streamRecoveryTask = nil
         if let scStream = stream {
             try? await scStream.stopCapture()
         }
@@ -422,6 +755,8 @@ final class SystemMeetingCaptureService: ObservableObject {
     }
 
     private func resetState() {
+        streamRecoveryTask?.cancel()
+        streamRecoveryTask = nil
         meterTimer?.invalidate()
         meterTimer = nil
         if let token = activityToken {
@@ -435,11 +770,14 @@ final class SystemMeetingCaptureService: ObservableObject {
         currentSystemAudioURL = nil
         isCapturingSystemAudio = false
         isPaused = false
+        isRecoveringSystemAudio = false
         audioLevel = 0.08
         rawAudioLevel = 0.0
         latestLevel = 0.08
         latestRawLevel = 0.0
         lastAudioBufferAt = nil
+        lastRecoveryCompletedAt = nil
+        streamHealth.reset()
     }
 
     // MARK: - Slide / Screen Snapshot Capture
@@ -512,9 +850,22 @@ final class SystemMeetingCaptureService: ObservableObject {
             if let selectedID {
                 if let match = options.first(where: { $0.id == selectedID }) {
                     selectedWindowLabel = match.displayLabel
+                    selectedWindowAppName = match.appName
+                    selectedWindowBundleID = match.bundleIdentifier
+                } else if let sameApp = options.first(where: { opt in
+                    (!selectedWindowBundleID.isEmpty && opt.bundleIdentifier == selectedWindowBundleID)
+                        || (!selectedWindowAppName.isEmpty && opt.appName == selectedWindowAppName)
+                }) {
+                    selectedWindowID = sameApp.id
+                    selectedWindowLabel = sameApp.displayLabel
+                    selectedWindowAppName = sameApp.appName
+                    selectedWindowBundleID = sameApp.bundleIdentifier
+                    WipaLogger.shared.info("Slide", "Re-bound selected window to \(sameApp.displayLabel) (id=\(sameApp.id))")
                 } else {
                     selectedWindowID = nil
                     selectedWindowLabel = ""
+                    selectedWindowAppName = ""
+                    selectedWindowBundleID = ""
                 }
             }
         } catch {
@@ -525,6 +876,8 @@ final class SystemMeetingCaptureService: ObservableObject {
     func selectWindow(_ option: CapturableWindowOption?) {
         selectedWindowID = option?.id
         selectedWindowLabel = option?.displayLabel ?? ""
+        selectedWindowAppName = option?.appName ?? ""
+        selectedWindowBundleID = option?.bundleIdentifier ?? ""
     }
 
     func selectWindow(id: UInt32, appName: String, title: String, processID: pid_t = 0, bundleIdentifier: String = "", width: Int = 0, height: Int = 0) {
@@ -558,6 +911,30 @@ final class SystemMeetingCaptureService: ObservableObject {
     func dismissSlidePreview() {
         slidePreviewDismissTask?.cancel()
         latestSlidePreview = nil
+    }
+
+    func toggleSlideStar(_ slideID: UUID) {
+        guard let idx = capturedSlides.firstIndex(where: { $0.id == slideID }) else { return }
+        let next = !capturedSlides[idx].isStarred
+        setSlideStarred(slideID, isStarred: next, syncHighlight: true)
+    }
+
+    func setSlideStarred(_ slideID: UUID, isStarred: Bool, syncHighlight: Bool = true) {
+        guard let idx = capturedSlides.firstIndex(where: { $0.id == slideID }) else { return }
+        capturedSlides[idx].isStarred = isStarred
+        if latestSlidePreview?.id == slideID {
+            latestSlidePreview = capturedSlides[idx]
+        }
+        guard syncHighlight else { return }
+        let ts = capturedSlides[idx].timestamp
+        if isStarred {
+            if !highlightTimestamps.contains(where: { abs($0 - ts) < 0.5 }) {
+                highlightTimestamps.append(ts)
+                highlightTimestamps.sort()
+            }
+        } else {
+            highlightTimestamps.removeAll { abs($0 - ts) < 0.5 }
+        }
     }
 
     func removeCapturedSlide(_ slide: MeetingSlideSnapshot, store: WipaStore) {
@@ -852,6 +1229,25 @@ final class SystemMeetingCaptureService: ObservableObject {
             let matchedWindow: SCWindow? = {
                 if let targetID, let exact = content.windows.first(where: { $0.windowID == targetID }) {
                     return exact
+                }
+                // If the selected app recreated its window (e.g. Zoom screen-share or Keynote/PowerPoint slideshow),
+                // seamlessly re-bind to the largest on-screen window of the same app.
+                if !selectedWindowBundleID.isEmpty || !selectedWindowAppName.isEmpty {
+                    let sameAppCandidates = content.windows.filter { win in
+                        guard let app = win.owningApplication, app.processID != ownPID else { return false }
+                        guard win.isOnScreen, win.frame.width >= 300, win.frame.height >= 200 else { return false }
+                        let bundleMatches = !selectedWindowBundleID.isEmpty && app.bundleIdentifier == selectedWindowBundleID
+                        let nameMatches = !selectedWindowAppName.isEmpty && app.applicationName == selectedWindowAppName
+                        return bundleMatches || nameMatches
+                    }
+                    if let best = sameAppCandidates.max(by: { ($0.frame.width * $0.frame.height) < ($1.frame.width * $1.frame.height) }) {
+                        selectedWindowID = best.windowID
+                        let appName = best.owningApplication?.applicationName ?? selectedWindowAppName
+                        let title = (best.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        selectedWindowLabel = title.isEmpty ? appName : "\(appName) — \(title)"
+                        WipaLogger.shared.info("Slide", "Auto-rebound missing window to same app: \(selectedWindowLabel) (id=\(best.windowID))")
+                        return best
+                    }
                 }
                 guard allowFallbackToFrontmostWindow else { return nil }
                 return content.windows.first(where: { win in

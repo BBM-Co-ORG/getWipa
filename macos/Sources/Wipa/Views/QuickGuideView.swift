@@ -33,15 +33,15 @@ struct QuickGuideView: View {
                     Text(L10n.t("คู่มือการใช้งาน & คีย์ลัด Wipa • วิภา", "Wipa Quick Guide & Shortcuts"))
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(WipaTheme.textPrimary)
-                    Text(L10n.t("วิธีใช้งานครบทั้ง 3 โหมด พร้อมคีย์ลัดจริงตามการตั้งค่าปัจจุบันของคุณ", "Complete guide across all 3 workflows with your live shortcuts"))
+                    Text(L10n.t("วิธีใช้งานครบทั้ง 4 โหมด (พิมพ์เสียง, ประชุม, ผู้ช่วย, Wipa Toolbox) พร้อมคีย์ลัดจริงตามการตั้งค่าปัจจุบันของคุณ", "Complete guide across all 4 workflows (Dictate, Meetings, Assistant, Wipa Toolbox) with your live shortcuts"))
                         .font(.caption)
                         .foregroundStyle(WipaTheme.textSecondary)
                 }
                 Spacer()
                 Button {
                     let guideURL = L10n.isEnglish
-                        ? "https://github.com/BBM-Co-ORG/wipa-public/blob/main/docs/USER_GUIDE.md"
-                        : "https://github.com/BBM-Co-ORG/wipa-public/blob/main/docs/USER_GUIDE.th.md"
+                        ? "https://github.com/BBM-Co-ORG/getWipa/blob/main/docs/USER_GUIDE_MACOS.md"
+                        : "https://github.com/BBM-Co-ORG/getWipa/blob/main/docs/USER_GUIDE_MACOS.th.md"
                     if let url = URL(string: guideURL) {
                         NSWorkspace.shared.open(url)
                     }
@@ -122,7 +122,7 @@ struct QuickGuideView: View {
             }
 
             guideCard(title: L10n.t("คีย์ลัดภายในแอป Wipa", "In-App Shortcuts"), icon: "keyboard") {
-                shortcutRow(keys: "⌘1 – ⌘5", desc: L10n.t("สลับหน้า: พิมพ์เสียง / บันทึกประชุม / ผู้ช่วยวิภา / คำศัพท์ / ตั้งค่า", "Switch sections: Dictate / Meetings / Assistant / Dictionary / Settings"))
+                shortcutRow(keys: "⌘1 – ⌘5", desc: L10n.t("สลับหน้า: พิมพ์เสียง / บันทึกประชุม / ผู้ช่วยวิภา / คลังข้อมูล (คำศัพท์, Snippets, Voiceprints) / ตั้งค่า", "Switch sections: Dictate / Meetings / Assistant / Library (Vocabulary, Snippets, Voiceprints) / Settings"))
                 shortcutRow(keys: "⌘,", desc: L10n.t("เปิดหน้าตั้งค่า (Settings)", "Open Settings"))
                 shortcutRow(keys: "⌘⇧R", desc: L10n.t("เริ่มอัดเสียงประชุม (ไมค์ + เสียงในเครื่อง)", "Start meeting recording (Mic + System Audio)"))
                 shortcutRow(keys: "⌘⇧H", desc: L10n.t("ปักหมุดไฮไลต์ช่วงเวลาสำคัญระหว่างอัดประชุม", "Add highlight bookmark while recording"))
@@ -147,7 +147,7 @@ struct QuickGuideView: View {
             guideCard(title: L10n.t("3. สั่งแก้ข้อความที่คลุม (Voice Edit) & Voice Auto-Submit", "3. Voice Edit Selection & Voice Auto-Submit"), icon: "wand.and.stars") {
                 bullet(L10n.t("คลุมข้อความเดิมในแอปไหนก็ได้ แล้วกดพูดคำสั่ง เช่น \"แปลเป็นอังกฤษแบบสุภาพ\" หรือ \"สรุปเป็น 3 ข้อ\" -> ระบบจะวางทับข้อความเดิมทันที", "Highlight existing text in any app and speak an edit command (e.g. \"make more concise\" or \"translate to Thai\") to replace it in place."))
                 bullet(L10n.t("พูดปิดท้ายว่า \"ส่งเลย\" หรือ \"send it\" ในแชท AI เพื่อวางข้อความและกด Enter ส่งให้อัตโนมัติ", "End your sentence with \"send it\" or \"ส่งเลย\" in interactive chats to paste and press Enter automatically."))
-                bullet(L10n.t("เพิ่มคำเฉพาะและ Voice Snippets (รองรับ {{date}}, {{time}}, {{weekday}}) ได้ในหน้า คำศัพท์ & ข้อความ เพื่อขยายข้อความยาวใน <0.05 วิ", "Add custom terms and multi-line Voice Snippets ({{date}}, {{time}}, {{weekday}}) in Dictionary for instant <0.05s expansion."))
+                bullet(L10n.t("เพิ่มคำเฉพาะและ Voice Snippets (รองรับ {{date}}, {{time}}, {{weekday}}) ได้ในหน้า คลังข้อมูล (⌘4) เพื่อขยายข้อความยาวใน <0.05 วิ", "Add custom terms and multi-line Voice Snippets ({{date}}, {{time}}, {{weekday}}) in Library (⌘4) for instant <0.05s expansion."))
             }
         }
     }

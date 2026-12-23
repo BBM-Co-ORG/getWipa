@@ -4,9 +4,11 @@ Keep changes modular, cross-platform aligned, and verified with tests before fin
 
 ## Canonical Docs (Read Before Architectural Changes)
 - **Architecture, Wrapper Boundaries & 3-Phase Core/Wasm Roadmap:** `docs/ARCHITECTURE.md`
+- **Modular Redesign & Cross-Platform Refactor Blueprint:** `docs/MODULAR_REDESIGN.md`
 - **Shared Cross-Platform Contracts (Schemas, Prompts, Pricing):** `shared/README.md`
 - **Platform Feature Matrix:** `docs/PLATFORM_MATRIX.md`
 - **UI / Design System (Quiet Luminance & Liquid Glass):** `docs/BRAND_GUIDE.md`
+- **Change Hygiene & Vibe-Coding Guardrails:** `.agents/rules/change-hygiene.md`
 - **Release & Publish Workflow:** `.agents/rules/publish-workflow.md`
 
 ## Hard Rules (Enforced by Tests & Reviews)

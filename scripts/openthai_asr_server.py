@@ -236,6 +236,10 @@ def _decode_whisper_samples(recognizer, samples: np.ndarray) -> str:
         if len(chunk) < 160:
             continue
         stream = recognizer.create_stream()
+        # Thai UTF-8 BPE takes ~2-3 tokens per character (~15-30 tokens/sec); sherpa-onnx defaults to 6,
+        # which truncates Thai speech mid-word unless raised.
+        if hasattr(stream, "set_option"):
+            stream.set_option("max_tokens_per_second", os.environ.get("WIPA_WHISPER_MAX_TOKENS_PER_SEC", "40"))
         stream.accept_waveform(16000, chunk)
         recognizer.decode_stream(stream)
         piece = stream.result.text.strip()

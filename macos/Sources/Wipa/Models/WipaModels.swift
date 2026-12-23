@@ -772,6 +772,7 @@ struct AppSettings: Codable, Equatable {
     var openThaiASRBaseURL: String = "http://127.0.0.1:18081"
     var openThaiASRLatency: OpenThaiLatencyProfile = .balanced560
     var autoStartLocalASR: Bool = true
+    var autoStartLocalOllama: Bool = true
     var enableSpeakerDiarization: Bool = true
     var diarizationExpectedSpeakers: Int = 0 // 0 = auto-detect
     var enableVoiceprintMatching: Bool = true
@@ -846,7 +847,7 @@ struct AppSettings: Codable, Equatable {
         case appLanguage, appearance, glassFinish, dictationHotkey, agentHotkey, slideCaptureHotkey, holdToTalkKey, enableDoubleTapHandsFree
         case slideCaptureMode, autoCaptureSlidesEnabled, autoSlideIntervalSeconds, autoSlideSensitivity, autoMinimizeOnMeetingRecord
         case meetingLiveMode, slideOCRTiming, postMeetingASRReuse, showLiveCaptionOnMiniBar
-        case provider, asrEngine, openThaiASRBaseURL, openThaiASRLatency, autoStartLocalASR
+        case provider, asrEngine, openThaiASRBaseURL, openThaiASRLatency, autoStartLocalASR, autoStartLocalOllama
         case enableSpeakerDiarization, diarizationExpectedSpeakers, enableVoiceprintMatching, voiceprintMatchThreshold, voiceIsolationForMeetings, saveMeetingAudio
         case openThaiLLMBaseURL, openThaiLLMModel, openThaiLLMAPIKey
         case slideOCREngine, openThaiOCRBaseURL, openThaiOCRModel, openThaiOCRAPIKey
@@ -889,6 +890,7 @@ struct AppSettings: Codable, Equatable {
         openThaiASRBaseURL = try c.decodeIfPresent(String.self, forKey: .openThaiASRBaseURL) ?? "http://127.0.0.1:18081"
         openThaiASRLatency = try c.decodeIfPresent(OpenThaiLatencyProfile.self, forKey: .openThaiASRLatency) ?? .balanced560
         autoStartLocalASR = try c.decodeIfPresent(Bool.self, forKey: .autoStartLocalASR) ?? true
+        autoStartLocalOllama = try c.decodeIfPresent(Bool.self, forKey: .autoStartLocalOllama) ?? true
         enableSpeakerDiarization = try c.decodeIfPresent(Bool.self, forKey: .enableSpeakerDiarization) ?? true
         diarizationExpectedSpeakers = try c.decodeIfPresent(Int.self, forKey: .diarizationExpectedSpeakers) ?? 0
         enableVoiceprintMatching = try c.decodeIfPresent(Bool.self, forKey: .enableVoiceprintMatching) ?? true
@@ -1137,10 +1139,11 @@ struct MeetingSlideSnapshot: Identifiable, Codable, Equatable {
     var ocrText: String = ""
     var ocrEngineUsed: String = ""
     var isAutoCaptured: Bool = false
+    var isStarred: Bool = false
     var perceptualHash: UInt64? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, timestamp, imageFileName, caption, ocrText, ocrEngineUsed, isAutoCaptured, perceptualHash
+        case id, timestamp, imageFileName, caption, ocrText, ocrEngineUsed, isAutoCaptured, isStarred, perceptualHash
     }
 
     init(
@@ -1151,6 +1154,7 @@ struct MeetingSlideSnapshot: Identifiable, Codable, Equatable {
         ocrText: String = "",
         ocrEngineUsed: String = "",
         isAutoCaptured: Bool = false,
+        isStarred: Bool = false,
         perceptualHash: UInt64? = nil
     ) {
         self.id = id
@@ -1160,6 +1164,7 @@ struct MeetingSlideSnapshot: Identifiable, Codable, Equatable {
         self.ocrText = ocrText
         self.ocrEngineUsed = ocrEngineUsed
         self.isAutoCaptured = isAutoCaptured
+        self.isStarred = isStarred
         self.perceptualHash = perceptualHash
     }
 
@@ -1172,6 +1177,7 @@ struct MeetingSlideSnapshot: Identifiable, Codable, Equatable {
         ocrText = try c.decodeIfPresent(String.self, forKey: .ocrText) ?? ""
         ocrEngineUsed = try c.decodeIfPresent(String.self, forKey: .ocrEngineUsed) ?? ""
         isAutoCaptured = try c.decodeIfPresent(Bool.self, forKey: .isAutoCaptured) ?? false
+        isStarred = try c.decodeIfPresent(Bool.self, forKey: .isStarred) ?? false
         perceptualHash = try c.decodeIfPresent(UInt64.self, forKey: .perceptualHash)
     }
 }
@@ -1638,6 +1644,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 enum SettingsTab: String, CaseIterable, Identifiable {
     case general = "general"
     case aiModels = "ai_models"
+    case meetings = "meetings"
     case library = "library"
     case permissionsHotkeys = "permissions_hotkeys"
     case integrations = "integrations"
@@ -1649,6 +1656,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general: return L10n.t("ทั่วไป", "General")
         case .aiModels: return L10n.t("AI & โมเดล", "AI & Models")
+        case .meetings: return L10n.t("การประชุม", "Meetings")
         case .library: return L10n.t("คลังข้อมูล", "Library")
         case .permissionsHotkeys: return L10n.t("สิทธิ์ & คีย์ลัด", "Permissions & Hotkeys")
         case .integrations: return L10n.t("เชื่อมต่อ", "Integrations")
@@ -1660,6 +1668,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "slider.horizontal.3"
         case .aiModels: return "sparkles"
+        case .meetings: return "waveform.badge.mic"
         case .library: return "books.vertical.fill"
         case .permissionsHotkeys: return "lock.shield.fill"
         case .integrations: return "link"

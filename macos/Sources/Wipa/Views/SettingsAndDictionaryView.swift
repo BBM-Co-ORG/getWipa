@@ -6,6 +6,7 @@ struct SettingsView: View {
     @ObservedObject var speech = SpeechService.shared
     @ObservedObject var hotkeys = HotkeyAndPasteService.shared
     @ObservedObject var openThai = OpenThaiStreamingService.shared
+    @ObservedObject var localOllama = LocalOllamaService.shared
     @ObservedObject var localCLI = LocalCLIService.shared
     @ObservedObject var systemCapture = SystemMeetingCaptureService.shared
     @ObservedObject var slideOCR = SlideOCRService.shared
@@ -43,6 +44,7 @@ struct SettingsView: View {
     @State var isFetchingOCRModels: Bool = false
     @State var editingConnectionProvider: AIProvider = .agyCLI
     @State var showAdvancedRouting: Bool = false
+    @State var showProviderCredentials: Bool = false
     @State var isPresetStaged: Bool = false
     @State var showPresetPicker: Bool = false
     @State var pendingDeleteASRModel: LocalASRModelKind? = nil
@@ -51,7 +53,7 @@ struct SettingsView: View {
         [
             draft.provider.rawValue,
             editingConnectionProvider.rawValue,
-            draft.openThaiLLMBaseURL, draft.openThaiLLMModel, draft.openThaiLLMAPIKey,
+            draft.openThaiLLMBaseURL, draft.openThaiLLMModel, draft.openThaiLLMAPIKey, "\(draft.autoStartLocalOllama)",
             draft.claudeCLIPath, draft.claudeCLIModel,
             draft.codexCLIPath, draft.codexCLIModel,
             draft.agyCLIPath, draft.agyCLIModel,
@@ -93,6 +95,7 @@ struct SettingsView: View {
         return draft.openThaiLLMBaseURL != s.openThaiLLMBaseURL
             || draft.openThaiLLMModel != s.openThaiLLMModel
             || draft.openThaiLLMAPIKey != s.openThaiLLMAPIKey
+            || draft.autoStartLocalOllama != s.autoStartLocalOllama
             || draft.claudeCLIPath != s.claudeCLIPath
             || draft.claudeCLIModel != s.claudeCLIModel
             || draft.codexCLIPath != s.codexCLIPath
@@ -214,11 +217,14 @@ struct SettingsView: View {
                     .controlSize(.small)
                 }
 
-                // 5-Tab Horizontal Bar
-                HStack(spacing: 6) {
-                    ForEach(SettingsTab.allCases) { tab in
-                        settingsTabButton(tab)
+                // 6-Tab Horizontal Bar (scrollable so labels never truncate on narrower widths)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(SettingsTab.allCases) { tab in
+                            settingsTabButton(tab)
+                        }
                     }
+                    .padding(.vertical, 1)
                 }
             }
             .padding(.horizontal, 24)
@@ -235,6 +241,8 @@ struct SettingsView: View {
                         generalTabContent
                     case .aiModels:
                         aiModelsTabContent
+                    case .meetings:
+                        meetingsSettingsTabContent
                     case .library:
                         LibraryView()
                     case .permissionsHotkeys:
@@ -284,6 +292,9 @@ struct SettingsView: View {
         .onAppear {
             draft = store.settings
             editingConnectionProvider = store.settings.provider.isRealLLM ? store.settings.provider : .agyCLI
+            if store.settings.provider.isRealLLM && AIService.shared.configurationIssue(settings: store.settings) != nil {
+                showProviderCredentials = true
+            }
             localCLI.refreshInstalledCLIs(settings: store.settings)
             WipaReadinessService.shared.refreshAllChecks()
             if !store.settings.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && fetchedGeminiModels.isEmpty {
@@ -305,11 +316,11 @@ struct SettingsView: View {
                 store.selectedSettingsTab = tab
             }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Image(systemName: tab.icon)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .semibold))
                 Text(tab.title)
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
                     .lineLimit(1)
                 if hasBadge {
                     Circle()
@@ -317,9 +328,10 @@ struct SettingsView: View {
                         .frame(width: 6, height: 6)
                 }
             }
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(isSelected ? .white : WipaTheme.textSecondary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
             .background(
                 Group {
                     if isSelected {

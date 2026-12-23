@@ -1,13 +1,10 @@
 import SwiftUI
 
 extension MeetingsView {
-    // MARK: - Left Column (Recorder + List)
+    // MARK: - Left Column (Pure Meeting History List — Phase 2.2)
 
     var leftListColumn: some View {
         VStack(spacing: 0) {
-            recorderPanel
-            Divider()
-
             HStack {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(WipaTheme.textTertiary)
@@ -18,7 +15,7 @@ extension MeetingsView {
             .background(WipaTheme.subtle)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.vertical, 10)
 
             Divider()
 
@@ -75,29 +72,31 @@ extension MeetingsView {
                 .font(.system(size: 11))
                 .foregroundStyle(WipaTheme.textSecondary)
 
-                HStack(spacing: 5) {
-                    if meeting.audioSource == .micAndSystem {
-                        WipaPillBadge(text: L10n.t("ไมค์+ในเครื่อง", "Mic+System"), ink: WipaTheme.dictationInk, tint: WipaTheme.dictationSoft)
-                    } else if meeting.audioSource == .systemOnly {
-                        WipaPillBadge(text: L10n.t("เสียงในเครื่อง", "System Audio"), ink: WipaTheme.aiInk, tint: WipaTheme.aiSoft)
-                    }
-                    if !meeting.slides.isEmpty {
-                        WipaPillBadge(text: L10n.t("\(meeting.slides.count) สไลด์", "\(meeting.slides.count) slides"), ink: WipaTheme.meetingsInk, tint: WipaTheme.meetingsSoft)
-                    }
-                    if let count = meeting.summary?.actionItems.count, count > 0 {
-                        WipaPillBadge(text: L10n.t("\(count) งาน", "\(count) actions"), ink: WipaTheme.agentInk, tint: WipaTheme.agentSoft)
-                    } else if !meeting.isProcessing && meeting.summary == nil {
-                        WipaPillBadge(text: L10n.t("ยังไม่ได้สรุป", "Not Summarized"), ink: WipaTheme.agentInk, tint: WipaTheme.agentSoft)
-                    }
-                    let noteUsage = AIUsageTracker.shared.summary(forMeetingID: meeting.id)
-                    if noteUsage.totalCalls > 0 {
-                        let isPaid = noteUsage.totalCostUSD > 0
-                        WipaPillBadge(
-                            text: isPaid ? AIUsageTracker.shared.formatCurrency(noteUsage.totalCostUSD) : L10n.t("Local ฟรี", "Local Free"),
-                            icon: isPaid ? "dollarsign.circle" : "leaf.fill",
-                            ink: isPaid ? WipaTheme.aiInk : WipaTheme.statusReady,
-                            tint: isPaid ? WipaTheme.aiSoft : WipaTheme.statusReadySoft
-                        )
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        if meeting.audioSource == .micAndSystem {
+                            WipaPillBadge(text: L10n.t("ไมค์+เครื่อง", "Mic+Sys"), ink: WipaTheme.dictationInk, tint: WipaTheme.dictationSoft)
+                        } else if meeting.audioSource == .systemOnly {
+                            WipaPillBadge(text: L10n.t("เสียงเครื่อง", "System"), ink: WipaTheme.aiInk, tint: WipaTheme.aiSoft)
+                        }
+                        if !meeting.slides.isEmpty {
+                            WipaPillBadge(text: L10n.t("\(meeting.slides.count) สไลด์", "\(meeting.slides.count) slides"), ink: WipaTheme.meetingsInk, tint: WipaTheme.meetingsSoft)
+                        }
+                        if let count = meeting.summary?.actionItems.count, count > 0 {
+                            WipaPillBadge(text: L10n.t("\(count) งาน", "\(count) actions"), ink: WipaTheme.agentInk, tint: WipaTheme.agentSoft)
+                        } else if !meeting.isProcessing && meeting.summary == nil {
+                            WipaPillBadge(text: L10n.t("ยังไม่สรุป", "Unsummarized"), ink: WipaTheme.agentInk, tint: WipaTheme.agentSoft)
+                        }
+                        let noteUsage = AIUsageTracker.shared.summary(forMeetingID: meeting.id)
+                        if noteUsage.totalCalls > 0 {
+                            let isPaid = noteUsage.totalCostUSD > 0
+                            WipaPillBadge(
+                                text: isPaid ? AIUsageTracker.shared.formatCurrency(noteUsage.totalCostUSD) : L10n.t("Local ฟรี", "Local Free"),
+                                icon: isPaid ? "dollarsign.circle" : "leaf.fill",
+                                ink: isPaid ? WipaTheme.aiInk : WipaTheme.statusReady,
+                                tint: isPaid ? WipaTheme.aiSoft : WipaTheme.statusReadySoft
+                            )
+                        }
                     }
                 }
             }

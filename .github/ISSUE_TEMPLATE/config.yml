@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Wipa Architecture & Guardrails
+    url: https://github.com/BBM-Co-ORG/wipa/blob/main/docs/ARCHITECTURE.md
+    about: Canonical architecture, wrapper boundaries, and cross-platform core guide.
+  - name: Modular Redesign & Refactor Blueprint
+    url: https://github.com/BBM-Co-ORG/wipa/blob/main/docs/MODULAR_REDESIGN.md
+    about: Phased plan for Feature Isolation, Command vs. History separation, and Hardware Ports.

@@ -72,6 +72,7 @@ struct MenuBarContentView: View {
             }
         )
         .onAppear {
+            WipaWindowModeController.shared.openMainWindowHandler = { openWindow(id: "main") }
             WipaReadinessService.shared.refreshAllChecks()
             Task { await toolbox.refreshMicrophoneMuteState() }
         }
@@ -551,7 +552,7 @@ struct MenuBarContentView: View {
                                 readiness: WipaReadinessService.shared.readiness(for: tool),
                                 isPinned: store.isToolPinned(tool),
                                 showPinOverlay: false,
-                                shortcutHint: nil,
+                                shortcutHint: shortcutHint(for: tool),
                                 onTap: { launchTool(tool) },
                                 onTogglePin: { store.toggleToolPin(tool) }
                             )
@@ -912,8 +913,9 @@ struct MenuBarContentView: View {
         switch tool {
         case .quickDictate: return store.settings.dictationHotkey.symbolLabel
         case .voiceAssistant: return store.settings.agentHotkey.symbolLabel
+        case .recordMeeting: return "⌘⇧R"
         case .captureSlideArea, .captureSlideFull, .captureSlideWindow:
-            return coordinator.isMeetingRecordingActive ? store.settings.slideCaptureHotkey.symbolLabel : nil
+            return store.settings.slideCaptureHotkey.symbolLabel
         default: return nil
         }
     }
@@ -1043,13 +1045,28 @@ private struct ToolboxGridTile: View {
                         }
                     }
 
-                    Text(tool.title)
-                        .font(.system(size: 10.5, weight: isActive ? .semibold : .medium))
-                        .foregroundStyle(isAvailable ? WipaTheme.textPrimary : WipaTheme.textTertiary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(height: 27, alignment: .top)
+                    VStack(spacing: 2) {
+                        Text(tool.title)
+                            .font(.system(size: 10.5, weight: isActive ? .semibold : .medium))
+                            .foregroundStyle(isAvailable ? WipaTheme.textPrimary : WipaTheme.textTertiary)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(height: 27, alignment: .top)
+
+                        if let hint = shortcutHint {
+                            Text(hint)
+                                .font(.system(size: 9, weight: .medium, design: .monospaced))
+                                .foregroundStyle(WipaTheme.textTertiary)
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1)
+                                .background(WipaTheme.subtle.opacity(0.9))
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .lineLimit(1)
+                        } else {
+                            Color.clear.frame(height: 13)
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)

@@ -1,0 +1,69 @@
+name: "🧱 Refactor Task (ปรับโครงสร้าง / แยกโมดูล)"
+description: "งานปรับโครงสร้างโค้ดตาม docs/MODULAR_REDESIGN.md โดยไม่ปนกับฟีเจอร์ใหม่ / Behavior-preserving refactor task"
+title: "[Refactor]: "
+labels: ["type:refactor"]
+body:
+  - type: dropdown
+    id: phase
+    attributes:
+      label: "Redesign Phase / เฟสในแผน Modular Redesign"
+      options:
+        - "Phase 0 — Resource Arbiter, Hardware Ports & Feature Stores (Pure Refactor)"
+        - "Phase 1 — Split WipaCoordinator into Feature Runners (Pure Refactor)"
+        - "Phase 2 — UI Separation (Command vs. History & Pop-out)"
+        - "Phase 3 — Cross-Platform Core Alignment (shared/core Rust/Wasm)"
+        - "Other Architecture Refactor"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Area / โมดูลเป้าหมาย"
+      options:
+        - "Shared Platform / AudioSessionArbiter / Ports"
+        - "Dictation"
+        - "Meetings"
+        - "Assistant"
+        - "Shared Core (Rust / Wasm)"
+        - "Guardrails / CI"
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: "Scope & Objective / ขอบเขตและเป้าหมายของชิ้นงานนี้"
+      description: "ระบุให้แคบพอที่จบได้ใน 1 PR เล็กๆ (Strangler Fig Pattern)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: non_goals
+    attributes:
+      label: "Non-Goals / สิ่งที่จะยังไม่ทำใน Issue นี้"
+      placeholder: |
+        - ไม่เปลี่ยนหน้าตา UI เดิม (สำหรับ Phase 0–1)
+        - ไม่แทรกฟีเจอร์ใหม่หรือแก้บั๊กที่ไม่เกี่ยวข้อง
+    validations:
+      required: false
+
+  - type: textarea
+    id: hardware_impact
+    attributes:
+      label: "Hardware / Cross-Platform Impact (ถ้ามี)"
+      placeholder: "ระบุว่ากระทบ Microphone / System Audio / Screen Capture / Port สำหรับ Windows & Web อย่างไร"
+    validations:
+      required: false
+
+  - type: textarea
+    id: verification
+    attributes:
+      label: "Acceptance Criteria & Verification / เงื่อนไขเสร็จสิ้น"
+      value: |
+        - [ ] Behavior เดิมทำงานได้เหมือนเดิม 100%
+        - [ ] มี Unit Tests ครอบคลุมโครงสร้าง/สัญญาใหม่
+        - [ ] `python3 scripts/check-architecture.py` ผ่าน
+        - [ ] `cd macos && swift test` ผ่าน
+    validations:
+      required: true

@@ -26,55 +26,79 @@ extension SettingsView {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
-            settingsCard(title: L10n.t("ภาพรวมความพร้อมระบบ", "System Readiness Overview"), icon: "checkmark.shield.fill") {
-                let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
-                LazyVGrid(columns: columns, spacing: 10) {
-                    readinessTile(
-                        title: L10n.t("1. ถอดเสียง (ASR)", "1. Speech (ASR)"),
-                        value: activeASRSummary,
-                        isOK: isDraftASRReady,
-                        note: isDraftASRReady
-                            ? L10n.t("พร้อมใช้งาน • คลิกเพื่อปรับแต่ง", "Ready • click to configure")
-                            : L10n.t("ยังไม่พร้อม • คลิกเพื่อตรวจสอบ", "Needs setup • click to check")
-                    ) {
-                        store.openSettings(tab: .aiModels, aiSubTab: .asr)
-                    }
+            settingsCard(title: L10n.t("สถานะความพร้อมระบบ & ตัวช่วยตั้งค่า", "System Readiness & Setup"), icon: "checkmark.shield.fill") {
+                let aiReadyCount = [isDraftASRReady, isDraftLLMReady, isDraftOCRReady].filter { $0 }.count
+                let aiAllOK = aiReadyCount == 3
+                let permsOK = recorder.microphoneAuthorized && systemCapture.isScreenCaptureAuthorized
 
-                    readinessTile(
-                        title: L10n.t("2. เกลาคำ & คิด (LLM)", "2. AI (LLM)"),
-                        value: activeLLMSummary,
-                        isOK: isDraftLLMReady,
-                        note: isDraftLLMReady
-                            ? L10n.t("พร้อมใช้งาน • คลิกเพื่อปรับแต่ง", "Ready • click to configure")
-                            : (draft.provider == .openThai
-                               ? L10n.t("Ollama ปิดอยู่หรือยังไม่พร้อม", "Ollama offline or unreachable")
-                               : L10n.t("ตั้งค่ายังไม่ครบ", "Needs setup"))
-                    ) {
-                        store.openSettings(tab: .aiModels, aiSubTab: .llm)
+                HStack(spacing: 12) {
+                    Button {
+                        store.openSettings(tab: .aiModels)
+                    } label: {
+                        HStack(spacing: 7) {
+                            Circle()
+                                .fill(aiAllOK ? WipaTheme.statusReady : WipaTheme.agentIcon)
+                                .frame(width: 7, height: 7)
+                            Text(L10n.t("AI & โมเดล", "AI & Models"))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(WipaTheme.textPrimary)
+                            Text(aiAllOK ? L10n.t("พร้อม \(aiReadyCount)/3", "\(aiReadyCount)/3 Ready") : L10n.t("ตั้งค่าเพิ่ม (\(aiReadyCount)/3)", "\(aiReadyCount)/3 Ready"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(WipaTheme.textSecondary)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(WipaTheme.textTertiary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(WipaTheme.subtle)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(WipaTheme.borderHairline, lineWidth: 0.8)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
+                    .buttonStyle(.plain)
 
-                    readinessTile(
-                        title: L10n.t("3. อ่านสไลด์ (OCR)", "3. Slide OCR"),
-                        value: activeOCRSummary,
-                        isOK: isDraftOCRReady,
-                        note: isDraftOCRReady
-                            ? L10n.t("พร้อมอ่านไทย–อังกฤษ", "Thai & English ready")
-                            : L10n.t("OCR ยังไม่พร้อม", "Needs setup")
-                    ) {
-                        store.openSettings(tab: .aiModels, aiSubTab: .ocr)
-                    }
-
-                    let permsOK = recorder.microphoneAuthorized && systemCapture.isScreenCaptureAuthorized
-                    readinessTile(
-                        title: L10n.t("สิทธิ์ระบบ macOS", "macOS Permissions"),
-                        value: permsOK ? L10n.t("ครบถ้วน", "All Ready") : L10n.t("ต้องเปิดเพิ่ม", "Action Needed"),
-                        isOK: permsOK,
-                        note: hotkeys.isAccessibilityTrusted
-                            ? L10n.t("Mic / Screen / Auto-Paste พร้อม", "Mic / Screen / Auto-Paste ready")
-                            : L10n.t("เปิด Accessibility เพิ่มเพื่อ Auto-Paste", "Enable Accessibility for Auto-Paste")
-                    ) {
+                    Button {
                         store.openSettings(tab: .permissionsHotkeys)
+                    } label: {
+                        HStack(spacing: 7) {
+                            Circle()
+                                .fill(permsOK ? WipaTheme.statusReady : WipaTheme.agentIcon)
+                                .frame(width: 7, height: 7)
+                            Text(L10n.t("สิทธิ์ระบบ macOS", "macOS Permissions"))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(WipaTheme.textPrimary)
+                            Text(permsOK ? L10n.t("ครบถ้วน", "All Ready") : L10n.t("ต้องเปิดเพิ่ม", "Action Needed"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(WipaTheme.textSecondary)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(WipaTheme.textTertiary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(WipaTheme.subtle)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(WipaTheme.borderHairline, lineWidth: 0.8)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
+                    .buttonStyle(.plain)
+
+                    Spacer(minLength: 8)
+
+                    Button {
+                        store.showOnboardingSheet = true
+                    } label: {
+                        Label(L10n.t("ตัวช่วยตั้งค่าเริ่มต้น", "Setup Wizard"), systemImage: "wand.and.stars")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(L10n.t("เปิดหน้าต่างแนะนำการตั้งค่าสิทธิ์และโหมดการทำงานเริ่มต้นอีกครั้ง", "Re-open the First-Run Setup Wizard"))
                 }
             }
 
@@ -152,42 +176,5 @@ extension SettingsView {
                 }
             }
         }
-    }
-
-    private func readinessTile(title: String, value: String, isOK: Bool, note: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(isOK ? WipaTheme.statusReady : WipaTheme.agentIcon)
-                        .frame(width: 7, height: 7)
-                    Text(title)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(WipaTheme.textSecondary)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(WipaTheme.textTertiary)
-                }
-                Text(value)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(WipaTheme.textPrimary)
-                    .lineLimit(1)
-                Text(note)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(WipaTheme.textSecondary)
-                    .lineLimit(1)
-            }
-            .padding(11)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(WipaTheme.subtle)
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(WipaTheme.borderHairline, lineWidth: 0.8)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
-        .buttonStyle(.plain)
     }
 }

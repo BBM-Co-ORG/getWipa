@@ -16,6 +16,7 @@ final class WipaAppDelegate: NSObject, NSApplicationDelegate {
         WipaReadinessService.shared.refreshAllChecks()
         Task {
             await OpenThaiStreamingService.shared.autoStartLocalSidecarIfNeeded(settings: WipaStore.shared.settings)
+            await LocalOllamaService.shared.autoStartIfNeeded(settings: WipaStore.shared.settings)
         }
         FloatingHUDController.shared.startObserving()
         FloatingMeetingBarController.shared.startObserving()
@@ -48,7 +49,8 @@ final class WipaAppDelegate: NSObject, NSApplicationDelegate {
         if FloatingMeetingBarController.shared.restoreHiddenMainWindowIfNeeded() {
             return false
         }
-        return true
+        WipaWindowModeController.shared.showMainWindow()
+        return false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -56,6 +58,7 @@ final class WipaAppDelegate: NSObject, NSApplicationDelegate {
         MeetingDetectionService.shared.stopMonitoring()
         HotkeyAndPasteService.shared.unregisterHotkeys()
         OpenThaiStreamingService.shared.stopLocalSidecar()
+        LocalOllamaService.shared.stopOllama(forceExternal: false)
         WipaToolboxService.shared.cleanupOnTerminate()
         WipaMCPServerService.shared.stop()
     }
@@ -69,10 +72,64 @@ struct WipaApp: App {
         Window("Wipa • วิภา", id: "main") {
             MainWindowView()
         }
-        .defaultSize(width: 1120, height: 740)
+        .defaultSize(width: 1040, height: 680)
         .commands {
             WipaMenuCommands()
         }
+
+        Window("Wipa Live Meeting Studio", id: "meeting-studio") {
+            ZStack {
+                LiquidGlassStageBackdrop(finish: SettingsStore.shared.settings.glassFinish)
+                MeetingsView(initialSurface: .liveStudio, isPopoutWindow: true)
+            }
+            .frame(minWidth: 340, minHeight: 380)
+        }
+        .defaultSize(width: 390, height: 480)
+
+        Window("Wipa Meeting Library", id: "meeting-library") {
+            ZStack {
+                LiquidGlassStageBackdrop(finish: SettingsStore.shared.settings.glassFinish)
+                MeetingsView(initialSurface: .library, isPopoutWindow: true)
+            }
+            .frame(minWidth: 780, minHeight: 540)
+        }
+        .defaultSize(width: 920, height: 640)
+
+        Window("Wipa Quick Assistant", id: "assistant-command") {
+            ZStack {
+                LiquidGlassStageBackdrop(finish: SettingsStore.shared.settings.glassFinish)
+                AgentWorkspaceView(initialSurface: .command, isPopoutWindow: true)
+            }
+            .frame(minWidth: 340, minHeight: 300)
+        }
+        .defaultSize(width: 420, height: 380)
+
+        Window("Wipa Assistant Logs & Tasks", id: "assistant-archive") {
+            ZStack {
+                LiquidGlassStageBackdrop(finish: SettingsStore.shared.settings.glassFinish)
+                AgentWorkspaceView(initialSurface: .archive, isPopoutWindow: true)
+            }
+            .frame(minWidth: 740, minHeight: 500)
+        }
+        .defaultSize(width: 880, height: 600)
+
+        Window("Wipa Quick Dictate", id: "dictation-command") {
+            ZStack {
+                LiquidGlassStageBackdrop(finish: SettingsStore.shared.settings.glassFinish)
+                DictationView(initialSurface: .command, isPopoutWindow: true)
+            }
+            .frame(minWidth: 340, minHeight: 320)
+        }
+        .defaultSize(width: 400, height: 390)
+
+        Window("Wipa Dictation History", id: "dictation-history") {
+            ZStack {
+                LiquidGlassStageBackdrop(finish: SettingsStore.shared.settings.glassFinish)
+                DictationView(initialSurface: .history, isPopoutWindow: true)
+            }
+            .frame(minWidth: 640, minHeight: 480)
+        }
+        .defaultSize(width: 780, height: 600)
 
         MenuBarExtra {
             MenuBarContentView()

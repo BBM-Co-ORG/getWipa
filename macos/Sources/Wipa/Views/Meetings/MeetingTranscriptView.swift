@@ -42,12 +42,6 @@ extension MeetingsView {
         }()
         let activeSegmentID = activeSegment?.id
 
-        let activeSlide: MeetingSlideSnapshot? = {
-            guard isThisPlaying, !meeting.slides.isEmpty else { return nil }
-            let t = recorder.playbackCurrentTime + 0.25
-            return meeting.slides.last(where: { $0.timestamp <= t }) ?? meeting.slides.first
-        }()
-
         var uniqueSpeakers: [String] = []
         var seenSpeakers = Set<String>()
         var voiceprintMatchedSpeakers = Set<String>()
@@ -63,59 +57,9 @@ extension MeetingsView {
         }
 
         return VStack(spacing: 0) {
-            if let slide = activeSlide {
-                let slideImgURL = store.slideURL(for: slide.imageFileName)
-                HStack(spacing: 12) {
-                    if let nsImg = TranscriptSlideThumbCache.image(for: slideImgURL) {
-                        Image(nsImage: nsImg)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 112, height: 64)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(WipaTheme.borderHairline, lineWidth: 1)
-                            )
-                            .onTapGesture { NSWorkspace.shared.open(slideImgURL) }
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            WipaPillBadge(
-                                text: L10n.t("ภาพประกอบ • \(formatDuration(slide.timestamp))", "Slide • \(formatDuration(slide.timestamp))"),
-                                icon: "photo.fill",
-                                ink: WipaTheme.aiInk,
-                                tint: WipaTheme.aiSoft
-                            )
-                            if !slide.caption.isEmpty {
-                                Text(slide.caption)
-                                    .font(.caption)
-                                    .foregroundStyle(WipaTheme.textSecondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                        if !slide.ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text(slide.ocrText.trimmingCharacters(in: .whitespacesAndNewlines))
-                                .font(.caption2)
-                                .foregroundStyle(WipaTheme.textTertiary)
-                                .lineLimit(2)
-                        }
-                    }
-                    Spacer()
-                    Button(L10n.t("ดูสไลด์ทั้งหมด", "All Slides")) {
-                        detailTab = .slides
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 10)
-                .background(WipaTheme.elevated)
-                Divider()
-            }
-
             ScrollViewReader { scrollProxy in
                 if let playingSeg = activeSegment {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         HStack(spacing: 5) {
                             Image(systemName: "speaker.wave.2.fill")
                                 .font(.system(size: 10, weight: .semibold))
@@ -153,17 +97,19 @@ extension MeetingsView {
                         .buttonStyle(.bordered)
                         .controlSize(.mini)
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 5)
                     .background(WipaTheme.meetingsSoft.opacity(0.65))
                     Divider()
                 }
 
-                HStack(spacing: 8) {
-                    Text(L10n.t("คำถอดเสียง (\(meeting.transcript.count) ช่วง)", "Transcript (\(meeting.transcript.count) segments)"))
-                        .font(.headline)
-
-                    Spacer()
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Text(L10n.t("คำถอดเสียง (\(meeting.transcript.count))", "Transcript (\(meeting.transcript.count))"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(WipaTheme.textPrimary)
+                            .lineLimit(1)
+                            .fixedSize()
 
                     if !meeting.transcript.isEmpty {
                         Button {
@@ -285,9 +231,10 @@ extension MeetingsView {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .fixedSize()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 7)
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 10)
                 .background(WipaTheme.canvas)
                 Divider()
 
@@ -297,51 +244,62 @@ extension MeetingsView {
                 }
 
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                    LazyVStack(alignment: .leading, spacing: 8) {
 
-                        // Quick speaker diarization status & toggle bar
+                        // Quick speaker diarization status & Manage Voiceprints bar
                         HStack(spacing: 8) {
                             Toggle(isOn: $store.settings.enableSpeakerDiarization) {
                                 HStack(spacing: 4) {
                                     Image(systemName: "person.2.wave.2")
                                         .font(.system(size: 11))
                                         .foregroundStyle(store.settings.enableSpeakerDiarization ? WipaTheme.meetingsInk : WipaTheme.textTertiary)
-                                    Text(L10n.t("แยกผู้พูดอัตโนมัติ (Diarization)", "Speaker Separation (Diarization)"))
-                                        .font(.caption)
+                                    Text(L10n.t("แยกผู้พูด", "Diarization"))
+                                        .font(.caption.weight(.medium))
+                                        .lineLimit(1)
                                 }
                             }
                             .toggleStyle(.checkbox)
+                            .fixedSize()
                             .help(L10n.t("เปิด/ปิดการแยกผู้พูดอัตโนมัติด้วยโทนเสียง (Pyannote + TitaNet)", "Toggle offline voiceprint speaker separation"))
 
                             if store.settings.enableSpeakerDiarization {
-                                Text(openThai.diarizationReady
-                                     ? L10n.t("พร้อมใช้งาน", "Ready")
-                                     : L10n.t("ยังไม่พบโมเดล", "Models missing"))
-                                    .font(.caption2)
-                                    .foregroundStyle(openThai.diarizationReady ? WipaTheme.statusReady : WipaTheme.agentIcon)
-
-                                if openThai.voiceprintsReady {
-                                    Button {
-                                        store.openSettings(tab: .library, librarySubTab: .voiceprints)
-                                    } label: {
-                                        WipaPillBadge(
-                                            text: openThai.voiceprints.isEmpty
-                                                ? L10n.t("จัดการ Voiceprints", "Manage Voiceprints")
-                                                : L10n.t("จำเสียงแล้ว \(openThai.voiceprints.count) คน", "\(openThai.voiceprints.count) Voiceprints"),
-                                            icon: "waveform.badge.checkmark",
-                                            ink: WipaTheme.aiInk,
-                                            tint: WipaTheme.aiSoft
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help(L10n.t("เปิดคลังข้อมูล Voiceprint Profiles ใน Settings", "Open Voiceprint Profiles in Settings → Library"))
+                                HStack(spacing: 4) {
+                                    Circle()
+                                        .fill(openThai.diarizationReady ? WipaTheme.statusReady : WipaTheme.agentIcon)
+                                        .frame(width: 6, height: 6)
+                                    Text(openThai.diarizationReady
+                                         ? L10n.t("พร้อม", "Ready")
+                                         : L10n.t("ขาดโมเดล", "No models"))
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(openThai.diarizationReady ? WipaTheme.statusReady : WipaTheme.agentIcon)
+                                        .lineLimit(1)
                                 }
+                                .fixedSize()
                             }
-                            Spacer()
+
+                            Spacer(minLength: 4)
+
+                            if store.settings.enableSpeakerDiarization && openThai.voiceprintsReady {
+                                Button {
+                                    store.openLibrary(subTab: .voiceprints)
+                                } label: {
+                                    WipaPillBadge(
+                                        text: openThai.voiceprints.isEmpty
+                                            ? L10n.t("Voiceprints", "Voiceprints")
+                                            : L10n.t("จำเสียง \(openThai.voiceprints.count) คน", "\(openThai.voiceprints.count) Voices"),
+                                        icon: "waveform.badge.checkmark",
+                                        ink: WipaTheme.aiInk,
+                                        tint: WipaTheme.aiSoft
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .help(L10n.t("เปิดคลังข้อมูล Voiceprint Profiles ในคลังข้อมูล (⌘4)", "Open Voiceprint Profiles in Library (⌘4)"))
+                            }
                         }
+                        .frame(maxWidth: .infinity)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(WipaTheme.subtle.opacity(0.6))
+                        .background(WipaTheme.subtle.opacity(0.65))
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                         if let banner = voiceprintEnrollBanner {
@@ -393,7 +351,7 @@ extension MeetingsView {
                                             }
                                             .foregroundStyle(isKnownVP ? WipaTheme.aiInk : WipaTheme.meetingsInk)
                                             .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
+                                            .padding(.vertical, 3)
                                             .background(isKnownVP ? WipaTheme.aiSoft : WipaTheme.meetingsSoft)
                                             .clipShape(Capsule())
                                         }
@@ -453,7 +411,7 @@ extension MeetingsView {
                                     .padding(.top, 1)
                                     .help(L10n.t("คลิกเพื่อฟังเสียงตั้งแต่นาทีที่ \(seg.timestamp)", "Click to play audio from \(seg.timestamp)"))
 
-                                    VStack(alignment: .leading, spacing: 5) {
+                                    VStack(alignment: .leading, spacing: 4) {
                                         HStack(spacing: 8) {
                                             Button {
                                                 speakerToRename = seg.speaker
@@ -561,7 +519,8 @@ extension MeetingsView {
                                     }
                                 }
                                 .id(seg.id)
-                                .padding(14)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(
                                     isSelected
@@ -588,7 +547,8 @@ extension MeetingsView {
                             }
                         }
                     }
-                    .padding(20)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
                 }
                 .onAppear {
                     guard let targetID = activeSegmentID else { return }
@@ -1140,8 +1100,8 @@ extension MeetingsView {
                 ))
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
         .background(WipaTheme.elevated)
     }
 
@@ -1222,56 +1182,61 @@ extension MeetingsView {
         if let activeSlide = meeting.activeSlide(at: recorder.playbackCurrentTime) {
             let imgURL = store.slideURL(for: activeSlide.imageFileName)
             let slideNum = (meeting.slides.firstIndex(where: { $0.id == activeSlide.id }) ?? 0) + 1
-            HStack(spacing: 12) {
-                if let nsImage = TranscriptSlideThumbCache.image(for: imgURL) {
-                    Image(nsImage: nsImage)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 96, height: 54)
-                        .background(Color.black.opacity(0.06))
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(WipaTheme.aiInk.opacity(0.45), lineWidth: 1)
-                        )
-                        .onTapGesture {
-                            NSWorkspace.shared.open(imgURL)
+            let trimmedOCR = activeSlide.ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let previewText = trimmedOCR
+                .split(separator: "\n", omittingEmptySubsequences: true)
+                .first
+                .map(String.init) ?? activeSlide.caption
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    if let nsImage = TranscriptSlideThumbCache.image(for: imgURL) {
+                        Image(nsImage: nsImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 80, height: 45)
+                            .background(Color.black.opacity(0.06))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(WipaTheme.borderHairline, lineWidth: 1)
+                            )
+                            .onTapGesture {
+                                NSWorkspace.shared.open(imgURL)
+                            }
+                            .help(L10n.t("คลิกเพื่อเปิดภาพสไลด์เต็มจอ", "Click to open full-size slide"))
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            WipaPillBadge(
+                                text: L10n.t("สไลด์ \(slideNum)/\(meeting.slides.count) • ซิงก์กับเสียง", "Slide \(slideNum)/\(meeting.slides.count) • Synced"),
+                                icon: "rectangle.on.rectangle.angled",
+                                ink: WipaTheme.aiInk,
+                                tint: WipaTheme.aiSoft
+                            )
+                            Text(formatDuration(activeSlide.timestamp))
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(WipaTheme.textSecondary)
                         }
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        WipaPillBadge(
-                            text: L10n.t("สไลด์ \(slideNum)/\(meeting.slides.count) • ซิงก์กับเสียง", "Slide \(slideNum)/\(meeting.slides.count) • Synced"),
-                            icon: "rectangle.on.rectangle.angled",
-                            ink: WipaTheme.aiInk,
-                            tint: WipaTheme.aiSoft
-                        )
-                        Text(formatDuration(activeSlide.timestamp))
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(WipaTheme.textSecondary)
+                        if !previewText.isEmpty {
+                            Text(previewText)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(WipaTheme.textPrimary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
                     }
-                    let previewText = activeSlide.ocrText
-                        .split(separator: "\n")
-                        .first
-                        .map(String.init) ?? activeSlide.caption
-                    if !previewText.isEmpty {
-                        Text(previewText)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(WipaTheme.textPrimary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                    Spacer()
+                    Button(L10n.t("ดูสไลด์ทั้งหมด", "All Slides")) {
+                        detailTab = .slides
                     }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
                 }
-                Spacer()
-                Button(L10n.t("ดูสไลด์ใหญ่", "View Slides")) {
-                    detailTab = .slides
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .background(WipaTheme.subtle.opacity(0.65))
+                Divider()
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
-            .background(WipaTheme.aiSoft.opacity(0.35))
         }
     }
 

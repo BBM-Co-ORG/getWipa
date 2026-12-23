@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+## [0.4.0-preview.7] - 2026-12-23
+
+### Added
+- **Unified Single-Surface Workspaces:** Replaced redundant `Command | History` (Quick Dictate), `Record | Library` (Voice Notes), and `Command | Logs & Tasks` (Wipa Assistant) segmented toggles with streamlined single-surface workspaces — while retaining standalone Pop-out windows and Compact Companion Mode (`⌘\`).
+- **Background Local Ollama Manager (`LocalOllamaService`):** Automatically starts `ollama serve` in the background on launch when OpenThai Local (Ollama) is configured (`autoStartLocalOllama`) and stops Wipa-managed processes cleanly on Quit, plus manual **Start / Stop Ollama** controls in **Settings > AI & Models** and a 1-click **Start Ollama** button on the Quick Dictate readiness banner.
+- **First-Run Guided Onboarding Wizard (`OnboardingView`):** Added a 3-step bilingual setup wizard covering live macOS Permissions, 5 Quick Mode Presets, and core shortcuts — shown automatically on first launch and re-openable anytime from **Settings > General** or the **Help** menu.
+- **Dedicated Meetings Settings Tab:** Moved meeting-specific controls (`Auto Meeting Detection`, `Silence Guard`, `Max Duration Cap`, `Cost-Safety Guard`, `Live Meeting Mode`, `Post-Meeting ASR Reuse`, `Live Caption/Digest`) out of `Permissions & Hotkeys` into a dedicated **Meetings** tab in Settings.
+- **Toolbox Shortcut Hints & 19-Tool Parity:** Added subtle monospace shortcut badges (`⌥D`, `⌥A`, `⌘⇧R`, `⌥S`) on Wipa Toolbox cards and synced documentation for all 19 tools (including `Prompt Enhancer`).
+
+### Improved
+- **Compact Floating Meeting Mini-Bar & Single-Drawer Guard:** Slimmed the horizontal Floating Meeting Mini-Bar (`666pt → 484pt`) by consolidating secondary controls (orientation, anchor snap, slide capture mode) into a `⋯` overflow menu, and enforced mutual-exclusion between `Slide Gallery` and `Live Caption` drawers.
+- **Streamlined Sidebar & Settings Layout:** Combined the Sidebar brand header (`Wipa` logo + Compact/Theme buttons) into a single space-efficient row, kept `Library (⌘4)` cleanly inside Settings (`7` scrollable non-truncating tabs), deduplicated `General` vs `AI & Models`, collapsed `Provider Credentials & API Keys` into an Advanced disclosure, and tightened the `1. ASR → 2. LLM → 3. OCR → 4. Cost` Pipeline Strip.
+- **Meeting Reading Viewport:** Removed duplicate synced slide banners on the Transcript tab, tightened vertical chrome stacking in `MeetingDetailView` / `MeetingTranscriptView`, redesigned `meetingHeader` into a breathable 2-row layout, and made the `Diarization / Voiceprints` bar and Transcript toolbar cleanly responsive.
+
+### Fixed
+- **Compact Mode Expand & App Reopen from `/Applications`:** Fixed `WipaWindowModeController.setCompactMode(false)` targeting the wrong non-panel status window so both **Expand** buttons reliably restore the full window (`≥ 1040×680`), restored the Wipa logo and short tab labels in Compact Mode, and fixed reopening the main window when clicking `/Applications/Wipa.app` or the Dock icon after closing (`isReleasedWhenClosed = false` + `showMainWindow()`).
+- **UI Truncation & Pill Wrapping:** Added single-line non-wrapping guards to `WipaPillBadge`, horizontal scrolling for Meeting list badges and Settings/Detail tabs, and fixed `Options` / `Ready` truncation across narrow widths.
+- **QuickGuide Links:** Updated `QuickGuideView` GitHub links to `BBM-Co-ORG/getWipa/blob/main/docs/USER_GUIDE_MACOS(.th).md`.
+
 ## [0.4.0-preview.6] - 2026-12-20
 
 ### Added

@@ -2,7 +2,7 @@
 
 # Wipa — Complete User Guide (English)
 
-**Wipa** (`v0.4.0-preview.6`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and an 18-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
+**Wipa** (`v0.4.0-preview.7`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and a 19-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
 
 ---
 
@@ -11,7 +11,7 @@
 2. [Quick Dictate](#2-quick-dictate)
 3. [Bot-Free Voice Notes & Meetings](#3-bot-free-voice-notes--meetings)
 4. [Wipa Assistant & Task Board](#4-wipa-assistant--task-board)
-5. [Wipa Toolbox (18-Tool Menu Bar UI)](#5-wipa-toolbox-18-tool-menu-bar-ui)
+5. [Wipa Toolbox (19-Tool Menu Bar UI)](#5-wipa-toolbox-19-tool-menu-bar-ui)
 6. [Settings, Library & External Local AI Models](#6-settings-library--external-local-ai-models)
 7. [Keyboard Shortcuts Reference](#7-keyboard-shortcuts-reference)
 8. [Troubleshooting](#8-troubleshooting)
@@ -76,7 +76,7 @@ open build/Wipa.app
 - **Visible Local LLM Fallback Warning:** If **OpenThai Local (Ollama)** is selected while Ollama is offline, Wipa still pastes the raw transcript so nothing is lost and displays a clear HUD/status warning that AI polishing was skipped.
 - **Preserve Clipboard:** Automatically snapshots and restores your previous clipboard contents after Auto-Paste (`⌘V`).
 - **Library — Dictionary, Voice Snippets & Voiceprints (`⌘4`):**
-  - Open **Settings > Library** (`⌘4`) to manage custom names, acronyms, and project terminology.
+  - Open the top-level **Library** section in the Sidebar (`⌘4`) to manage custom names, acronyms, and project terminology.
   - Create multi-line **Voice Snippets** with dynamic variables (`{{date}}`, `{{time}}`, `{{weekday}}`, `{{iso_date}}`). Exact trigger phrases expand instantaneously in `< 0.05s`.
 
 ---
@@ -95,23 +95,23 @@ open build/Wipa.app
 - **Silence Guard:** Monitors live audio levels while recording; if sustained silence reaches your configured threshold (**3 / 5 / 10 minutes** in **Settings (`⌘,`) > Permissions & Hotkeys**), an amber banner appears on the Floating Meeting Mini-Bar offering **Stop & Summarize** or **Keep Recording** (auto-dismisses immediately if speech resumes).
 
 ### Floating Meeting Mini-Bar & Live Meeting Copilot
-- When recording starts (or press **`⌘⇧R`**), the main Wipa window auto-collapses into a compact draggable Liquid Glass bar at the top of the screen:
+- When recording starts (or press **`⌘⇧R`**), the main Wipa window auto-collapses into a compact draggable Liquid Glass bar (Horizontal or Vertical) whose secondary drawers (`Live Transcript`, `Slide Gallery`, `Slide Preview`) float in a tightly-sized child panel so empty areas underneath remain natively click-through:
   - **`⏸ / ▶`** Pause / Resume
   - **`★`** Bookmark Highlight (`⌘⇧H`)
-  - **`📷 Slide ▾`** Capture Slide (`⌥S`) + Mode/Window picker
+  - **`📷 Slide | 🗂 | ▾`** Capture Slide (`⌥S`), toggle the **Live Slide Gallery** ON/OFF (newest-first thumbnails with **Star**, Open Full, and confirmed Delete), and open the Mode/Window picker
   - **Expandable Live Caption Drawer:** Toggle live captions directly from the mini-bar, or expand the main window for the full-pane live transcript with **Oldest / Newest** sort toggle.
   - **`✕`** Cancel & discard recording (always asks confirmation first)
   - **`■ Stop`** Stop recording, restore main window, and generate summary
   - **`⤢ / ⤡`** Toggle show/hide main Wipa window
-- **Live Slide OCR & Rolling Block Digest Copilot:** While the meeting is in progress, Wipa runs local-first VAD live transcription with diarization alignment, extracts text from captured slides in real time, and generates rolling block digest summaries so you can catch up mid-call.
+- **Live Slide OCR & Rolling Block Digest Copilot:** While the meeting is in progress, Wipa runs local-first VAD live transcription with overlap deduplication and diarization alignment, extracts text from captured slides in real time, and generates rolling block digest summaries so you can catch up mid-call.
 
 ### Automatic Unique Slide Capture, 3-Mode Capture & Pluggable Slide OCR
-- **Automatic Unique Slide Capture:** Automatically detects and captures unique slides during screen sharing with dynamic PiP/timer masking, perceptual-hash (`dHash`) revisit deduplication, and time-synced replay. In **Selected Window** mode, auto-capture waits until you pick a target window (ignoring unrelated system popups) and labels captures in your active app language.
+- **Automatic Unique Slide Capture:** Automatically detects and captures unique slides during screen sharing with dynamic PiP/timer masking (`>= 4/8` moving tiles), off-main-thread perceptual-hash (`dHash`) revisit deduplication with drift protection, fast full-slide flip bypass, and time-synced replay. In **Selected Window** mode, auto-capture waits until you pick a target window (ignoring unrelated system popups), automatically re-binds to the same app's new window if Zoom/Keynote/PowerPoint recreates its presentation window, and labels captures in your active app language.
 - **Manual 3-Mode Capture (`⌥S`) & Floating Window Picker:** Press **`⌥S`** from any app (or click the arrow next to `Slide` on the Floating Mini-Bar to open the anchored **Slide Window Picker**):
   1. **Full Screen (Hide Wipa)** — instant 1-click capture with Wipa's windows hidden automatically
   2. **Selected Window** — target a specific app window (e.g., Chrome, Zoom, Keynote)
   3. **Drag to Crop Region** — interactive crosshair selection (muted shutter sound, `Esc` to cancel)
-- Each capture pops a **Live Thumbnail Preview Toast** right beneath the mini-bar with quick Preview and Undo/Delete buttons.
+- Each capture pops a **Live Thumbnail Preview Toast** (and appears at the front of the newest-first **Live Slide Gallery** and main-window slide strip) with **Star / Starred** toggle (manual snaps are no longer auto-starred — mark only the slides you want highlighted), Open Full, and Delete buttons. Starred slides sync with meeting highlights and display a gold **Starred** badge in the post-meeting Slides tab.
 - Captured slides are automatically OCR'd (or re-processed anytime via **Slide OCR** in the Slides tab) using **OpenThai OCR / Typhoon OCR**, **Gemini Vision**, **Claude Vision**, or offline **Apple Vision On-Device**, feeding slide text and numbers into the meeting summary, search bar, and **Ask Wipa**.
 
 ### Post-Meeting Intelligence & Audio Playback Tools
@@ -142,13 +142,13 @@ Press **`⌥A`** globally or open **Wipa Assistant (`⌘3`)** to run macOS actio
 
 ---
 
-## 5. Wipa Toolbox (18-Tool Menu Bar UI)
+## 5. Wipa Toolbox (19-Tool Menu Bar UI)
 
-Click the **Wipa icon in the macOS Menu Bar** to open the **Wipa Toolbox** — 18 quick-access tools organized into 6 categories with pinning, recent history, grid/list toggle, and readiness-aware guards:
+Click the **Wipa icon in the macOS Menu Bar** to open the **Wipa Toolbox** — 19 quick-access tools organized into 6 categories with pinning, recent history, grid/list toggle, shortcut hints, and readiness-aware guards:
 
 | Category | Tools |
 |---|---|
-| **Voice** | Quick Dictate, AI Prompt Dictate, Voice Edit Selection, Copy Last Dictation |
+| **Voice** | Quick Dictate, AI Prompt Dictate, **Prompt Enhancer**, Voice Edit Selection, Copy Last Dictation |
 | **Meetings** | Record Meeting (Mic + System), Record System Audio, Record Voice Memo, Import Audio |
 | **Capture & OCR** | **Screen OCR** (drag-to-copy text from any screen), Capture Slide (Full / Window / Area) |
 | **Assistant** | Voice Assistant, **Quick Translate** |
@@ -159,13 +159,14 @@ Click the **Wipa icon in the macOS Menu Bar** to open the **Wipa Toolbox** — 1
 
 ## 6. Settings, Library & External Local AI Models
 
-Open **Settings (`⌘,`)** to access 6 sticky tabs:
-1. **General:** Collapsible Quick Setup Presets (**Thai + English Best**, **Thai + English Hybrid**, **Balanced**, **Local / Private**, **Fastest Thai ⚡**), live 3-step System Readiness Overview (`1. Speech (ASR)`, `2. AI (LLM)`, `3. Slide OCR`) synced with AI & Models, Language, Appearance, and Liquid Glass finish.
-2. **AI & Models:** Collapsible Quick Mode bar, interactive **Live Pipeline Strip** (`1. Speech (ASR)` → `2. AI (LLM)` → `3. Slide OCR`) showing live active models & readiness, clear separation between **Active AI Engine** (with inline **Per-Task Routing**) and **Provider Credentials & Endpoints**, **Gemini Audio `flash-lite` guardrail**, **1-Click Local ASR Model Manager**, and a **Unified Sticky Save / Revert Bar** at the bottom.
-3. **Library (`⌘4`):** Consolidated hub for **Personal Dictionary**, **Voice Snippets**, and **Voiceprint Profiles**.
-4. **Permissions & Hotkeys:** macOS permission checks and global shortcut customization.
-5. **Integrations:** Workspace notes folder, macOS Shortcuts, and Webhook endpoints.
-6. **Diagnostics:** Quick access to diagnostic logs (`wipa.log`) and sidecar health.
+Open **Settings (`⌘,`)** (or press **`⌘4`** to jump straight to **Library**) to access 7 scrollable tabs:
+1. **General:** Collapsible Quick Setup Presets (**Thai + English Best**, **Thai + English Hybrid**, **Balanced**, **Local / Private**, **Fastest Thai ⚡**), compact System Readiness summary, First-Run Setup Wizard launcher, Language, Appearance, and Liquid Glass finish.
+2. **AI & Models:** Current Mode pill, interactive **Live Pipeline Strip** (`1. ASR` → `2. LLM` → `3. OCR` → `4. Cost`) showing live active models & readiness, **Active AI Engine** (with inline **Per-Task Routing**), expandable **Advanced: Provider Credentials & API Keys** (including **Auto/Manual Background Ollama Manager** for `ollama serve`), **Gemini Audio `flash-lite` guardrail**, **1-Click Local ASR Model Manager**, and a **Unified Sticky Save / Revert Bar** at the bottom.
+3. **Meetings:** Dedicated Meeting Copilot settings — auto meeting detection, silence guard & 10s auto-stop, max recording duration cap, cost-safety guard, live meeting mode, post-meeting ASR reuse, and live caption/digest toggles.
+4. **Library (`⌘4`):** Central hub for **Personal Dictionary**, **Voice Snippets**, and **Voiceprint Profiles**.
+5. **Permissions & Hotkeys:** macOS permission checks and global shortcut customization.
+6. **Integrations:** Workspace notes folder, Local MCP Server, macOS Shortcuts, Wasm Plugins, and Webhook endpoints.
+7. **Diagnostics:** Quick access to diagnostic logs (`wipa.log`) and sidecar health.
 
 All external model weights live outside `Wipa.app` in `~/Library/Application Support/Wipa/Models/`.
 

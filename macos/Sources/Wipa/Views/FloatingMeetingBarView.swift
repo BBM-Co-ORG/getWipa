@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import Combine
+import ImageIO
 
 enum FloatingBarOrientation: String, CaseIterable {
     case horizontal
@@ -18,7 +19,20 @@ final class FloatingMeetingBarController: ObservableObject {
     static let shared = FloatingMeetingBarController()
 
     @Published var isMainWindowVisible: Bool = true
-    @Published var isCaptionExpanded: Bool = false
+    @Published var isCaptionExpanded: Bool = false {
+        didSet {
+            if isCaptionExpanded && isSlideGalleryVisible {
+                isSlideGalleryVisible = false
+            }
+        }
+    }
+    @Published var isSlideGalleryVisible: Bool = false {
+        didSet {
+            if isSlideGalleryVisible && isCaptionExpanded {
+                isCaptionExpanded = false
+            }
+        }
+    }
     @Published var orientation: FloatingBarOrientation = {
         let raw = UserDefaults.standard.string(forKey: "wipa.floatingBar.orientation") ?? "horizontal"
         return FloatingBarOrientation(rawValue: raw) ?? .horizontal
@@ -35,6 +49,7 @@ final class FloatingMeetingBarController: ObservableObject {
     @Published var highlightCount: Int = 0
 
     private var panel: NSPanel?
+    private var secondaryPanel: NSPanel?
     var currentPanel: NSPanel? { panel }
     private weak var hiddenMainWindow: NSWindow?
     private var panelStateCancellable: AnyCancellable?
@@ -45,47 +60,48 @@ final class FloatingMeetingBarController: ObservableObject {
     private var hasPositionedOnce = false
     private var isProgrammaticFrameUpdate = false
 
-    private let barWidth: CGFloat = 636
+    private let barWidth: CGFloat = 484
     private let compactHeight: CGFloat = 56
-    private let captionHeight: CGFloat = 126
-    private let expandedCaptionHeight: CGFloat = 246
-    private let confirmHeight: CGFloat = 152
-    private let silenceGuardHeight: CGFloat = 132
-    private let previewHeight: CGFloat = 176
 
     private let verticalBarWidth: CGFloat = 74
-    private let verticalBarHeight: CGFloat = 392
+    private let verticalBarHeight: CGFloat = 420
     private let verticalSideWidth: CGFloat = 310
     private let verticalSideGap: CGFloat = 8
+    private let horizontalSecondaryGap: CGFloat = 8
 
     private init() {}
 
     func startObserving() {
         panelStateCancellable = Publishers.CombineLatest4(
             SystemMeetingCaptureService.shared.$latestSlidePreview,
-            WipaCoordinator.shared.$isConfirmingCancelMeeting,
+            MeetingCaptureRunner.shared.$isConfirmingCancelMeeting,
             LiveMeetingTranscriptionService.shared.$latestCaption,
             $isCaptionExpanded
         )
-        .combineLatest(WipaCoordinator.shared.$isShowingSilenceGuardPrompt)
+        .combineLatest(
+            MeetingCaptureRunner.shared.$isShowingSilenceGuardPrompt,
+            $isSlideGalleryVisible,
+            SettingsStore.shared.$settings.map(\.showLiveCaptionOnMiniBar).removeDuplicates()
+        )
         .receive(on: RunLoop.main)
-        .sink { [weak self] combined, showingSilenceGuard in
+        .sink { [weak self] combined, showingSilenceGuard, showingGallery, showCaptionSetting in
             let (preview, confirmingCancel, caption, expanded) = combined
             self?.isConfirmingCancel = confirmingCancel
             self?.isShowingSilenceGuard = showingSilenceGuard
-            let showCaption = WipaStore.shared.settings.showLiveCaptionOnMiniBar
+            let showCaption = showCaptionSetting
                 && WipaStore.shared.settings.meetingLiveMode != .postOnly
                 && !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             self?.updatePanelSize(
                 showingPreview: preview != nil,
                 confirmingCancel: confirmingCancel,
                 showingSilenceGuard: showingSilenceGuard,
+                showingGallery: showingGallery,
                 showingCaption: showCaption,
                 captionExpanded: expanded
             )
         }
 
-        silenceGuardCountdownCancellable = WipaCoordinator.shared.$silenceGuardCountdownSeconds
+        silenceGuardCountdownCancellable = MeetingCaptureRunner.shared.$silenceGuardCountdownSeconds
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] countdown in
@@ -166,6 +182,7 @@ final class FloatingMeetingBarController: ObservableObject {
             }
         }
         applyPanelFrame(NSRect(x: x, y: y, width: size.width, height: size.height))
+        refreshPanelSize()
     }
 
     func show(minimizeMainWindow: Bool) {
@@ -176,8 +193,8 @@ final class FloatingMeetingBarController: ObservableObject {
         }
 
         if panel == nil {
-            let initialSize = currentTargetSize()
-            let hosting = NSHostingView(rootView: FloatingMeetingBarView())
+            let initialSize = currentMainBarSize()
+            let hosting = NSHostingView(rootView: FloatingMeetingBarView(panelRole: .mainBar))
             hosting.frame = NSRect(origin: .zero, size: initialSize)
 
             let p = NSPanel(
@@ -214,7 +231,7 @@ final class FloatingMeetingBarController: ObservableObject {
                let screen = NSScreen.main ?? NSScreen.screens.first {
                 let savedX = UserDefaults.standard.double(forKey: "wipa.floatingBar.customX")
                 let savedY = UserDefaults.standard.double(forKey: "wipa.floatingBar.customY")
-                let size = currentTargetSize()
+                let size = currentMainBarSize()
                 let visible = screen.visibleFrame
                 let clampedX = min(max(savedX, visible.minX + 8), visible.maxX - size.width - 8)
                 let clampedY = min(max(savedY, visible.minY + 8), visible.maxY - size.height - 8)
@@ -224,12 +241,11 @@ final class FloatingMeetingBarController: ObservableObject {
                 snapToAnchor(anchor)
             }
             hasPositionedOnce = true
-        } else {
-            refreshPanelSize()
         }
 
         panel.alphaValue = 1.0
         panel.orderFrontRegardless()
+        refreshPanelSize()
 
         Task {
             await SystemMeetingCaptureService.shared.refreshAvailableWindows()
@@ -241,15 +257,16 @@ final class FloatingMeetingBarController: ObservableObject {
         UserDefaults.standard.set(true, forKey: "wipa.floatingBar.hasCustomOrigin")
         UserDefaults.standard.set(Double(panel.frame.origin.x), forKey: "wipa.floatingBar.customX")
         UserDefaults.standard.set(Double(panel.frame.origin.y), forKey: "wipa.floatingBar.customY")
+        let previousSide = verticalTranscriptOnRight
         updateVerticalSideDirection()
+        if previousSide != verticalTranscriptOnRight {
+            refreshPanelSize()
+        }
     }
 
     private func updateVerticalSideDirection() {
         guard let panel, let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
-        let barMidX = verticalTranscriptOnRight
-            ? (panel.frame.minX + verticalBarWidth / 2)
-            : (panel.frame.maxX - verticalBarWidth / 2)
-        let shouldBeOnRight = barMidX <= screen.visibleFrame.midX
+        let shouldBeOnRight = panel.frame.midX <= screen.visibleFrame.midX
         if verticalTranscriptOnRight != shouldBeOnRight {
             verticalTranscriptOnRight = shouldBeOnRight
         }
@@ -262,36 +279,100 @@ final class FloatingMeetingBarController: ObservableObject {
         isProgrammaticFrameUpdate = false
     }
 
-    private func currentTargetSize(
-        showingPreview: Bool? = nil,
-        confirmingCancel: Bool? = nil,
-        showingSilenceGuard: Bool? = nil,
-        showingCaption: Bool? = nil,
-        captionExpanded: Bool? = nil
-    ) -> NSSize {
-        let preview = showingPreview ?? (SystemMeetingCaptureService.shared.latestSlidePreview != nil)
-        let confirm = confirmingCancel ?? WipaCoordinator.shared.isConfirmingCancelMeeting
-        let silenceGuard = showingSilenceGuard ?? WipaCoordinator.shared.isShowingSilenceGuardPrompt
-        let hasCaption = showingCaption ?? (
-            WipaStore.shared.settings.showLiveCaptionOnMiniBar
-                && WipaStore.shared.settings.meetingLiveMode != .postOnly
-                && !LiveMeetingTranscriptionService.shared.latestCaption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        )
-        let expanded = captionExpanded ?? isCaptionExpanded
-        let hasSecondary = confirm || silenceGuard || preview || hasCaption
+    func toggleSlideGallery() {
+        isSlideGalleryVisible.toggle()
+    }
 
+    func setSlideGalleryVisible(_ visible: Bool) {
+        if isSlideGalleryVisible != visible {
+            isSlideGalleryVisible = visible
+        }
+    }
+
+    func toggleLiveCaption() {
+        guard WipaStore.shared.settings.meetingLiveMode != .postOnly else { return }
+        let newValue = !WipaStore.shared.settings.showLiveCaptionOnMiniBar
+        WipaStore.shared.settings.showLiveCaptionOnMiniBar = newValue
+        if newValue {
+            if isSlideGalleryVisible {
+                isSlideGalleryVisible = false
+            }
+        } else if isCaptionExpanded {
+            isCaptionExpanded = false
+        }
+        refreshPanelSize()
+    }
+
+    private func currentMainBarSize() -> NSSize {
         switch orientation {
         case .horizontal:
-            let h: CGFloat = confirm
-                ? confirmHeight
-                : (silenceGuard
-                    ? silenceGuardHeight
-                    : (preview ? previewHeight : (hasCaption ? (expanded ? expandedCaptionHeight : captionHeight) : compactHeight)))
-            return NSSize(width: barWidth, height: h)
+            return NSSize(width: barWidth, height: compactHeight)
         case .vertical:
-            let w: CGFloat = hasSecondary ? (verticalBarWidth + verticalSideGap + verticalSideWidth) : verticalBarWidth
-            return NSSize(width: w, height: verticalBarHeight)
+            return NSSize(width: verticalBarWidth, height: verticalBarHeight)
         }
+    }
+
+    private func currentTargetSize() -> NSSize {
+        currentMainBarSize()
+    }
+
+    private func secondaryTargetSize(
+        showingPreview: Bool,
+        confirmingCancel: Bool,
+        showingSilenceGuard: Bool,
+        showingGallery: Bool,
+        showingCaption: Bool,
+        captionExpanded: Bool
+    ) -> NSSize? {
+        if confirmingCancel {
+            return orientation == .vertical ? NSSize(width: verticalSideWidth, height: 118) : NSSize(width: 460, height: 94)
+        }
+        if showingSilenceGuard {
+            return orientation == .vertical ? NSSize(width: verticalSideWidth, height: 124) : NSSize(width: 560, height: 78)
+        }
+        if showingGallery {
+            return orientation == .vertical ? NSSize(width: verticalSideWidth, height: 360) : NSSize(width: 656, height: 136)
+        }
+        if showingPreview {
+            return NSSize(width: 472, height: 108)
+        }
+        if showingCaption {
+            if orientation == .vertical {
+                return NSSize(width: verticalSideWidth, height: captionExpanded ? 204 : 102)
+            } else {
+                return NSSize(width: 656, height: captionExpanded ? 204 : 76)
+            }
+        }
+        return nil
+    }
+
+    private func ensureSecondaryPanel() -> NSPanel {
+        if let secondaryPanel { return secondaryPanel }
+        let hosting = NSHostingView(rootView: FloatingMeetingBarView(panelRole: .secondaryDrawer))
+        let p = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: verticalSideWidth, height: 102),
+            styleMask: [.nonactivatingPanel, .borderless],
+            backing: .buffered,
+            defer: false
+        )
+        p.contentView = hosting
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.level = .floating
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.ignoresMouseEvents = false
+        p.isMovableByWindowBackground = false
+        self.secondaryPanel = p
+        return p
+    }
+
+    private func hideSecondaryPanel() {
+        guard let sec = secondaryPanel else { return }
+        if let panel, sec.parent === panel {
+            panel.removeChildWindow(sec)
+        }
+        sec.orderOut(nil)
     }
 
     private func refreshPanelSize() {
@@ -299,6 +380,7 @@ final class FloatingMeetingBarController: ObservableObject {
             showingPreview: SystemMeetingCaptureService.shared.latestSlidePreview != nil,
             confirmingCancel: isConfirmingCancel,
             showingSilenceGuard: isShowingSilenceGuard,
+            showingGallery: isSlideGalleryVisible,
             showingCaption: WipaStore.shared.settings.showLiveCaptionOnMiniBar
                 && WipaStore.shared.settings.meetingLiveMode != .postOnly
                 && !LiveMeetingTranscriptionService.shared.latestCaption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -306,30 +388,73 @@ final class FloatingMeetingBarController: ObservableObject {
         )
     }
 
-    private func updatePanelSize(showingPreview: Bool, confirmingCancel: Bool, showingSilenceGuard: Bool = false, showingCaption: Bool = false, captionExpanded: Bool = false) {
+    private func updatePanelSize(showingPreview: Bool, confirmingCancel: Bool, showingSilenceGuard: Bool = false, showingGallery: Bool = false, showingCaption: Bool = false, captionExpanded: Bool = false) {
         guard let panel else { return }
-        let targetSize = currentTargetSize(
-            showingPreview: showingPreview,
-            confirmingCancel: confirmingCancel,
-            showingSilenceGuard: showingSilenceGuard,
-            showingCaption: showingCaption,
-            captionExpanded: captionExpanded
-        )
-        guard abs(panel.frame.width - targetSize.width) > 1 || abs(panel.frame.height - targetSize.height) > 1 else { return }
-        let oldFrame = panel.frame
-        let newOriginY = oldFrame.maxY - targetSize.height
-        let newOriginX: CGFloat
-        if orientation == .vertical && !verticalTranscriptOnRight {
-            // Keep right edge of the vertical bar anchored when side panel opens/closes on the left
-            newOriginX = oldFrame.maxX - targetSize.width
-        } else {
-            newOriginX = oldFrame.origin.x
+        let barSize = currentMainBarSize()
+        if abs(panel.frame.width - barSize.width) > 1 || abs(panel.frame.height - barSize.height) > 1 {
+            let oldFrame = panel.frame
+            let newOriginY = oldFrame.maxY - barSize.height
+            applyPanelFrame(NSRect(x: oldFrame.origin.x, y: newOriginY, width: barSize.width, height: barSize.height))
         }
-        applyPanelFrame(NSRect(x: newOriginX, y: newOriginY, width: targetSize.width, height: targetSize.height))
+
+        guard panel.isVisible,
+              let secSize = secondaryTargetSize(
+                  showingPreview: showingPreview,
+                  confirmingCancel: confirmingCancel,
+                  showingSilenceGuard: showingSilenceGuard,
+                  showingGallery: showingGallery,
+                  showingCaption: showingCaption,
+                  captionExpanded: captionExpanded
+              ) else {
+            hideSecondaryPanel()
+            return
+        }
+
+        let sec = ensureSecondaryPanel()
+        let barFrame = panel.frame
+        let screenVisible = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+        var secX: CGFloat
+        var secY: CGFloat
+        switch orientation {
+        case .horizontal:
+            secX = barFrame.midX - (secSize.width / 2)
+            secY = barFrame.minY - horizontalSecondaryGap - secSize.height
+            if secY < screenVisible.minY + 8 {
+                secY = barFrame.maxY + horizontalSecondaryGap
+            }
+        case .vertical:
+            secY = barFrame.maxY - secSize.height
+            if verticalTranscriptOnRight {
+                secX = barFrame.maxX + verticalSideGap
+            } else {
+                secX = barFrame.minX - verticalSideGap - secSize.width
+            }
+        }
+        secX = min(max(secX, screenVisible.minX + 8), screenVisible.maxX - secSize.width - 8)
+        secY = min(max(secY, screenVisible.minY + 8), screenVisible.maxY - secSize.height - 8)
+
+        let targetRect = NSRect(x: secX, y: secY, width: secSize.width, height: secSize.height)
+        if abs(sec.frame.origin.x - targetRect.origin.x) > 1
+            || abs(sec.frame.origin.y - targetRect.origin.y) > 1
+            || abs(sec.frame.width - targetRect.width) > 1
+            || abs(sec.frame.height - targetRect.height) > 1 {
+            sec.setFrame(targetRect, display: true, animate: false)
+        }
+        sec.alphaValue = panel.alphaValue
+        sec.ignoresMouseEvents = panel.ignoresMouseEvents
+        if sec.parent !== panel {
+            panel.addChildWindow(sec, ordered: .above)
+        }
+        if !sec.isVisible {
+            sec.orderFrontRegardless()
+        }
     }
 
     func hide(restoreMainWindow shouldRestore: Bool) {
         SlidePickerPanelController.shared.hide()
+        hideSecondaryPanel()
         panel?.orderOut(nil)
         if shouldRestore {
             restoreMainWindow()
@@ -343,6 +468,10 @@ final class FloatingMeetingBarController: ObservableObject {
         guard let panel, panel.isVisible else { return }
         panel.alphaValue = hidden ? 0.0 : 1.0
         panel.ignoresMouseEvents = hidden
+        if let sec = secondaryPanel, sec.isVisible {
+            sec.alphaValue = hidden ? 0.0 : 1.0
+            sec.ignoresMouseEvents = hidden
+        }
     }
 
     func toggleMainWindow() {
@@ -476,6 +605,8 @@ private struct FloatingBarDragGrip: NSViewRepresentable {
 /// Isolated subview so 10–30Hz waveform & timer updates do NOT re-render the rest of FloatingMeetingBarView.
 private struct FloatingBarStatusPill: View {
     @ObservedObject var coordinator = WipaCoordinator.shared
+    @ObservedObject var recorder = AudioRecorderService.shared
+    @ObservedObject var systemCapture = SystemMeetingCaptureService.shared
     var vertical: Bool = false
 
     var body: some View {
@@ -498,25 +629,25 @@ private struct FloatingBarStatusPill: View {
                 .frame(width: 36, height: 14)
             }
         } else {
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
+            HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Circle()
                         .fill(coordinator.isMeetingPaused ? Color(nsColor: NSColor(hex: 0xFBBF24)) : Color(nsColor: NSColor(hex: 0xFB7185)))
-                        .frame(width: 8, height: 8)
-                        .shadow(color: (coordinator.isMeetingPaused ? Color.orange : Color.red).opacity(0.7), radius: 4)
+                        .frame(width: 7, height: 7)
+                        .shadow(color: (coordinator.isMeetingPaused ? Color.orange : Color.red).opacity(0.7), radius: 3.5)
 
                     Text(formatDurationShort(coordinator.activeMeetingElapsedTime))
-                        .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(Color(nsColor: NSColor(hex: 0xF8FAFC)))
-                        .frame(minWidth: 44, alignment: .leading)
+                        .frame(minWidth: 40, alignment: .leading)
                 }
 
                 MiniWaveformView(
                     level: coordinator.activeMeetingWaveform.last ?? 0.08,
                     tint: coordinator.isMeetingPaused ? Color(nsColor: NSColor(hex: 0xFBBF24)) : WipaTheme.prismCyan
                 )
-                .frame(width: 30, height: 18)
+                .frame(width: 22, height: 16)
             }
         }
     }
@@ -534,13 +665,24 @@ private struct FloatingBarStatusPill: View {
 }
 
 struct FloatingMeetingBarView: View {
+    enum PanelRole {
+        case mainBar
+        case secondaryDrawer
+    }
+
+    let panelRole: PanelRole
+
+    init(panelRole: PanelRole = .mainBar) {
+        self.panelRole = panelRole
+    }
+
     @ObservedObject var store = WipaStore.shared
     @ObservedObject var systemCapture = SystemMeetingCaptureService.shared
     @ObservedObject var autoSlide = AutoSlideCaptureService.shared
     @ObservedObject var liveASR = LiveMeetingTranscriptionService.shared
     @ObservedObject var barController = FloatingMeetingBarController.shared
-    @ObservedObject var slidePicker = SlidePickerPanelController.shared
     @AppStorage("wipa.liveTranscriptNewestFirst") private var liveTranscriptNewestFirst: Bool = false
+    @State private var pendingDeleteSlideID: UUID? = nil
 
     @ViewBuilder
     private var secondaryPanel: some View {
@@ -549,6 +691,9 @@ struct FloatingMeetingBarView: View {
                 .transition(.opacity)
         } else if barController.isShowingSilenceGuard {
             silenceGuardBanner
+                .transition(.opacity)
+        } else if barController.isSlideGalleryVisible {
+            slideGalleryDrawer
                 .transition(.opacity)
         } else if let preview = systemCapture.latestSlidePreview {
             slidePreviewToast(preview)
@@ -564,6 +709,7 @@ struct FloatingMeetingBarView: View {
     private var hasSecondaryPanel: Bool {
         barController.isConfirmingCancel
             || barController.isShowingSilenceGuard
+            || barController.isSlideGalleryVisible
             || systemCapture.latestSlidePreview != nil
             || (store.settings.showLiveCaptionOnMiniBar
                 && store.settings.meetingLiveMode != .postOnly
@@ -572,36 +718,18 @@ struct FloatingMeetingBarView: View {
 
     var body: some View {
         Group {
-            if barController.orientation == .vertical {
-                HStack(alignment: .top, spacing: 8) {
-                    if barController.verticalTranscriptOnRight {
-                        compactVerticalBar
-                            .zIndex(1)
-                        if hasSecondaryPanel {
-                            secondaryPanel
-                                .frame(width: 310)
-                                .clipped()
-                        }
-                    } else {
-                        if hasSecondaryPanel {
-                            secondaryPanel
-                                .frame(width: 310)
-                                .clipped()
-                        }
-                        compactVerticalBar
-                            .zIndex(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: barController.verticalTranscriptOnRight ? .topLeading : .topTrailing)
-            } else {
-                VStack(spacing: 8) {
+            switch panelRole {
+            case .mainBar:
+                if barController.orientation == .vertical {
+                    compactVerticalBar
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                } else {
                     compactBar
-                    secondaryPanel
-                    Spacer(minLength: 0)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .padding(.horizontal, 4)
-                .padding(.top, 2)
+            case .secondaryDrawer:
+                secondaryPanel
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
         .environment(\.colorScheme, .dark)
@@ -848,9 +976,9 @@ struct FloatingMeetingBarView: View {
     }
 
     private var compactBar: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 5) {
             FloatingBarDragGrip(isVertical: false)
-                .frame(width: 12, height: 24)
+                .frame(width: 10, height: 22)
                 .help(L10n.t("ลากเพื่อย้ายตำแหน่งแถบลอย", "Drag to move floating bar"))
 
             // Isolated timer + waveform so 10-30Hz updates don't re-render the whole bar
@@ -863,9 +991,9 @@ struct FloatingMeetingBarView: View {
                 WipaCoordinator.shared.toggleMeetingPause()
             } label: {
                 Image(systemName: barController.isMeetingPaused ? "play.fill" : "pause.fill")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color(nsColor: NSColor(hex: 0xE2E8F0)))
-                    .frame(width: 28, height: 28)
+                    .frame(width: 26, height: 26)
                     .background(Color.white.opacity(0.10))
                     .clipShape(Circle())
             }
@@ -878,7 +1006,7 @@ struct FloatingMeetingBarView: View {
             } label: {
                 HStack(spacing: 3) {
                     Image(systemName: "star.fill")
-                        .font(.system(size: 11))
+                        .font(.system(size: 10.5))
                         .foregroundStyle(Color(nsColor: NSColor(hex: 0xFBBF24)))
                     if barController.highlightCount > 0 {
                         Text("\(barController.highlightCount)")
@@ -886,8 +1014,8 @@ struct FloatingMeetingBarView: View {
                             .foregroundStyle(Color(nsColor: NSColor(hex: 0xFDE68A)))
                     }
                 }
-                .padding(.horizontal, 8)
-                .frame(height: 28)
+                .padding(.horizontal, 7)
+                .frame(height: 26)
                 .background(Color(nsColor: NSColor(hex: 0xF59E0B, alpha: 0.18)))
                 .overlay(
                     Capsule()
@@ -898,38 +1026,36 @@ struct FloatingMeetingBarView: View {
             .buttonStyle(.plain)
             .help(L10n.t("ปักหมุดไฮไลต์ช่วงเวลานี้", "Bookmark highlight at current timestamp"))
 
-            // Slide Capture Split Control (Capture + Mode/Window Picker)
+            // Slide Capture + Gallery Split Control (capture mode picker moved to overflow menu)
             HStack(spacing: 0) {
                 Button {
                     Task { await WipaCoordinator.shared.captureMeetingSlide() }
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         if systemCapture.isCapturingSlide {
                             ProgressView()
                                 .controlSize(.mini)
                                 .tint(.white)
-                                .frame(width: 12, height: 12)
+                                .frame(width: 11, height: 11)
                         } else if autoSlide.isRunning {
                             Circle()
                                 .fill(Color(nsColor: NSColor(hex: 0x34D399)))
                                 .frame(width: 7, height: 7)
                                 .shadow(color: Color(nsColor: NSColor(hex: 0x34D399, alpha: 0.7)), radius: 3)
                         } else {
-                            Image(systemName: store.settings.slideCaptureMode.icon)
-                                .font(.system(size: 11, weight: .semibold))
+                            Image(systemName: "camera.fill")
+                                .font(.system(size: 10.5, weight: .semibold))
                         }
-                        Text(autoSlide.isRunning ? L10n.t("สไลด์ Auto", "Auto Slide") : L10n.t("เก็บสไลด์", "Slide"))
-                            .font(.system(size: 11.5, weight: .semibold))
                         if !systemCapture.capturedSlides.isEmpty {
-                            Text("(\(systemCapture.capturedSlides.count))")
+                            Text("\(systemCapture.capturedSlides.count)")
                                 .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(Color(nsColor: NSColor(hex: 0xDDD6FE)))
                         }
                     }
                     .foregroundStyle(.white)
-                    .padding(.leading, 10)
-                    .padding(.trailing, 7)
-                    .frame(height: 28)
+                    .padding(.leading, 8)
+                    .padding(.trailing, 6)
+                    .frame(height: 26)
                 }
                 .buttonStyle(.plain)
                 .disabled(systemCapture.isCapturingSlide)
@@ -937,20 +1063,20 @@ struct FloatingMeetingBarView: View {
 
                 Rectangle()
                     .fill(Color.white.opacity(0.22))
-                    .frame(width: 1, height: 16)
+                    .frame(width: 1, height: 14)
 
                 Button {
-                    SlidePickerPanelController.shared.toggle(relativeTo: barController.currentPanel)
+                    barController.toggleSlideGallery()
                 } label: {
-                    Image(systemName: slidePicker.isVisible ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.95))
-                        .frame(width: 24, height: 28)
-                        .background(slidePicker.isVisible ? Color.white.opacity(0.16) : Color.clear)
+                    Image(systemName: barController.isSlideGalleryVisible ? "photo.stack.fill" : "photo.stack")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(barController.isSlideGalleryVisible ? Color(nsColor: NSColor(hex: 0x34D399)) : .white.opacity(0.95))
+                        .frame(width: 24, height: 26)
+                        .background(barController.isSlideGalleryVisible ? Color.white.opacity(0.20) : Color.clear)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(L10n.t("เลือกโหมดเก็บสไลด์และหน้าต่างเป้าหมาย", "Choose slide capture mode & target window"))
+                .help(L10n.t("เปิด/ปิดแกลเลอรีสไลด์ที่เก็บแล้ว", "Show/Hide Captured Slides Gallery"))
             }
             .background(
                 LinearGradient(
@@ -965,6 +1091,9 @@ struct FloatingMeetingBarView: View {
             )
             .clipShape(Capsule())
 
+            // Live Caption toggle
+            liveCaptionToggleButton(size: 26)
+
             Spacer(minLength: 2)
 
             // Cancel / Discard (asks confirmation first)
@@ -975,13 +1104,13 @@ struct FloatingMeetingBarView: View {
                 }
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(
                         barController.isConfirmingCancel
                             ? Color(nsColor: NSColor(hex: 0xFDA4AF))
                             : Color(nsColor: NSColor(hex: 0xCBD5E1))
                     )
-                    .frame(width: 28, height: 28)
+                    .frame(width: 26, height: 26)
                     .background(
                         barController.isConfirmingCancel
                             ? Color(nsColor: NSColor(hex: 0xF43F5E, alpha: 0.26))
@@ -1012,13 +1141,13 @@ struct FloatingMeetingBarView: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "stop.fill")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(.system(size: 9, weight: .bold))
                     Text(L10n.t("หยุด", "Stop"))
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                 }
                 .foregroundStyle(.white)
-                .padding(.horizontal, 11)
-                .frame(height: 28)
+                .padding(.horizontal, 9)
+                .frame(height: 26)
                 .background(Color(nsColor: NSColor(hex: 0xE11D48)))
                 .overlay(
                     Capsule()
@@ -1029,8 +1158,8 @@ struct FloatingMeetingBarView: View {
             .buttonStyle(.plain)
             .help(L10n.t("หยุดอัดและสรุปการประชุม", "Stop & summarize meeting"))
 
-            // Layout & position menu (Left / Center / Right + Horizontal / Vertical)
-            layoutMenuButton
+            // Overflow menu (Slide Capture Mode, Bar Shape, Snap Position)
+            overflowMenuButton(size: 26)
 
             // Toggle show / hide main Wipa window
             Button {
@@ -1039,13 +1168,13 @@ struct FloatingMeetingBarView: View {
                 Image(systemName: barController.isMainWindowVisible
                       ? "arrow.down.right.and.arrow.up.left"
                       : "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(
                         barController.isMainWindowVisible
                             ? WipaTheme.prismCyan
                             : Color(nsColor: NSColor(hex: 0xCBD5E1))
                     )
-                    .frame(width: 28, height: 28)
+                    .frame(width: 26, height: 26)
                     .background(
                         barController.isMainWindowVisible
                             ? WipaTheme.prismCyan.opacity(0.18)
@@ -1067,8 +1196,8 @@ struct FloatingMeetingBarView: View {
                   ? L10n.t("ซ่อนหน้าต่าง Wipa เหลือเฉพาะแถบลอย", "Hide Wipa window (mini-bar only)")
                   : L10n.t("เปิดหน้าต่าง Wipa เต็มจอ", "Show main Wipa window"))
         }
-        .padding(.horizontal, 12)
-        .frame(width: 628, height: 50)
+        .padding(.horizontal, 10)
+        .frame(width: 476, height: 50)
         .background(
             ZStack {
                 VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow)
@@ -1078,6 +1207,7 @@ struct FloatingMeetingBarView: View {
                     startPoint: .top,
                     endPoint: .center
                 )
+                FloatingBarDragSurface()
             }
             .clipShape(Capsule())
         )
@@ -1098,8 +1228,70 @@ struct FloatingMeetingBarView: View {
         )
     }
 
-    private var layoutMenuButton: some View {
+    private func liveCaptionToggleButton(size: CGFloat) -> some View {
+        let isAvailable = store.settings.meetingLiveMode != .postOnly
+        let isOn = isAvailable && store.settings.showLiveCaptionOnMiniBar
+
+        return Button {
+            barController.toggleLiveCaption()
+        } label: {
+            Image(systemName: isOn ? "captions.bubble.fill" : "captions.bubble")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(
+                    isOn
+                        ? Color(nsColor: NSColor(hex: 0x38BDF8))
+                        : Color(nsColor: NSColor(hex: 0xCBD5E1)).opacity(isAvailable ? 1.0 : 0.45)
+                )
+                .frame(width: size, height: size)
+                .background(
+                    isOn
+                        ? Color(nsColor: NSColor(hex: 0x38BDF8, alpha: 0.18))
+                        : Color.white.opacity(0.10)
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            isOn
+                                ? Color(nsColor: NSColor(hex: 0x38BDF8, alpha: 0.45))
+                                : Color.clear,
+                            lineWidth: 0.8
+                        )
+                )
+                .clipShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isAvailable)
+        .help(
+            isAvailable
+                ? (isOn
+                    ? L10n.t("ซ่อนคำบรรยายสดบนแถบลอย", "Hide Live Caption on mini-bar")
+                    : L10n.t("แสดงคำบรรยายสดบนแถบลอย", "Show Live Caption on mini-bar"))
+                : L10n.t("คำบรรยายสดปิดอยู่ (โหมดถอดเสียงหลังจบประชุม)", "Live Caption unavailable in Post-Meeting Only mode")
+        )
+    }
+
+    private func overflowMenuButton(size: CGFloat) -> some View {
         Menu {
+            Section(L10n.t("โหมดเก็บสไลด์", "Slide Capture Mode")) {
+                ForEach(SlideCaptureMode.allCases) { mode in
+                    Button {
+                        store.settings.slideCaptureMode = mode
+                    } label: {
+                        Label(
+                            mode.displayName,
+                            systemImage: store.settings.slideCaptureMode == mode ? "checkmark" : mode.icon
+                        )
+                    }
+                }
+                Button {
+                    SlidePickerPanelController.shared.toggle(relativeTo: barController.currentPanel)
+                } label: {
+                    Label(
+                        L10n.t("ตั้งค่าหน้าต่าง & Auto Slide…", "Target Window & Auto Slide…"),
+                        systemImage: "macwindow.badge.plus"
+                    )
+                }
+            }
             Section(L10n.t("รูปทรงแถบลอย", "Bar Shape")) {
                 Button {
                     barController.setOrientation(.horizontal)
@@ -1122,35 +1314,44 @@ struct FloatingMeetingBarView: View {
                 Button {
                     barController.snapToAnchor(.left)
                 } label: {
-                    Label(L10n.t("ชิดซ้าย", "Left"), systemImage: "arrow.left.to.line")
+                    Label(
+                        L10n.t("ชิดซ้าย", "Left"),
+                        systemImage: barController.anchor == .left ? "checkmark" : "arrow.left.to.line"
+                    )
                 }
                 Button {
                     barController.snapToAnchor(.center)
                 } label: {
-                    Label(L10n.t("ตรงกลาง", "Center"), systemImage: "align.horizontal.center")
+                    Label(
+                        L10n.t("ตรงกลาง", "Center"),
+                        systemImage: barController.anchor == .center ? "checkmark" : "align.horizontal.center"
+                    )
                 }
                 Button {
                     barController.snapToAnchor(.right)
                 } label: {
-                    Label(L10n.t("ชิดขวา", "Right"), systemImage: "arrow.right.to.line")
+                    Label(
+                        L10n.t("ชิดขวา", "Right"),
+                        systemImage: barController.anchor == .right ? "checkmark" : "arrow.right.to.line"
+                    )
                 }
             }
         } label: {
-            Image(systemName: barController.orientation == .vertical ? "rectangle.split.2x1" : "slider.horizontal.3")
-                .font(.system(size: 11, weight: .semibold))
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(Color(nsColor: NSColor(hex: 0xCBD5E1)))
-                .frame(width: 28, height: 28)
+                .frame(width: size, height: size)
                 .background(Color.white.opacity(0.10))
                 .clipShape(Circle())
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .frame(width: 28, height: 28)
-        .help(L10n.t("เปลี่ยนตำแหน่ง (ซ้าย/กลาง/ขวา) หรือทรงแนวตั้ง/แนวนอน", "Change position (Left/Center/Right) or Vertical/Horizontal shape"))
+        .frame(width: size, height: size)
+        .help(L10n.t("ตัวเลือกเพิ่มเติม (โหมดเก็บสไลด์, รูปทรงแถบ, ตำแหน่ง)", "More options (Slide capture mode, bar shape, snap position)"))
     }
 
     private var compactVerticalBar: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             FloatingBarDragGrip(isVertical: true)
                 .frame(width: 28, height: 12)
                 .help(L10n.t("ลากเพื่อย้ายตำแหน่งแถบลอย", "Drag to move floating bar"))
@@ -1200,7 +1401,7 @@ struct FloatingMeetingBarView: View {
             .buttonStyle(.plain)
             .help(L10n.t("ปักหมุดไฮไลต์ช่วงเวลานี้", "Bookmark highlight at current timestamp"))
 
-            // Slide Capture + Picker
+            // Slide Capture + Gallery (mode picker moved to overflow menu)
             VStack(spacing: 2) {
                 Button {
                     Task { await WipaCoordinator.shared.captureMeetingSlide() }
@@ -1216,7 +1417,7 @@ struct FloatingMeetingBarView: View {
                                 .fill(Color(nsColor: NSColor(hex: 0x34D399)))
                                 .frame(width: 7, height: 7)
                         } else {
-                            Image(systemName: store.settings.slideCaptureMode.icon)
+                            Image(systemName: "camera.fill")
                                 .font(.system(size: 11.5, weight: .semibold))
                         }
                         if !systemCapture.capturedSlides.isEmpty {
@@ -1230,21 +1431,24 @@ struct FloatingMeetingBarView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(systemCapture.isCapturingSlide)
+                .help(L10n.t("เก็บสไลด์ (\(store.settings.slideCaptureMode.displayName)) • คีย์ลัด \(store.settings.slideCaptureHotkey.symbolLabel)", "Capture Slide (\(store.settings.slideCaptureMode.displayName)) • \(store.settings.slideCaptureHotkey.symbolLabel)"))
 
                 Rectangle()
                     .fill(Color.white.opacity(0.22))
                     .frame(width: 24, height: 1)
 
                 Button {
-                    SlidePickerPanelController.shared.toggle(relativeTo: barController.currentPanel)
+                    barController.toggleSlideGallery()
                 } label: {
-                    Image(systemName: slidePicker.isVisible ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.95))
-                        .frame(width: 38, height: 16)
+                    Image(systemName: barController.isSlideGalleryVisible ? "photo.stack.fill" : "photo.stack")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(barController.isSlideGalleryVisible ? Color(nsColor: NSColor(hex: 0x34D399)) : .white.opacity(0.95))
+                        .frame(width: 38, height: 22)
+                        .background(barController.isSlideGalleryVisible ? Color.white.opacity(0.20) : Color.clear)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help(L10n.t("เปิด/ปิดแกลเลอรีสไลด์ที่เก็บแล้ว", "Show/Hide Captured Slides Gallery"))
             }
             .background(
                 LinearGradient(
@@ -1259,8 +1463,11 @@ struct FloatingMeetingBarView: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-            // Layout & Position menu
-            layoutMenuButton
+            // Live Caption toggle
+            liveCaptionToggleButton(size: 30)
+
+            // Overflow menu (Slide Capture Mode, Bar Shape, Snap Position)
+            overflowMenuButton(size: 28)
 
             // Toggle main window
             Button {
@@ -1271,11 +1478,14 @@ struct FloatingMeetingBarView: View {
                       : "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(barController.isMainWindowVisible ? WipaTheme.prismCyan : Color(nsColor: NSColor(hex: 0xCBD5E1)))
-                    .frame(width: 32, height: 32)
+                    .frame(width: 30, height: 30)
                     .background(barController.isMainWindowVisible ? WipaTheme.prismCyan.opacity(0.18) : Color.white.opacity(0.10))
                     .clipShape(Circle())
             }
             .buttonStyle(.plain)
+            .help(barController.isMainWindowVisible
+                  ? L10n.t("ซ่อนหน้าต่าง Wipa เหลือเฉพาะแถบลอย", "Hide Wipa window (mini-bar only)")
+                  : L10n.t("เปิดหน้าต่าง Wipa เต็มจอ", "Show main Wipa window"))
 
             Spacer(minLength: 2)
 
@@ -1319,8 +1529,8 @@ struct FloatingMeetingBarView: View {
             .buttonStyle(.plain)
             .help(L10n.t("หยุดอัดและสรุปการประชุม", "Stop & summarize meeting"))
         }
-        .padding(.vertical, 12)
-        .frame(width: 68, height: 388)
+        .padding(.vertical, 10)
+        .frame(width: 68, height: 414)
         .background(
             ZStack {
                 VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow)
@@ -1330,6 +1540,7 @@ struct FloatingMeetingBarView: View {
                     startPoint: .top,
                     endPoint: .center
                 )
+                FloatingBarDragSurface()
             }
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         )
@@ -1447,6 +1658,244 @@ struct FloatingMeetingBarView: View {
         )
     }
 
+    private var slideGalleryDrawer: some View {
+        let slides = systemCapture.capturedSlides
+        let indexedSlides = slides.enumerated().map { (index: $0.offset + 1, slide: $0.element) }.reversed()
+        let isVertical = barController.orientation == .vertical
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "photo.stack.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: NSColor(hex: 0xA78BFA)))
+
+                Text(L10n.t("สไลด์ที่เก็บแล้ว (\(slides.count))", "Captured Slides (\(slides.count))"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: NSColor(hex: 0xF8FAFC)))
+
+                if autoSlide.isRunning && !autoSlide.lastStatusNote.isEmpty {
+                    Text("• \(autoSlide.lastStatusNote)")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color(nsColor: NSColor(hex: 0x94A3B8)))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    Task { await WipaCoordinator.shared.captureMeetingSlide() }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(L10n.t("เก็บตอนนี้", "Capture"))
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(Color(nsColor: NSColor(hex: 0x7C3AED, alpha: 0.75)))
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(systemCapture.isCapturingSlide)
+
+                Button {
+                    pendingDeleteSlideID = nil
+                    barController.setSlideGalleryVisible(false)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color(nsColor: NSColor(hex: 0x94A3B8)))
+                        .frame(width: 20, height: 20)
+                        .background(Color.white.opacity(0.08))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("ซ่อนแกลเลอรีสไลด์", "Hide Slide Gallery"))
+            }
+
+            if slides.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "rectangle.dashed")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(nsColor: NSColor(hex: 0x64748B)))
+                    Text(L10n.t(
+                        "ยังไม่มีสไลด์ที่เก็บในรอบนี้ — กด \(store.settings.slideCaptureHotkey.symbolLabel) หรือรอ Auto Slide จับภาพ",
+                        "No slides captured yet — press \(store.settings.slideCaptureHotkey.symbolLabel) or wait for Auto Slide"
+                    ))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(nsColor: NSColor(hex: 0x94A3B8)))
+                    .lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if isVertical {
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(spacing: 8) {
+                        ForEach(Array(indexedSlides), id: \.slide.id) { item in
+                            slideGalleryCard(slide: item.slide, index: item.index, isNewest: item.index == slides.count, thumbWidth: 274, thumbHeight: 104)
+                        }
+                    }
+                    .padding(.trailing, 2)
+                }
+            } else {
+                ScrollView(.horizontal, showsIndicators: true) {
+                    LazyHStack(spacing: 8) {
+                        ForEach(Array(indexedSlides), id: \.slide.id) { item in
+                            slideGalleryCard(slide: item.slide, index: item.index, isNewest: item.index == slides.count, thumbWidth: 142, thumbHeight: 80)
+                        }
+                    }
+                    .padding(.bottom, 2)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(width: isVertical ? 310 : 656, height: isVertical ? 360 : 134)
+        .background(
+            ZStack {
+                VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow)
+                WipaTheme.hudBackground
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.24), lineWidth: 1)
+        )
+    }
+
+    private func slideGalleryCard(
+        slide: MeetingSlideSnapshot,
+        index: Int,
+        isNewest: Bool,
+        thumbWidth: CGFloat,
+        thumbHeight: CGFloat
+    ) -> some View {
+        let imgURL = store.slideURL(for: slide.imageFileName)
+        let isConfirmingDelete = pendingDeleteSlideID == slide.id
+
+        return VStack(alignment: .leading, spacing: 4) {
+            ZStack(alignment: .topLeading) {
+                FloatingSlideThumbnailView(url: imgURL, width: thumbWidth, height: thumbHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(
+                                isNewest ? Color(nsColor: NSColor(hex: 0x34D399, alpha: 0.9)) : Color.white.opacity(0.22),
+                                lineWidth: isNewest ? 1.5 : 0.8
+                            )
+                    )
+                    .onTapGesture {
+                        NSWorkspace.shared.open(imgURL)
+                    }
+
+                HStack(spacing: 4) {
+                    Text("#\(index)")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.black.opacity(0.68))
+                        .clipShape(Capsule())
+
+                    if slide.isAutoCaptured {
+                        Text("Auto")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(Color(nsColor: NSColor(hex: 0x34D399)))
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 2)
+                            .background(Color.black.opacity(0.68))
+                            .clipShape(Capsule())
+                    }
+
+                    Spacer(minLength: 2)
+
+                    Button {
+                        systemCapture.toggleSlideStar(slide.id)
+                    } label: {
+                        Image(systemName: slide.isStarred ? "star.fill" : "star")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(slide.isStarred ? Color(nsColor: NSColor(hex: 0xFBBF24)) : .white.opacity(0.85))
+                            .frame(width: 18, height: 18)
+                            .background(slide.isStarred ? Color(nsColor: NSColor(hex: 0xF59E0B, alpha: 0.28)) : Color.black.opacity(0.62))
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(slide.isStarred ? L10n.t("เอาดาวออก", "Remove star") : L10n.t("ติดดาวสไลด์นี้", "Star this slide"))
+
+                    if isConfirmingDelete {
+                        HStack(spacing: 3) {
+                            Button {
+                                pendingDeleteSlideID = nil
+                                systemCapture.removeCapturedSlide(slide, store: store)
+                            } label: {
+                                Text(L10n.t("ลบ", "Del"))
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(Color(nsColor: NSColor(hex: 0xE11D48)))
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                pendingDeleteSlideID = nil
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 16, height: 16)
+                                    .background(Color.black.opacity(0.72))
+                                    .clipShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } else {
+                        Button {
+                            pendingDeleteSlideID = slide.id
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(Color(nsColor: NSColor(hex: 0xFDA4AF)))
+                                .frame(width: 18, height: 18)
+                                .background(Color.black.opacity(0.62))
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.t("ลบสไลด์นี้", "Delete slide"))
+                    }
+                }
+                .padding(4)
+            }
+            .frame(width: thumbWidth, height: thumbHeight)
+
+            HStack(spacing: 4) {
+                Text(formatDuration(slide.timestamp))
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Color(nsColor: NSColor(hex: 0xCBD5E1)))
+                if isNewest {
+                    Text(L10n.t("ล่าสุด", "Latest"))
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Color(nsColor: NSColor(hex: 0x34D399)))
+                }
+                Spacer(minLength: 2)
+                Button {
+                    NSWorkspace.shared.open(imgURL)
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(Color(nsColor: NSColor(hex: 0x94A3B8)))
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("เปิดดูรูปใหญ่", "Open full image"))
+            }
+            .frame(width: thumbWidth)
+        }
+    }
+
     private func slidePreviewToast(_ slide: MeetingSlideSnapshot) -> some View {
         let imgURL = store.slideURL(for: slide.imageFileName)
         let slideIndex = (systemCapture.capturedSlides.firstIndex(where: { $0.id == slide.id }) ?? 0) + 1
@@ -1496,6 +1945,23 @@ struct FloatingMeetingBarView: View {
                     .lineLimit(1)
 
                 HStack(spacing: 8) {
+                    Button {
+                        systemCapture.toggleSlideStar(slide.id)
+                    } label: {
+                        Label(
+                            slide.isStarred ? L10n.t("ติดดาวแล้ว", "Starred") : L10n.t("ติดดาว", "Star"),
+                            systemImage: slide.isStarred ? "star.fill" : "star"
+                        )
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(slide.isStarred ? Color(nsColor: NSColor(hex: 0xFDE68A)) : .white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(slide.isStarred ? Color(nsColor: NSColor(hex: 0xF59E0B, alpha: 0.30)) : Color.white.opacity(0.14))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(slide.isStarred ? L10n.t("เอาดาวออกจากสไลด์นี้", "Unstar this slide") : L10n.t("ติดดาวสไลด์สำคัญนี้", "Star this slide as important"))
+
                     Button {
                         NSWorkspace.shared.open(imgURL)
                     } label: {
@@ -1564,5 +2030,70 @@ struct FloatingMeetingBarView: View {
     private func formatDuration(_ t: TimeInterval) -> String {
         let total = Int(t)
         return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+}
+
+/// Initiates native window dragging only on the visible floating bar surface so transparent panel regions remain click-through.
+private struct FloatingBarDragSurface: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        DragHandleNSView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class DragHandleNSView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            window?.performDrag(with: event)
+        }
+    }
+}
+
+/// Loads and downscales slide thumbnails asynchronously off the main thread so the floating gallery stays smooth.
+private struct FloatingSlideThumbnailView: View {
+    let url: URL
+    let width: CGFloat
+    let height: CGFloat
+
+    @State private var image: NSImage? = nil
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: width, height: height)
+                    .clipped()
+            } else {
+                Color.white.opacity(0.08)
+                    .overlay(
+                        Image(systemName: "photo")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.white.opacity(0.45))
+                    )
+            }
+        }
+        .frame(width: width, height: height)
+        .task(id: url) {
+            let targetURL = url
+            let maxPx = max(width, height) * 2.0
+            let loaded: NSImage? = await Task.detached(priority: .utility) {
+                guard let source = CGImageSourceCreateWithURL(targetURL as CFURL, nil) else {
+                    return NSImage(contentsOf: targetURL)
+                }
+                let opts: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: Int(maxPx)
+                ]
+                if let cgThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) {
+                    return NSImage(cgImage: cgThumb, size: NSSize(width: cgThumb.width, height: cgThumb.height))
+                }
+                return NSImage(contentsOf: targetURL)
+            }.value
+            self.image = loaded
+        }
     }
 }

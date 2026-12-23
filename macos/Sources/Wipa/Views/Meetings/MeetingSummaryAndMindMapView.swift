@@ -92,9 +92,11 @@ extension MeetingsView {
                                         } label: {
                                             Label(L10n.t("ส่งไปผู้ช่วยวิภา", "Send to Assistant"), systemImage: "arrow.right.circle.fill")
                                                 .font(.caption)
+                                                .lineLimit(1)
                                         }
                                         .buttonStyle(.bordered)
                                         .controlSize(.small)
+                                        .fixedSize()
                                     }
                                     .padding(10)
                                     .background(Color.secondary.opacity(0.07))

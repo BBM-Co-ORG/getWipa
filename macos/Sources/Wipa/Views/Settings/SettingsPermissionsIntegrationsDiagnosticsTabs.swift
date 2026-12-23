@@ -2,7 +2,129 @@ import SwiftUI
 import AppKit
 
 extension SettingsView {
-    // MARK: - Tab 3: Permissions & Hotkeys
+    // MARK: - Tab 3: Meetings Settings
+
+    var meetingsSettingsTabContent: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            settingsCard(title: L10n.t("การตรวจจับและควบคุมการบันทึกประชุม", "Meeting Detection & Recording Guards"), icon: "waveform.badge.mic") {
+                Toggle(L10n.t("ย่อหน้าต่าง Wipa เป็นแถบลอยอัตโนมัติเมื่อเริ่มอัดเสียงประชุม (มองเห็นสไลด์เต็มจอ)", "Auto-minimize Wipa into Floating Mini-Bar when recording meetings"), isOn: $store.settings.autoMinimizeOnMeetingRecord)
+                    .font(.caption)
+
+                Toggle(L10n.t("ตรวจจับการประชุมอัตโนมัติ (Zoom / Meet / Teams / Slack Huddle) แล้วถามก่อนเริ่มอัด", "Auto-detect active meetings (Zoom / Meet / Teams / Slack Huddle) and prompt to record"), isOn: $store.settings.enableAutoMeetingDetection)
+                    .font(.caption)
+
+                if !store.settings.ignoredMeetingApps.isEmpty {
+                    HStack(spacing: 8) {
+                        Text(L10n.t("แอปที่ปิดการแจ้งเตือน: \(store.settings.ignoredMeetingApps.count) รายการ", "Ignored meeting apps: \(store.settings.ignoredMeetingApps.count)"))
+                            .font(.caption2)
+                            .foregroundStyle(WipaTheme.textSecondary)
+                        Button(L10n.t("รีเซ็ต", "Reset")) {
+                            store.settings.ignoredMeetingApps = []
+                        }
+                        .font(.caption2.bold())
+                        .buttonStyle(.borderless)
+                    }
+                    .padding(.leading, 20)
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Toggle(L10n.t("เตือนเมื่อเงียบต่อเนื่องขณะอัดประชุม (Silence Guard)", "Prompt when silent during recording (Silence Guard)"), isOn: $store.settings.enableSilenceGuard)
+                            .font(.caption)
+                        Spacer(minLength: 8)
+                        if store.settings.enableSilenceGuard {
+                            Picker("", selection: $store.settings.silenceGuardMinutes) {
+                                Text(L10n.t("3 นาที", "3 min")).tag(3)
+                                Text(L10n.t("5 นาที", "5 min")).tag(5)
+                                Text(L10n.t("10 นาที", "10 min")).tag(10)
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .frame(width: 92)
+                        }
+                    }
+
+                    if store.settings.enableSilenceGuard {
+                        Toggle(
+                            L10n.t(
+                                "แสดงนับถอยหลัง 10 วิ และหยุดการบันทึกอัตโนมัติหากไม่มีการตอบสนอง (รวมตรวจจับข้อความซ้ำจากเสียงรบกวน)",
+                                "Show 10s countdown and auto-stop if no response (also catches silence hallucination loops)"
+                            ),
+                            isOn: $store.settings.silenceGuardAutoStop
+                        )
+                        .font(.caption)
+                        .foregroundStyle(WipaTheme.textSecondary)
+                        .padding(.leading, 20)
+                    }
+
+                    HStack(spacing: 10) {
+                        Text(L10n.t("เพดานเวลาอัดสูงสุดต่อครั้ง (Max Duration Cap)", "Max Recording Duration Cap"))
+                            .font(.caption)
+                        Spacer(minLength: 8)
+                        Picker("", selection: $store.settings.maxRecordingHours) {
+                            Text(L10n.t("2 ชม.", "2 hrs")).tag(2)
+                            Text(L10n.t("4 ชม.", "4 hrs")).tag(4)
+                            Text(L10n.t("6 ชม.", "6 hrs")).tag(6)
+                            Text(L10n.t("8 ชม.", "8 hrs")).tag(8)
+                            Text(L10n.t("ไม่จำกัด", "Off")).tag(0)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(width: 92)
+                    }
+
+                    Toggle(
+                        L10n.t(
+                            "ข้ามการเรียก Paid AI สรุปอัตโนมัติเมื่อหยุดเองหรือไฟล์ยาวกว่า 2 ชม. (ให้ลบช่วงเงียบก่อนแล้วกด Summarize เอง)",
+                            "Skip auto-summarize on unattended auto-stop or >2h recordings (trim quiet sections first)"
+                        ),
+                        isOn: $store.settings.skipAutoSummarizeOnUnattendedStop
+                    )
+                    .font(.caption)
+                }
+            }
+
+            settingsCard(title: L10n.t("โหมดประมวลผลระหว่างประชุม (Live Meeting Mode)", "Live Meeting Processing Mode"), icon: "captions.bubble.fill") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Picker(L10n.t("โหมดระหว่างประชุม", "Live Mode"), selection: $store.settings.meetingLiveMode) {
+                        ForEach(MeetingLiveMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+
+                    if store.settings.meetingLiveMode != .postOnly {
+                        Picker(L10n.t("หลังจบประชุม", "Post-Meeting ASR"), selection: $store.settings.postMeetingASRReuse) {
+                            ForEach(PostMeetingASRReuseMode.allCases) { reuse in
+                                Text(reuse.displayName).tag(reuse)
+                            }
+                        }
+
+                        Toggle(L10n.t("แสดงคำบรรยายสด (Live Caption) 1–2 บรรทัดบน Floating Mini-Bar", "Show 1–2 line Live Caption on Floating Mini-Bar"), isOn: $store.settings.showLiveCaptionOnMiniBar)
+                            .font(.caption)
+
+                        if store.settings.meetingLiveMode == .liveCopilot {
+                            Toggle(
+                                L10n.t(
+                                    "สรุปช่วงประชุมอัตโนมัติระหว่างอัด (ปิดเพื่อประหยัดค่า API)",
+                                    "Auto-summarize meeting blocks in background (turn off to save API cost)"
+                                ),
+                                isOn: $store.settings.enableLiveMeetingDigest
+                            )
+                            .font(.caption)
+                        }
+
+                        Text(L10n.t("ระบบจะตัดส่งตามจังหวะเงียบทุก ~15–25 วิ และใช้ข้อความที่ถอดสดต่อตอนจบ + รันแยกผู้พูดออฟไลน์ (Pyannote/TitaNet ฟรี) เพื่อไม่จ่ายค่า API ซ้ำซ้อน", "Chunks audio on silence (~15–25s) and reuses the live transcript at finalize with local Pyannote/TitaNet speaker alignment to avoid double-billing."))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Tab 4: Permissions & Hotkeys
 
     var permissionsHotkeysTabContent: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -124,122 +246,6 @@ extension SettingsView {
                         Toggle(L10n.t("แตะปุ่ม Hold-to-Talk 2 ที เพื่อล็อกพูดแบบแฮนด์ฟรี", "Double-tap Hold-to-Talk key to lock hands-free"), isOn: $store.settings.enableDoubleTapHandsFree)
                             .font(.caption)
                             .disabled(store.settings.holdToTalkKey == .disabled)
-                    }
-                }
-
-                Toggle(L10n.t("ย่อหน้าต่าง Wipa เป็นแถบลอยอัตโนมัติเมื่อเริ่มอัดเสียงประชุม (มองเห็นสไลด์เต็มจอ)", "Auto-minimize Wipa into Floating Mini-Bar when recording meetings"), isOn: $store.settings.autoMinimizeOnMeetingRecord)
-                    .font(.caption)
-
-                Toggle(L10n.t("ตรวจจับการประชุมอัตโนมัติ (Zoom / Meet / Teams / Slack Huddle) แล้วถามก่อนเริ่มอัด", "Auto-detect active meetings (Zoom / Meet / Teams / Slack Huddle) and prompt to record"), isOn: $store.settings.enableAutoMeetingDetection)
-                    .font(.caption)
-
-                if !store.settings.ignoredMeetingApps.isEmpty {
-                    HStack(spacing: 8) {
-                        Text(L10n.t("แอปที่ปิดการแจ้งเตือน: \(store.settings.ignoredMeetingApps.count) รายการ", "Ignored meeting apps: \(store.settings.ignoredMeetingApps.count)"))
-                            .font(.caption2)
-                            .foregroundStyle(WipaTheme.textSecondary)
-                        Button(L10n.t("รีเซ็ต", "Reset")) {
-                            store.settings.ignoredMeetingApps = []
-                        }
-                        .font(.caption2.bold())
-                        .buttonStyle(.borderless)
-                    }
-                    .padding(.leading, 20)
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 10) {
-                        Toggle(L10n.t("เตือนเมื่อเงียบต่อเนื่องขณะอัดประชุม (Silence Guard)", "Prompt when silent during recording (Silence Guard)"), isOn: $store.settings.enableSilenceGuard)
-                            .font(.caption)
-                        Spacer(minLength: 8)
-                        if store.settings.enableSilenceGuard {
-                            Picker("", selection: $store.settings.silenceGuardMinutes) {
-                                Text(L10n.t("3 นาที", "3 min")).tag(3)
-                                Text(L10n.t("5 นาที", "5 min")).tag(5)
-                                Text(L10n.t("10 นาที", "10 min")).tag(10)
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                            .frame(width: 92)
-                        }
-                    }
-
-                    if store.settings.enableSilenceGuard {
-                        Toggle(
-                            L10n.t(
-                                "แสดงนับถอยหลัง 10 วิ และหยุดการบันทึกอัตโนมัติหากไม่มีการตอบสนอง (รวมตรวจจับข้อความซ้ำจากเสียงรบกวน)",
-                                "Show 10s countdown and auto-stop if no response (also catches silence hallucination loops)"
-                            ),
-                            isOn: $store.settings.silenceGuardAutoStop
-                        )
-                        .font(.caption)
-                        .foregroundStyle(WipaTheme.textSecondary)
-                        .padding(.leading, 20)
-                    }
-
-                    HStack(spacing: 10) {
-                        Text(L10n.t("เพดานเวลาอัดสูงสุดต่อครั้ง (Max Duration Cap)", "Max Recording Duration Cap"))
-                            .font(.caption)
-                        Spacer(minLength: 8)
-                        Picker("", selection: $store.settings.maxRecordingHours) {
-                            Text(L10n.t("2 ชม.", "2 hrs")).tag(2)
-                            Text(L10n.t("4 ชม.", "4 hrs")).tag(4)
-                            Text(L10n.t("6 ชม.", "6 hrs")).tag(6)
-                            Text(L10n.t("8 ชม.", "8 hrs")).tag(8)
-                            Text(L10n.t("ไม่จำกัด", "Off")).tag(0)
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .frame(width: 92)
-                    }
-
-                    Toggle(
-                        L10n.t(
-                            "ข้ามการเรียก Paid AI สรุปอัตโนมัติเมื่อหยุดเองหรือไฟล์ยาวกว่า 2 ชม. (ให้ลบช่วงเงียบก่อนแล้วกด Summarize เอง)",
-                            "Skip auto-summarize on unattended auto-stop or >2h recordings (trim quiet sections first)"
-                        ),
-                        isOn: $store.settings.skipAutoSummarizeOnUnattendedStop
-                    )
-                    .font(.caption)
-                }
-
-                Divider()
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(L10n.t("โหมดประมวลผลระหว่างประชุม (Live Meeting Mode)", "Live Meeting Processing Mode"))
-                        .font(.caption.bold())
-                        .foregroundStyle(WipaTheme.textSecondary)
-
-                    Picker(L10n.t("โหมดระหว่างประชุม", "Live Mode"), selection: $store.settings.meetingLiveMode) {
-                        ForEach(MeetingLiveMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
-                        }
-                    }
-
-                    if store.settings.meetingLiveMode != .postOnly {
-                        Picker(L10n.t("หลังจบประชุม", "Post-Meeting ASR"), selection: $store.settings.postMeetingASRReuse) {
-                            ForEach(PostMeetingASRReuseMode.allCases) { reuse in
-                                Text(reuse.displayName).tag(reuse)
-                            }
-                        }
-
-                        Toggle(L10n.t("แสดงคำบรรยายสด (Live Caption) 1–2 บรรทัดบน Floating Mini-Bar", "Show 1–2 line Live Caption on Floating Mini-Bar"), isOn: $store.settings.showLiveCaptionOnMiniBar)
-                            .font(.caption)
-
-                        if store.settings.meetingLiveMode == .liveCopilot {
-                            Toggle(
-                                L10n.t(
-                                    "สรุปช่วงประชุมอัตโนมัติระหว่างอัด (ปิดเพื่อประหยัดค่า API)",
-                                    "Auto-summarize meeting blocks in background (turn off to save API cost)"
-                                ),
-                                isOn: $store.settings.enableLiveMeetingDigest
-                            )
-                            .font(.caption)
-                        }
-
-                        Text(L10n.t("ระบบจะตัดส่งตามจังหวะเงียบทุก ~15–25 วิ และใช้ข้อความที่ถอดสดต่อตอนจบ + รันแยกผู้พูดออฟไลน์ (Pyannote/TitaNet ฟรี) เพื่อไม่จ่ายค่า API ซ้ำซ้อน", "Chunks audio on silence (~15–25s) and reuses the live transcript at finalize with local Pyannote/TitaNet speaker alignment to avoid double-billing."))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
                     }
                 }
 

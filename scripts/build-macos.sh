@@ -120,8 +120,15 @@ cat > "${CONTENTS_DIR}/Info.plist" << EOF
 </plist>
 EOF
 
-echo "==> Signing ${APP_BUNDLE} with bundle identifier com.wipa.macos..."
-codesign --force --deep --sign - --identifier "com.wipa.macos" "${APP_BUNDLE}"
+SIGN_IDENTITY="${WIPA_SIGN_IDENTITY:--}"
+if [ "${SIGN_IDENTITY}" = "-" ]; then
+    echo "==> Signing ${APP_BUNDLE} with ad-hoc signature (com.wipa.macos)..."
+    echo "    Tip: set WIPA_SIGN_IDENTITY=\"Your Cert Name\" to preserve macOS TCC permissions across rebuilds."
+    codesign --force --deep --sign - --identifier "com.wipa.macos" "${APP_BUNDLE}"
+else
+    echo "==> Signing ${APP_BUNDLE} with identity '${SIGN_IDENTITY}' (com.wipa.macos)..."
+    codesign --force --deep --sign "${SIGN_IDENTITY}" --identifier "com.wipa.macos" "${APP_BUNDLE}"
+fi
 
 echo "==> Done! App bundle created at: ${APP_BUNDLE}"
 echo "    Launch with: open \"${APP_BUNDLE}\""

@@ -5,24 +5,7 @@ extension SettingsView {
 
     var aiModelsTabContent: some View {
         VStack(alignment: .leading, spacing: 14) {
-            collapsiblePresetBar
-
-            if showPresetPicker {
-                SimpleSettingsPresetView(
-                    draft: $draft,
-                    showAdvancedRouting: $showAdvancedRouting,
-                    hasUnsavedChanges: isPresetStaged && hasUnsavedPreset,
-                    preferredCloudOrCLIProvider: preferredPresetCloudProvider,
-                    showAdvancedToggle: false,
-                    showSaveBar: false,
-                    onSave: saveAllAIModelChanges,
-                    onRevert: revertAllAIModelChanges,
-                    onSelectPreset: {
-                        isPresetStaged = true
-                    }
-                )
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
+            currentModeStatusPill
 
             livePipelineStrip
 
@@ -32,7 +15,7 @@ extension SettingsView {
             case .llm:
                 VStack(alignment: .leading, spacing: 14) {
                     activeAIEngineCard
-                    aiProviderCard
+                    advancedProviderCredentialsSection
                 }
             case .ocr:
                 ocrEngineCard
@@ -43,11 +26,126 @@ extension SettingsView {
         .onChange(of: draft.provider) { _, newProvider in
             if newProvider.isRealLLM {
                 editingConnectionProvider = newProvider
+                if AIService.shared.configurationIssue(settings: draft) != nil {
+                    showProviderCredentials = true
+                }
             }
             aiTestResult = nil
         }
         .onChange(of: editingConnectionProvider) { _, _ in
             aiTestResult = nil
+        }
+    }
+
+    private var currentModeStatusPill: some View {
+        let matched = SimpleSettingsPreset.matchingPreset(for: draft)
+        return HStack(spacing: 8) {
+            Image(systemName: "wand.and.stars")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(WipaTheme.aiInk)
+
+            Text(L10n.t("โหมดปัจจุบัน:", "Current Mode:"))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(WipaTheme.textSecondary)
+
+            if let matched {
+                WipaPillBadge(
+                    text: matched.title,
+                    icon: matched.icon,
+                    ink: matched.accentInk,
+                    tint: matched.accentSoft
+                )
+            } else {
+                WipaPillBadge(
+                    text: L10n.t("กำหนดเอง (Custom)", "Custom"),
+                    icon: "slider.horizontal.3",
+                    ink: WipaTheme.aiInk,
+                    tint: WipaTheme.aiSoft
+                )
+            }
+
+            Spacer()
+
+            Button {
+                showPresetPicker = true
+                store.selectedSettingsTab = .general
+            } label: {
+                HStack(spacing: 4) {
+                    Text(L10n.t("เปลี่ยนใน ทั่วไป", "Change in General"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                }
+                .foregroundStyle(WipaTheme.aiInk)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(WipaTheme.subtle)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(WipaTheme.borderHairline, lineWidth: 0.8)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private var advancedProviderCredentialsSection: some View {
+        let isExpanded = showProviderCredentials || hasUnsavedConnections
+        let activeNeedsSetup = draft.provider.isRealLLM && !isDraftLLMReady
+        return VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    showProviderCredentials.toggle()
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(WipaTheme.aiInk)
+                    Image(systemName: "key.horizontal.fill")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(WipaTheme.aiInk)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L10n.t("ตั้งค่าการเชื่อมต่อ & API Keys ขั้นสูง (Provider Credentials)", "Advanced: Provider Credentials & API Keys"))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(WipaTheme.textPrimary)
+                        Text(L10n.t("กรอก API Key, Base URL, พาธ CLI และทดสอบการเชื่อมต่อ", "Configure API keys, custom endpoints, CLI paths, and test connections"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(WipaTheme.textSecondary)
+                    }
+                    Spacer()
+                    if hasUnsavedConnections {
+                        WipaPillBadge(
+                            text: L10n.t("ยังไม่บันทึก", "Unsaved"),
+                            ink: WipaTheme.agentInk,
+                            tint: WipaTheme.agentSoft
+                        )
+                    } else if activeNeedsSetup {
+                        WipaPillBadge(
+                            text: L10n.t("ต้องตั้งค่าเพิ่ม", "Needs Setup"),
+                            ink: WipaTheme.agentInk,
+                            tint: WipaTheme.agentSoft
+                        )
+                    } else {
+                        WipaPillBadge(
+                            text: L10n.t("พร้อมใช้งาน", "Ready"),
+                            ink: WipaTheme.statusReady,
+                            tint: WipaTheme.statusReady.opacity(0.14)
+                        )
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .wipaCard(cornerRadius: 12, padding: 0)
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                aiProviderCard
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
     }
 
@@ -103,10 +201,10 @@ extension SettingsView {
     }
 
     private var livePipelineStrip: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             pipelineStepCard(
                 stepNumber: "1",
-                title: L10n.t("ฟังเสียง (ASR)", "Speech (ASR)"),
+                title: L10n.t("ฟังเสียง", "ASR"),
                 icon: "waveform",
                 activeSummary: activeASRSummary,
                 isReady: isDraftASRReady,
@@ -117,12 +215,12 @@ extension SettingsView {
             }
 
             Image(systemName: "chevron.right")
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: 8.5, weight: .bold))
                 .foregroundStyle(WipaTheme.textTertiary)
 
             pipelineStepCard(
                 stepNumber: "2",
-                title: L10n.t("เกลาคำ & คิด (LLM)", "AI (LLM)"),
+                title: L10n.t("เกลาคำ", "LLM"),
                 icon: "sparkles",
                 activeSummary: activeLLMSummary,
                 isReady: isDraftLLMReady,
@@ -133,12 +231,12 @@ extension SettingsView {
             }
 
             Image(systemName: "chevron.right")
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: 8.5, weight: .bold))
                 .foregroundStyle(WipaTheme.textTertiary)
 
             pipelineStepCard(
                 stepNumber: "3",
-                title: L10n.t("อ่านสไลด์ (OCR)", "Slide OCR"),
+                title: L10n.t("สไลด์", "OCR"),
                 icon: "doc.viewfinder",
                 activeSummary: activeOCRSummary,
                 isReady: isDraftOCRReady,
@@ -149,7 +247,7 @@ extension SettingsView {
             }
 
             Image(systemName: "chevron.right")
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: 8.5, weight: .bold))
                 .foregroundStyle(WipaTheme.textTertiary)
 
             let monthSummary = AIUsageTracker.shared.summary(for: .thisMonth)
@@ -164,7 +262,7 @@ extension SettingsView {
             }()
             pipelineStepCard(
                 stepNumber: "4",
-                title: L10n.t("ใช้งาน & ค่าใช้จ่าย", "Usage & Cost"),
+                title: L10n.t("ค่าใช้จ่าย", "Cost"),
                 icon: "chart.bar.doc.horizontal",
                 activeSummary: usageSummaryText,
                 isReady: true,
@@ -401,6 +499,76 @@ extension SettingsView {
 
                     SecureField(L10n.t("API Key (เว้นว่างได้สำหรับ Local Ollama)", "API Key (optional for Local Ollama)"), text: $draft.openThaiLLMAPIKey)
                         .textFieldStyle(.roundedBorder)
+
+                    // Local Ollama Background Lifecycle Controls (Auto + Manual)
+                    if localOllama.isLocalOllamaURL(draft.openThaiLLMBaseURL) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Toggle(
+                                L10n.t(
+                                    "เปิด Ollama อัตโนมัติในพื้นหลังเมื่อเปิด Wipa (และปิดเมื่อออกจากแอป)",
+                                    "Auto-start Ollama in background on launch (stops cleanly on Quit)"
+                                ),
+                                isOn: $draft.autoStartLocalOllama
+                            )
+                            .font(.caption)
+
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(openThai.llmReachable ? WipaTheme.statusReady : (localOllama.isStarting ? WipaTheme.agentIcon : WipaTheme.statusRecording))
+                                    .frame(width: 8, height: 8)
+
+                                Text(
+                                    localOllama.isStarting
+                                        ? L10n.t("กำลังเปิด Ollama ในพื้นหลัง...", "Starting Ollama...")
+                                        : (openThai.llmReachable
+                                           ? (localOllama.isManagedByWipa
+                                              ? L10n.t("Ollama ทำงานอยู่ (จัดการโดย Wipa)", "Ollama running (managed by Wipa)")
+                                              : L10n.t("Ollama ทำงานอยู่ (ภายนอก)", "Ollama running (external)"))
+                                           : (localOllama.installedBinaryPath != nil
+                                              ? L10n.t("Ollama ปิดอยู่ (พร้อมเปิดทันที)", "Ollama offline (ready to start)")
+                                              : L10n.t("ยังไม่พบคำสั่ง ollama บนเครื่อง", "ollama binary not installed")))
+                                )
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(WipaTheme.textPrimary)
+
+                                Spacer()
+
+                                if localOllama.isStarting {
+                                    ProgressView().controlSize(.small)
+                                } else if openThai.llmReachable {
+                                    Button(role: .destructive) {
+                                        localOllama.stopOllama(forceExternal: true)
+                                    } label: {
+                                        Label(L10n.t("หยุด Ollama", "Stop Ollama"), systemImage: "stop.circle.fill")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                } else {
+                                    Button {
+                                        let snapshot = draft
+                                        Task {
+                                            _ = await localOllama.startOllama(settings: snapshot)
+                                        }
+                                    } label: {
+                                        Label(L10n.t("เปิด Ollama", "Start Ollama"), systemImage: "play.circle.fill")
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(WipaTheme.prismCobalt)
+                                    .controlSize(.small)
+                                    .disabled(localOllama.installedBinaryPath == nil)
+                                }
+                            }
+
+                            if !localOllama.statusMessage.isEmpty {
+                                Text(localOllama.statusMessage)
+                                    .font(.caption2)
+                                    .foregroundStyle(WipaTheme.textSecondary)
+                            }
+                        }
+                        .padding(10)
+                        .background(WipaTheme.subtle)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
 
                     Text(L10n.t("ไม่จำเป็นต้องฝังโมเดลไว้ใน Wipa.app — สามารถรันผ่าน Ollama บนเครื่อง หรือชี้ไปที่ Server กลาง (vLLM) เพื่อให้เครื่องเบา", "No model weights bundled in Wipa.app — run locally via Ollama or connect to a remote vLLM server."))
                         .font(.caption)

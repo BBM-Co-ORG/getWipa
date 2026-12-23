@@ -43,10 +43,10 @@ final class LiveMeetingTranscriptionService: ObservableObject {
     private let sampleRate: Double = 16_000.0
     private let speechRMSThreshold: Float = 0.005
     private let minSpeechSeconds: Double = 0.8
-    private let minChunkSeconds: Double = 2.0
-    private let silenceSplitSeconds: Double = 0.55
-    private let maxChunkSeconds: Double = 11.0
-    private let overlapSeconds: Double = 0.45
+    private let minChunkSeconds: Double = 2.5
+    private let silenceSplitSeconds: Double = 0.50
+    private let maxChunkSeconds: Double = 7.5
+    private let overlapSeconds: Double = 0.25
 
     private var micEngine: AVAudioEngine?
     private var micVAD = TrackVADState()
@@ -72,7 +72,7 @@ final class LiveMeetingTranscriptionService: ObservableObject {
         self.isPaused = false
         self.segments = []
         self.latestCaption = ""
-        self.statusNote = L10n.t("กำลังฟังและถอดเสียงสด (VAD ~15–22 วิ)...", "Listening for live VAD transcription...")
+        self.statusNote = L10n.t("กำลังฟังและถอดเสียงสด (~3–6 วิ/ช่วง)...", "Listening for live VAD transcription (~3–6s chunks)...")
 
         if source == .micOnly || source == .micAndSystem {
             startMicTap()
@@ -102,8 +102,8 @@ final class LiveMeetingTranscriptionService: ObservableObject {
         flushVADIfNeeded(track: .mic, force: true)
         flushVADIfNeeded(track: .system, force: true)
 
-        // Wait briefly for any in-flight chunks to finish cleanly (cap at 12s so stop never hangs)
-        let deadline = Date().addingTimeInterval(12.0)
+        // Wait for any in-flight tail chunk to finish cleanly (cap at 20s so stop never hangs)
+        let deadline = Date().addingTimeInterval(20.0)
         while (workerTask != nil || !pendingChunks.isEmpty) && Date() < deadline {
             try? await Task.sleep(nanoseconds: 120_000_000)
         }
@@ -292,10 +292,28 @@ final class LiveMeetingTranscriptionService: ObservableObject {
             defer { try? FileManager.default.removeItem(at: wavURL) }
 
             do {
-                let rawText = try await transcribeLiveChunkLocalFirst(wavURL: wavURL, settings: settingsSnapshot)
+                let recentTrackTexts = segments
+                    .filter { $0.sourceTrack == job.track.rawValue }
+                    .suffix(4)
+                    .map(\.text)
+                let rawText = try await transcribeLiveChunkLocalFirst(
+                    wavURL: wavURL,
+                    settings: settingsSnapshot,
+                    recentTrackTexts: recentTrackTexts
+                )
                 if Task.isCancelled { break }
-                let cleaned = WipaStore.shared.applyDictionary(to: rawText)
+                let rawCleaned = WipaStore.shared.applyDictionary(to: rawText)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
+                let previousSameTrack = segments.last(where: {
+                    $0.sourceTrack == job.track.rawValue
+                        && abs(($0.endTime ?? -999) - job.startTime) <= 1.5
+                })
+                let cleaned: String
+                if let prevText = previousSameTrack?.text {
+                    cleaned = Self.deduplicateOverlapPrefix(previousText: prevText, newText: rawCleaned)
+                } else {
+                    cleaned = rawCleaned
+                }
                 guard !cleaned.isEmpty else { continue }
 
                 let segment = TranscriptSegment(
@@ -323,7 +341,11 @@ final class LiveMeetingTranscriptionService: ObservableObject {
     /// Prefers free local ASR (Local Whisper Multilingual for bilingual/English when installed,
     /// OpenThai 2.0 for Thai-only, -> Apple Speech On-Device) so live transcription never unexpectedly
     /// burns Cloud API quota and handles mixed Thai-English accurately.
-    private func transcribeLiveChunkLocalFirst(wavURL: URL, settings: AppSettings) async throws -> String {
+    private func transcribeLiveChunkLocalFirst(
+        wavURL: URL,
+        settings: AppSettings,
+        recentTrackTexts: [String] = []
+    ) async throws -> String {
         let openThai = OpenThaiStreamingService.shared
         if !openThai.serverReachable && !openThai.whisperReady {
             _ = await openThai.pingASRServer(baseURL: settings.openThaiASRBaseURL)
@@ -333,12 +355,16 @@ final class LiveMeetingTranscriptionService: ObservableObject {
             || (settings.asrEngine == .auto && settings.language != .thai && openThai.whisperReady)
 
         if preferWhisper {
+            let whisperLang = Self.preferredWhisperLanguage(
+                configured: settings.language,
+                recentTrackTexts: recentTrackTexts
+            )
             do {
                 let text = try await openThai.transcribeFile(
                     audioURL: wavURL,
                     baseURL: settings.openThaiASRBaseURL,
                     engine: "whisper",
-                    language: settings.language.rawValue
+                    language: whisperLang
                 )
                 if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     return text
@@ -443,6 +469,59 @@ final class LiveMeetingTranscriptionService: ObservableObject {
             return url
         } catch {
             return nil
+        }
+    }
+
+    /// Strips short repeated word overlap at forced chunk boundaries (e.g. "closer you can get to" / "can get to the edit").
+    nonisolated static func deduplicateOverlapPrefix(previousText: String, newText: String) -> String {
+        let prevWords = previousText.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let newWords = newText.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard prevWords.count >= 2, newWords.count >= 2 else { return newText }
+
+        func normalize(_ word: String) -> String {
+            word.lowercased().trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        }
+
+        let maxK = min(6, prevWords.count, newWords.count)
+        for k in stride(from: maxK, through: 2, by: -1) {
+            let prevTail = prevWords.suffix(k).map(normalize)
+            let newHead = newWords.prefix(k).map(normalize)
+            if prevTail.allSatisfy({ !$0.isEmpty }) && prevTail == newHead {
+                let remaining = newWords.dropFirst(k)
+                return remaining.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return newText
+    }
+
+    /// Locks Whisper to "th" when a bilingual/auto session is predominantly Thai so short chunks
+    /// don't randomly misdetect as English and hallucinate translations, while preserving English tech terms.
+    nonisolated static func preferredWhisperLanguage(
+        configured: SpeechLanguage,
+        recentTrackTexts: [String]
+    ) -> String {
+        switch configured {
+        case .thai:
+            return "th"
+        case .english:
+            return "en"
+        case .auto:
+            var thaiDominantSegments = 0
+            for text in recentTrackTexts.suffix(4) {
+                var thaiCount = 0
+                var latinCount = 0
+                for scalar in text.unicodeScalars {
+                    if (0x0E00...0x0E7F).contains(scalar.value) {
+                        thaiCount += 1
+                    } else if (0x0041...0x005A).contains(scalar.value) || (0x0061...0x007A).contains(scalar.value) {
+                        latinCount += 1
+                    }
+                }
+                if thaiCount >= 4 && thaiCount >= latinCount {
+                    thaiDominantSegments += 1
+                }
+            }
+            return thaiDominantSegments >= 2 ? "th" : "auto"
         }
     }
 }

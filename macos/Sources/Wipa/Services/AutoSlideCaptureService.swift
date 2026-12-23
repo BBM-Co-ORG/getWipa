@@ -153,6 +153,92 @@ struct SlideFrameFingerprint: Sendable {
         return stdDev < 4.0
     }
 
+    /// Computes weighted changed-tile ratio between two fingerprints while ignoring dynamically masked tiles.
+    static func computeChangedRatio(
+        current: SlideFrameFingerprint,
+        reference: SlideFrameFingerprint,
+        mask: [Bool],
+        sensitivity: AutoSlideSensitivity
+    ) -> Double {
+        let diffs = current.tileDiffs(against: reference)
+        let madThreshold = sensitivity.tileMADThreshold
+        let strokeThreshold = sensitivity.tileStrokePixelRatioThreshold
+        var totalWeight = 0.0
+        var changedWeight = 0.0
+        for i in 0..<tileCount where !mask[i] {
+            let w = tileWeight(for: i)
+            totalWeight += w
+            if diffs[i].mad >= madThreshold || diffs[i].strokePixelRatio >= strokeThreshold {
+                changedWeight += w
+            }
+        }
+        guard totalWeight > 0 else { return 0 }
+        return changedWeight / totalWeight
+    }
+
+    /// Strict revisit thresholds that are always strictly below `sensitivity.changedTileRatioThreshold`
+    /// so real slide changes on the same template/background are never swallowed as revisits.
+    static func revisitThresholds(for sensitivity: AutoSlideSensitivity) -> (nearIdentical: Double, strict: Double, strongHash: Double) {
+        let nearIdentical = min(0.02, sensitivity.changedTileRatioThreshold * 0.25)
+        let strict = min(0.04, sensitivity.changedTileRatioThreshold * 0.40)
+        let strongHash = min(0.075, sensitivity.changedTileRatioThreshold * 0.65)
+        return (nearIdentical, strict, strongHash)
+    }
+
+    /// Minimum cooldown between consecutive unique captures (bypassed on major full-slide flips).
+    static func minCooldownSeconds(for sensitivity: AutoSlideSensitivity) -> TimeInterval {
+        switch sensitivity {
+        case .conservative: return 4.0
+        case .balanced: return 2.5
+        case .sensitive: return 1.5
+        }
+    }
+
+    /// Returns true if a frame should be considered a revisit of `reference` under `sensitivity`.
+    static func isRevisitMatch(
+        hamming: Int,
+        changedRatio: Double,
+        sensitivity: AutoSlideSensitivity
+    ) -> Bool {
+        let t = revisitThresholds(for: sensitivity)
+        return (hamming <= 2 && changedRatio < t.strongHash)
+            || (hamming <= 4 && changedRatio < t.strict)
+            || changedRatio < t.nearIdentical
+    }
+
+    /// Off-main-actor helper that finds the closest matching previously committed slide.
+    /// Pre-filters older slides by dHash distance (`<= 12`) while always checking the 5 most recent slides.
+    static func findBestRevisitMatch(
+        fingerprint: SlideFrameFingerprint,
+        committed: [(slideID: UUID, fingerprint: SlideFrameFingerprint)],
+        mask: [Bool],
+        sensitivity: AutoSlideSensitivity
+    ) -> (slideID: UUID, hamming: Int, ratio: Double)? {
+        var bestMatch: (slideID: UUID, hamming: Int, ratio: Double)? = nil
+        for (offset, entry) in committed.reversed().enumerated() {
+            let hamming = hammingDistance(fingerprint.dHash, entry.fingerprint.dHash)
+            if offset >= 5 && hamming > 12 {
+                continue
+            }
+            let ratio = computeChangedRatio(
+                current: fingerprint,
+                reference: entry.fingerprint,
+                mask: mask,
+                sensitivity: sensitivity
+            )
+            if isRevisitMatch(hamming: hamming, changedRatio: ratio, sensitivity: sensitivity) {
+                if let currentBest = bestMatch {
+                    if ratio < currentBest.ratio || (abs(ratio - currentBest.ratio) < 0.005 && hamming < currentBest.hamming) {
+                        bestMatch = (entry.slideID, hamming, ratio)
+                    }
+                } else {
+                    bestMatch = (entry.slideID, hamming, ratio)
+                }
+            }
+        }
+        return bestMatch
+    }
+
     static func hammingDistance(_ a: UInt64, _ b: UInt64) -> Int {
         (a ^ b).nonzeroBitCount
     }
@@ -182,9 +268,10 @@ final class AutoSlideCaptureService: ObservableObject {
     private var lastActiveSlideID: UUID?
     private var committedFingerprints: [(slideID: UUID, fingerprint: SlideFrameFingerprint)] = []
 
-    /// Rolling 8-tick motion bitmask per tile. Tiles moving in >= 5 of the last 8 ticks are masked out.
+    /// Rolling 8-tick motion bitmask per tile. Tiles moving in >= 4 of the last 8 ticks are masked out.
     private var tileMotionHistory: [UInt8] = Array(repeating: 0, count: SlideFrameFingerprint.tileCount)
     private var candidateStableTicks: Int = 0
+    private var consecutivePendingChangeTicks: Int = 0
     private var ticksObserved: Int = 0
 
     private init() {}
@@ -246,6 +333,9 @@ final class AutoSlideCaptureService: ObservableObject {
     /// Keeps auto-capture deduplication in sync when the user manually captures a slide.
     func registerManualSlide(_ snapshot: MeetingSlideSnapshot, cgImage: CGImage?) {
         guard isRunning, let cgImage else { return }
+        lastCommittedTimestamp = snapshot.timestamp
+        candidateStableTicks = 0
+        consecutivePendingChangeTicks = 0
         Task.detached(priority: .utility) {
             guard let fp = SlideFrameFingerprint.from(cgImage: cgImage) else { return }
             await MainActor.run { [weak self] in
@@ -254,6 +344,7 @@ final class AutoSlideCaptureService: ObservableObject {
                 self.lastActiveSlideID = snapshot.id
                 self.committedFingerprints.append((slideID: snapshot.id, fingerprint: fp))
                 self.candidateStableTicks = 0
+                self.consecutivePendingChangeTicks = 0
             }
         }
     }
@@ -266,6 +357,7 @@ final class AutoSlideCaptureService: ObservableObject {
         committedFingerprints = []
         tileMotionHistory = Array(repeating: 0, count: SlideFrameFingerprint.tileCount)
         candidateStableTicks = 0
+        consecutivePendingChangeTicks = 0
         ticksObserved = 0
         autoCapturedCount = 0
         revisitedCount = 0
@@ -298,71 +390,101 @@ final class AutoSlideCaptureService: ObservableObject {
             mode: effectiveMode,
             windowID: systemCapture.selectedWindowID
         ) else {
+            if effectiveMode == .selectedWindow {
+                lastStatusNote = L10n.t(
+                    "ไม่พบหน้าต่างที่เลือกไว้ (อาจถูกย่อหรือปิด) — กรุณาเลือกหน้าต่างใหม่",
+                    "Selected window unavailable (minimized or closed) — pick another window"
+                )
+            }
             return
         }
 
-        guard let current = await Task.detached(priority: .utility, operation: {
-            SlideFrameFingerprint.from(cgImage: sampleCG)
-        }).value else {
-            return
-        }
-
-        ticksObserved += 1
+        let prevSnapshot = prevFrame
+        let lastCommittedSnapshot = lastCommittedFrame
+        let prevHistory = tileMotionHistory
         let sensitivity = store.settings.autoSlideSensitivity
 
-        // 1. Update rolling per-tile motion history (identifies PiP webcam, running timer, waveforms)
-        var frameMotionRatio: Double = 0.0
-        var activeMask = [Bool](repeating: false, count: SlideFrameFingerprint.tileCount)
+        // Compute fingerprint, tile motion mask, and change ratio off MainActor
+        let analysis: (
+            current: SlideFrameFingerprint,
+            updatedHistory: [UInt8],
+            activeMask: [Bool],
+            maskedCount: Int,
+            frameMotionRatio: Double,
+            changedRatio: Double
+        )? = await Task.detached(priority: .utility) {
+            guard let current = SlideFrameFingerprint.from(cgImage: sampleCG) else { return nil }
 
-        if let prev = prevFrame {
-            let prevDiffs = current.tileDiffs(against: prev)
-            for i in 0..<SlideFrameFingerprint.tileCount {
-                let moved = prevDiffs[i].mad > 10.0 || prevDiffs[i].strokePixelRatio > 0.04
-                tileMotionHistory[i] = (tileMotionHistory[i] &<< 1) | (moved ? 1 : 0)
-            }
-
-            // Tiles moving in >= 5 of the last 8 ticks are dynamically masked out
+            var history = prevHistory
+            var activeMask = [Bool](repeating: false, count: SlideFrameFingerprint.tileCount)
             var maskedCount = 0
-            for i in 0..<SlideFrameFingerprint.tileCount {
-                if tileMotionHistory[i].nonzeroBitCount >= 5 {
-                    activeMask[i] = true
-                    maskedCount += 1
+            var frameMotionRatio = 0.0
+
+            if let prev = prevSnapshot {
+                let prevDiffs = current.tileDiffs(against: prev)
+                for i in 0..<SlideFrameFingerprint.tileCount {
+                    let moved = prevDiffs[i].mad > 10.0 || prevDiffs[i].strokePixelRatio > 0.04
+                    history[i] = (history[i] &<< 1) | (moved ? 1 : 0)
                 }
+
+                // Tiles moving in >= 4 of the last 8 ticks are dynamically masked out (catches intermittent PiP/captions)
+                for i in 0..<SlideFrameFingerprint.tileCount {
+                    if history[i].nonzeroBitCount >= 4 {
+                        activeMask[i] = true
+                        maskedCount += 1
+                    }
+                }
+
+                // Safety guard: if >65% of the screen is constantly moving (e.g., full-screen video),
+                // do not mask everything — instead treat as unstable motion and wait for it to settle.
+                if maskedCount > Int(Double(SlideFrameFingerprint.tileCount) * 0.65) {
+                    activeMask = [Bool](repeating: false, count: SlideFrameFingerprint.tileCount)
+                    maskedCount = 0
+                }
+
+                // Check stability across unmasked tiles (weighted toward inner slide content)
+                var unmaskedWeight = 0.0
+                var movingWeight = 0.0
+                for i in 0..<SlideFrameFingerprint.tileCount where !activeMask[i] {
+                    let w = SlideFrameFingerprint.tileWeight(for: i)
+                    unmaskedWeight += w
+                    if prevDiffs[i].mad > 10.0 || prevDiffs[i].strokePixelRatio > 0.04 {
+                        movingWeight += w
+                    }
+                }
+                frameMotionRatio = unmaskedWeight > 0 ? (movingWeight / unmaskedWeight) : 1.0
             }
 
-            // Safety guard: if >65% of the screen is constantly moving (e.g., full-screen video),
-            // do not mask everything — instead treat as unstable motion and wait for it to settle.
-            if maskedCount > Int(Double(SlideFrameFingerprint.tileCount) * 0.65) {
-                activeMask = [Bool](repeating: false, count: SlideFrameFingerprint.tileCount)
-                maskedTileCount = 0
+            let changedRatio: Double
+            if let lastCommitted = lastCommittedSnapshot {
+                changedRatio = SlideFrameFingerprint.computeChangedRatio(
+                    current: current,
+                    reference: lastCommitted,
+                    mask: activeMask,
+                    sensitivity: sensitivity
+                )
             } else {
-                maskedTileCount = maskedCount
+                changedRatio = 0.0
             }
 
-            // Check stability across unmasked tiles (weighted toward inner slide content)
-            var unmaskedWeight = 0.0
-            var movingWeight = 0.0
-            for i in 0..<SlideFrameFingerprint.tileCount where !activeMask[i] {
-                let w = SlideFrameFingerprint.tileWeight(for: i)
-                unmaskedWeight += w
-                if prevDiffs[i].mad > 10.0 || prevDiffs[i].strokePixelRatio > 0.04 {
-                    movingWeight += w
-                }
-            }
-            frameMotionRatio = unmaskedWeight > 0 ? (movingWeight / unmaskedWeight) : 1.0
-        }
+            return (current, history, activeMask, maskedCount, frameMotionRatio, changedRatio)
+        }.value
 
+        guard let analysis else { return }
+
+        let current = analysis.current
+        let activeMask = analysis.activeMask
+        let frameMotionRatio = analysis.frameMotionRatio
+        let changedRatio = analysis.changedRatio
+
+        ticksObserved += 1
+        tileMotionHistory = analysis.updatedHistory
+        maskedTileCount = analysis.maskedCount
         prevFrame = current
 
-        // Wait if unmasked slide area is actively animating/scrolling/transitioning
-        if frameMotionRatio >= 0.06 {
-            candidateStableTicks = 0
-            return
-        }
-
-        // 2. First slide capture once frame is non-blank and stable
+        // 1. First slide capture once frame is non-blank and reasonably settled
         if lastCommittedFrame == nil {
-            guard ticksObserved >= 2, !current.isMostlyUniform() else { return }
+            guard ticksObserved >= 2, frameMotionRatio < 0.12, !current.isMostlyUniform() else { return }
             await commitSlide(
                 fingerprint: current,
                 timestamp: timestamp,
@@ -375,66 +497,50 @@ final class AutoSlideCaptureService: ObservableObject {
             return
         }
 
-        // 3. Compare current stable frame against last committed slide (ignoring masked PiP/timer tiles)
-        guard let lastCommitted = lastCommittedFrame else { return }
-        let changedRatio = computeChangedRatio(
-            current: current,
-            reference: lastCommitted,
-            mask: activeMask,
+        // 2. Compare current frame against last committed slide (ignoring masked PiP/timer tiles)
+        let isChanged = changedRatio >= sensitivity.changedTileRatioThreshold
+        let isMajorSlideFlip = changedRatio >= max(0.35, sensitivity.changedTileRatioThreshold * 2.5)
+
+        if !isChanged {
+            candidateStableTicks = 0
+            consecutivePendingChangeTicks = 0
+            return
+        }
+
+        consecutivePendingChangeTicks += 1
+
+        // Wait if unmasked slide area is actively animating/scrolling/transitioning.
+        // Allow up to 12% minor background motion (e.g. unmasked speaker/captions), and if a clear
+        // slide change persists for 3+ ticks with moderate motion (<20%), don't starve forever.
+        if frameMotionRatio >= 0.20 || (frameMotionRatio >= 0.12 && consecutivePendingChangeTicks < 3) {
+            candidateStableTicks = 0
+            return
+        }
+
+        candidateStableTicks += 1
+        guard candidateStableTicks >= sensitivity.stableTicksRequired else {
+            return
+        }
+
+        // Enforce minimum cooldown between consecutive unique captures (checked AFTER stability accumulates
+        // so slides don't pay cooldown + settle penalty; bypassed on clear full-slide flips).
+        if !isMajorSlideFlip,
+           let lastTS = lastCommittedTimestamp,
+           (timestamp - lastTS) < SlideFrameFingerprint.minCooldownSeconds(for: sensitivity) {
+            return
+        }
+
+        candidateStableTicks = 0
+        consecutivePendingChangeTicks = 0
+        await commitSlide(
+            fingerprint: current,
+            timestamp: timestamp,
+            mode: effectiveMode,
+            store: store,
+            systemCapture: systemCapture,
+            activeMask: activeMask,
             sensitivity: sensitivity
         )
-
-        if changedRatio >= sensitivity.changedTileRatioThreshold {
-            // Enforce minimum cooldown between consecutive unique captures to avoid slide flooding during live-coding/scrolling
-            let minCooldownSeconds: TimeInterval = {
-                switch sensitivity {
-                case .conservative: return 10.0
-                case .balanced: return 6.0
-                case .sensitive: return 3.0
-                }
-            }()
-            if let lastTS = lastCommittedTimestamp, (timestamp - lastTS) < minCooldownSeconds {
-                return
-            }
-
-            candidateStableTicks += 1
-            if candidateStableTicks >= sensitivity.stableTicksRequired {
-                candidateStableTicks = 0
-                await commitSlide(
-                    fingerprint: current,
-                    timestamp: timestamp,
-                    mode: effectiveMode,
-                    store: store,
-                    systemCapture: systemCapture,
-                    activeMask: activeMask,
-                    sensitivity: sensitivity
-                )
-            }
-        } else {
-            candidateStableTicks = 0
-        }
-    }
-
-    private func computeChangedRatio(
-        current: SlideFrameFingerprint,
-        reference: SlideFrameFingerprint,
-        mask: [Bool],
-        sensitivity: AutoSlideSensitivity
-    ) -> Double {
-        let diffs = current.tileDiffs(against: reference)
-        let madThreshold = sensitivity.tileMADThreshold
-        let strokeThreshold = sensitivity.tileStrokePixelRatioThreshold
-        var totalWeight = 0.0
-        var changedWeight = 0.0
-        for i in 0..<SlideFrameFingerprint.tileCount where !mask[i] {
-            let w = SlideFrameFingerprint.tileWeight(for: i)
-            totalWeight += w
-            if diffs[i].mad >= madThreshold || diffs[i].strokePixelRatio >= strokeThreshold {
-                changedWeight += w
-            }
-        }
-        guard totalWeight > 0 else { return 0 }
-        return changedWeight / totalWeight
     }
 
     private func commitSlide(
@@ -446,65 +552,52 @@ final class AutoSlideCaptureService: ObservableObject {
         activeMask: [Bool],
         sensitivity: AutoSlideSensitivity
     ) async {
-        // 1. Strict best-match deduplication: check if presenter truly returned to an already-captured slide.
-        // Avoids false-positive revisits on minimalist white slides or thin-stroke whiteboards, and avoids
-        // oldest-first ping-pong immediately after manual captures.
-        let strictRevisitRatio = min(0.045, sensitivity.changedTileRatioThreshold * 0.35)
-        let strongHashRevisitRatio = min(0.18, max(0.12, sensitivity.changedTileRatioThreshold * 1.15))
-        let nearIdenticalRatio = 0.025
+        // 1. Strict best-match deduplication off MainActor: check if presenter truly returned to an already-captured slide.
+        // Never overwrite `lastCommittedFrame` when rejecting active-slide noise to prevent boiled-frog drift.
+        let activeIDSnapshot = lastActiveSlideID
+        let committedSnapshot = committedFingerprints
 
-        // First check if the frame still matches the currently active slide (e.g. Zoom toolbar hid/showed or video scrubber/cursor moved)
-        if let activeID = lastActiveSlideID,
-           let activeEntry = committedFingerprints.last(where: { $0.slideID == activeID }) {
-            let activeHamming = SlideFrameFingerprint.hammingDistance(fingerprint.dHash, activeEntry.fingerprint.dHash)
-            let activeRatio = computeChangedRatio(
-                current: fingerprint,
-                reference: activeEntry.fingerprint,
-                mask: activeMask,
-                sensitivity: sensitivity
-            )
-            if (activeHamming <= 2 && activeRatio < strongHashRevisitRatio)
-                || (activeHamming <= 4 && activeRatio < strictRevisitRatio)
-                || activeRatio < nearIdenticalRatio {
-                lastCommittedFrame = fingerprint
-                return
-            }
-        }
-
-        // Scan all committed slides and pick the closest match (not first-match from index 0)
-        var bestMatch: (slideID: UUID, hamming: Int, ratio: Double)? = nil
-        for entry in committedFingerprints.reversed() {
-            let hamming = SlideFrameFingerprint.hammingDistance(fingerprint.dHash, entry.fingerprint.dHash)
-            let ratio = computeChangedRatio(
-                current: fingerprint,
-                reference: entry.fingerprint,
-                mask: activeMask,
-                sensitivity: sensitivity
-            )
-            let isMatch = (hamming <= 2 && ratio < strongHashRevisitRatio)
-                || (hamming <= 4 && ratio < strictRevisitRatio)
-                || ratio < nearIdenticalRatio
-            if isMatch {
-                if let currentBest = bestMatch {
-                    if ratio < currentBest.ratio || (abs(ratio - currentBest.ratio) < 0.005 && hamming < currentBest.hamming) {
-                        bestMatch = (entry.slideID, hamming, ratio)
-                    }
-                } else {
-                    bestMatch = (entry.slideID, hamming, ratio)
+        let dedupResult: (stillActive: Bool, bestMatch: (slideID: UUID, hamming: Int, ratio: Double)?) = await Task.detached(priority: .utility) {
+            if let activeID = activeIDSnapshot,
+               let activeEntry = committedSnapshot.last(where: { $0.slideID == activeID }) {
+                let activeHamming = SlideFrameFingerprint.hammingDistance(fingerprint.dHash, activeEntry.fingerprint.dHash)
+                let activeRatio = SlideFrameFingerprint.computeChangedRatio(
+                    current: fingerprint,
+                    reference: activeEntry.fingerprint,
+                    mask: activeMask,
+                    sensitivity: sensitivity
+                )
+                if SlideFrameFingerprint.isRevisitMatch(hamming: activeHamming, changedRatio: activeRatio, sensitivity: sensitivity) {
+                    return (true, nil)
                 }
             }
+
+            let match = SlideFrameFingerprint.findBestRevisitMatch(
+                fingerprint: fingerprint,
+                committed: committedSnapshot,
+                mask: activeMask,
+                sensitivity: sensitivity
+            )
+            return (false, match)
+        }.value
+
+        if dedupResult.stillActive {
+            return
         }
 
-        if let match = bestMatch {
+        if let match = dedupResult.bestMatch {
             if lastActiveSlideID != match.slideID {
                 systemCapture.registerSlideRevisit(slideID: match.slideID, timestamp: timestamp)
                 lastActiveSlideID = match.slideID
-                lastCommittedFrame = fingerprint
+                if let matchedEntry = committedFingerprints.last(where: { $0.slideID == match.slideID }) {
+                    lastCommittedFrame = matchedEntry.fingerprint
+                } else {
+                    lastCommittedFrame = fingerprint
+                }
+                lastCommittedTimestamp = timestamp
                 revisitedCount += 1
                 lastStatusNote = L10n.t("พบสไลด์ซ้ำหน้าเดิม (ผูกเวลาเพิ่มโดยไม่เซฟซ้ำ)", "Matched previous slide (linked timestamp)")
                 WipaLogger.shared.info("AutoSlide", "Revisited existing slide \(match.slideID) at \(String(format: "%.1f", timestamp))s (hamming=\(match.hamming), ratio=\(String(format: "%.2f", match.ratio)))")
-            } else {
-                lastCommittedFrame = fingerprint
             }
             return
         }
