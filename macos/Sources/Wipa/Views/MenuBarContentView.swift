@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 struct MenuBarContentView: View {
-    @ObservedObject var store = WipaStore.shared
+    @ObservedObject var settingsStore = SettingsStore.shared
     @ObservedObject var recorder = AudioRecorderService.shared
     @ObservedObject var speech = SpeechService.shared
     @ObservedObject var openThai = OpenThaiStreamingService.shared
@@ -68,7 +68,7 @@ struct MenuBarContentView: View {
         .background(
             ZStack {
                 VisualEffectBlur(material: .popover, blendingMode: .behindWindow)
-                WipaTheme.windowCanvasTint(for: store.settings.glassFinish)
+                WipaTheme.windowCanvasTint(for: settingsStore.settings.glassFinish)
             }
         )
         .onAppear {
@@ -166,7 +166,7 @@ struct MenuBarContentView: View {
             }
 
             Button {
-                store.selectedSection = .settings
+                WipaStore.shared.selectedSection = .settings
                 openMainWindow()
             } label: {
                 Label(L10n.t("ตั้งค่า…", "Settings…"), systemImage: "gearshape")
@@ -177,7 +177,7 @@ struct MenuBarContentView: View {
                 AudioRecorderService.shared.refreshMicrophoneStatus()
                 SpeechService.shared.refreshStatus()
                 SystemMeetingCaptureService.shared.refreshPermissionStatus()
-                store.openSettings(tab: .permissionsHotkeys)
+                WipaStore.shared.openSettings(tab: .permissionsHotkeys)
                 openMainWindow()
             } label: {
                 Label(L10n.t("ตรวจสอบสิทธิ์ระบบ macOS…", "Check macOS Permissions…"), systemImage: "lock.shield")
@@ -186,7 +186,7 @@ struct MenuBarContentView: View {
             Divider()
 
             Button {
-                store.showQuickGuideSheet = true
+                WipaStore.shared.showQuickGuideSheet = true
                 openMainWindow()
             } label: {
                 Label(L10n.t("คู่มือและคีย์ลัด (⌘?)", "Quick Guide & Shortcuts (⌘?)"), systemImage: "questionmark.circle")
@@ -195,9 +195,9 @@ struct MenuBarContentView: View {
             Menu {
                 ForEach(AppLanguage.allCases) { lang in
                     Button {
-                        store.settings.appLanguage = lang
+                        settingsStore.settings.appLanguage = lang
                     } label: {
-                        if store.settings.appLanguage == lang {
+                        if settingsStore.settings.appLanguage == lang {
                             Label(lang.displayName, systemImage: "checkmark")
                         } else {
                             Text(lang.displayName)
@@ -211,9 +211,9 @@ struct MenuBarContentView: View {
             Menu {
                 ForEach(AppAppearance.allCases) { mode in
                     Button {
-                        store.settings.appearance = mode
+                        settingsStore.settings.appearance = mode
                     } label: {
-                        if store.settings.appearance == mode {
+                        if settingsStore.settings.appearance == mode {
                             Label(mode.displayName, systemImage: "checkmark")
                         } else {
                             Text(mode.displayName)
@@ -221,15 +221,15 @@ struct MenuBarContentView: View {
                     }
                 }
             } label: {
-                Label(L10n.t("ธีมสี", "Appearance"), systemImage: store.settings.appearance.icon)
+                Label(L10n.t("ธีมสี", "Appearance"), systemImage: settingsStore.settings.appearance.icon)
             }
 
             Menu {
                 ForEach(GlassFinish.allCases) { finish in
                     Button {
-                        store.settings.glassFinish = finish
+                        settingsStore.settings.glassFinish = finish
                     } label: {
-                        if store.settings.glassFinish == finish {
+                        if settingsStore.settings.glassFinish == finish {
                             Label(finish.displayName, systemImage: "checkmark")
                         } else {
                             Text(finish.displayName)
@@ -428,7 +428,7 @@ struct MenuBarContentView: View {
                 Spacer()
                 if feedback.opensAISettings {
                     Button {
-                        store.openSettings(tab: feedback.targetSettingsTab)
+                        WipaStore.shared.openSettings(tab: feedback.targetSettingsTab)
                         openMainWindow()
                     } label: {
                         Text(feedback.targetSettingsTab == .permissionsHotkeys
@@ -476,7 +476,7 @@ struct MenuBarContentView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(WipaTheme.cardSurfaceTint(for: store.settings.glassFinish, isHero: false))
+        .background(WipaTheme.cardSurfaceTint(for: settingsStore.settings.glassFinish, isHero: false))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(WipaTheme.borderHairline, lineWidth: 0.9)
@@ -488,7 +488,7 @@ struct MenuBarContentView: View {
 
     private var dashboardView: some View {
         VStack(alignment: .leading, spacing: 14) {
-            let pinned = store.pinnedToolboxTools
+            let pinned = settingsStore.pinnedToolboxTools
 
             if pinned.isEmpty {
                 VStack(spacing: 8) {
@@ -520,13 +520,13 @@ struct MenuBarContentView: View {
                             showPinOverlay: false,
                             shortcutHint: shortcutHint(for: tool),
                             onTap: { launchTool(tool) },
-                            onTogglePin: { store.toggleToolPin(tool) }
+                            onTogglePin: { settingsStore.toggleToolPin(tool) }
                         )
                     }
                 }
             }
 
-            let recent = Array(store.recentToolboxTools.prefix(4))
+            let recent = Array(settingsStore.recentToolboxTools.prefix(4))
             if !recent.isEmpty {
                 Divider().opacity(0.55)
 
@@ -537,7 +537,7 @@ struct MenuBarContentView: View {
                             .foregroundStyle(WipaTheme.textSecondary)
                         Spacer()
                         Button(L10n.t("ล้าง", "Clear")) {
-                            store.settings.toolboxRecentToolIDs = []
+                            settingsStore.settings.toolboxRecentToolIDs = []
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 10.5, weight: .medium))
@@ -550,11 +550,11 @@ struct MenuBarContentView: View {
                                 tool: tool,
                                 isActive: toolbox.isToolActive(tool),
                                 readiness: WipaReadinessService.shared.readiness(for: tool),
-                                isPinned: store.isToolPinned(tool),
+                                isPinned: settingsStore.isToolPinned(tool),
                                 showPinOverlay: false,
                                 shortcutHint: shortcutHint(for: tool),
                                 onTap: { launchTool(tool) },
-                                onTogglePin: { store.toggleToolPin(tool) }
+                                onTogglePin: { settingsStore.toggleToolPin(tool) }
                             )
                         }
                     }
@@ -603,14 +603,14 @@ struct MenuBarContentView: View {
                 HStack(spacing: 2) {
                     Button {
                         withAnimation(.easeInOut(duration: 0.16)) {
-                            store.settings.toolboxLibraryIsGrid = false
+                            settingsStore.settings.toolboxLibraryIsGrid = false
                         }
                     } label: {
                         Image(systemName: "list.bullet")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(!store.settings.toolboxLibraryIsGrid ? WipaTheme.dictationInk : WipaTheme.textTertiary)
+                            .foregroundStyle(!settingsStore.settings.toolboxLibraryIsGrid ? WipaTheme.dictationInk : WipaTheme.textTertiary)
                             .frame(width: 24, height: 22)
-                            .background(!store.settings.toolboxLibraryIsGrid ? WipaTheme.dictationSoft : Color.clear)
+                            .background(!settingsStore.settings.toolboxLibraryIsGrid ? WipaTheme.dictationSoft : Color.clear)
                             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                     }
                     .buttonStyle(.plain)
@@ -618,14 +618,14 @@ struct MenuBarContentView: View {
 
                     Button {
                         withAnimation(.easeInOut(duration: 0.16)) {
-                            store.settings.toolboxLibraryIsGrid = true
+                            settingsStore.settings.toolboxLibraryIsGrid = true
                         }
                     } label: {
                         Image(systemName: "square.grid.2x2")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(store.settings.toolboxLibraryIsGrid ? WipaTheme.dictationInk : WipaTheme.textTertiary)
+                            .foregroundStyle(settingsStore.settings.toolboxLibraryIsGrid ? WipaTheme.dictationInk : WipaTheme.textTertiary)
                             .frame(width: 24, height: 22)
-                            .background(store.settings.toolboxLibraryIsGrid ? WipaTheme.dictationSoft : Color.clear)
+                            .background(settingsStore.settings.toolboxLibraryIsGrid ? WipaTheme.dictationSoft : Color.clear)
                             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                     }
                     .buttonStyle(.plain)
@@ -636,18 +636,18 @@ struct MenuBarContentView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
 
-            if store.settings.toolboxLibraryIsGrid {
+            if settingsStore.settings.toolboxLibraryIsGrid {
                 LazyVGrid(columns: gridColumns, spacing: 12) {
                     ForEach(filteredLibraryTools) { tool in
                         ToolboxGridTile(
                             tool: tool,
                             isActive: toolbox.isToolActive(tool),
                             readiness: WipaReadinessService.shared.readiness(for: tool),
-                            isPinned: store.isToolPinned(tool),
+                            isPinned: settingsStore.isToolPinned(tool),
                             showPinOverlay: true,
                             shortcutHint: shortcutHint(for: tool),
                             onTap: { launchTool(tool) },
-                            onTogglePin: { store.toggleToolPin(tool) }
+                            onTogglePin: { settingsStore.toggleToolPin(tool) }
                         )
                     }
                 }
@@ -658,10 +658,10 @@ struct MenuBarContentView: View {
                             tool: tool,
                             isActive: toolbox.isToolActive(tool),
                             readiness: WipaReadinessService.shared.readiness(for: tool),
-                            isPinned: store.isToolPinned(tool),
+                            isPinned: settingsStore.isToolPinned(tool),
                             shortcutHint: shortcutHint(for: tool),
                             onTap: { launchTool(tool) },
-                            onTogglePin: { store.toggleToolPin(tool) }
+                            onTogglePin: { settingsStore.toggleToolPin(tool) }
                         )
                     }
                 }
@@ -698,10 +698,10 @@ struct MenuBarContentView: View {
                             tool: tool,
                             isActive: toolbox.isToolActive(tool),
                             readiness: WipaReadinessService.shared.readiness(for: tool),
-                            isPinned: store.isToolPinned(tool),
+                            isPinned: settingsStore.isToolPinned(tool),
                             shortcutHint: shortcutHint(for: tool),
                             onTap: { launchTool(tool) },
-                            onTogglePin: { store.toggleToolPin(tool) }
+                            onTogglePin: { settingsStore.toggleToolPin(tool) }
                         )
                     }
                 }
@@ -751,7 +751,7 @@ struct MenuBarContentView: View {
     private var footerSpendPill: some View {
         let monthSummary = usageTracker.summary(for: .thisMonth)
         let spent = monthSummary.totalCostUSD
-        let budget = store.settings.monthlyBudgetUSD
+        let budget = settingsStore.settings.monthlyBudgetUSD
         let isOver = budget > 0 && spent >= budget
         let isWarning = budget > 0 && spent >= budget * 0.8
         let tint: Color = isOver
@@ -771,7 +771,7 @@ struct MenuBarContentView: View {
         }()
 
         return Button {
-            store.openSettings(tab: .aiModels, aiSubTab: .usage)
+            WipaStore.shared.openSettings(tab: .aiModels, aiSubTab: .usage)
             openMainWindow()
         } label: {
             HStack(spacing: 4) {
@@ -799,9 +799,9 @@ struct MenuBarContentView: View {
     }
 
     private var menuBarShortASRLabel: String {
-        switch store.settings.asrEngine {
+        switch settingsStore.settings.asrEngine {
         case .auto:
-            if store.settings.language != .thai && openThai.whisperReady {
+            if settingsStore.settings.language != .thai && openThai.whisperReady {
                 return "Whisper"
             }
             return openThai.serverReachable ? "OpenThai" : "Apple Speech"
@@ -816,11 +816,11 @@ struct MenuBarContentView: View {
     private var isMenuBarPipelineReady: Bool {
         let llmOK = WipaReadinessService.shared.aiConfigIssue == nil
         let asrOK: Bool
-        switch store.settings.asrEngine {
+        switch settingsStore.settings.asrEngine {
         case .openThaiStreaming: asrOK = openThai.serverReachable
         case .localWhisper: asrOK = openThai.whisperReady
-        case .geminiAudio: asrOK = !store.settings.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .openAIWhisper: asrOK = !store.settings.openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .geminiAudio: asrOK = !settingsStore.settings.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .openAIWhisper: asrOK = !settingsStore.settings.openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .appleSpeech: asrOK = speech.authorizationStatus == .authorized
         case .auto: asrOK = openThai.serverReachable || openThai.whisperReady || speech.authorizationStatus == .authorized
         }
@@ -830,15 +830,15 @@ struct MenuBarContentView: View {
     private var preferredCloudProviderForMenuPreset: AIProvider {
         let candidates: [AIProvider] = [.gemini, .agyCLI, .claudeCLI, .codexCLI, .thClawsCLI, .claudeAPI, .openAI]
         return candidates.first { p in
-            var s = store.settings
+            var s = settingsStore.settings
             s.provider = p
             return AIService.shared.configurationIssue(settings: s) == nil
         } ?? .gemini
     }
 
     private var footerPresetMenu: some View {
-        let activePreset = SimpleSettingsPreset.matchingPreset(for: store.settings)
-        let llmLabel = AIService.shared.effectiveProvider(settings: store.settings).shortName
+        let activePreset = SimpleSettingsPreset.matchingPreset(for: settingsStore.settings)
+        let llmLabel = AIService.shared.effectiveProvider(settings: settingsStore.settings).shortName
         let pillLabel = "\(menuBarShortASRLabel) · \(llmLabel)"
         let ready = isMenuBarPipelineReady
 
@@ -853,9 +853,9 @@ struct MenuBarContentView: View {
             Section(L10n.t("สลับโหมดด่วน (Quick Presets)", "Switch Quick Preset")) {
                 ForEach(SimpleSettingsPreset.allCases) { preset in
                     Button {
-                        var updated = store.settings
+                        var updated = settingsStore.settings
                         preset.apply(to: &updated, preferredCloudOrCLIProvider: preferredCloudProviderForMenuPreset)
-                        store.settings = updated
+                        settingsStore.settings = updated
                         WipaSoundService.shared.playSuccess()
                         WipaReadinessService.shared.refreshAllChecks()
                         toolbox.lastFeedback = ToolboxActionFeedback(
@@ -877,7 +877,7 @@ struct MenuBarContentView: View {
             Divider()
 
             Button {
-                store.openSettings(tab: .aiModels, aiSubTab: .asr)
+                WipaStore.shared.openSettings(tab: .aiModels, aiSubTab: .asr)
                 openMainWindow()
             } label: {
                 Label(L10n.t("ตั้งค่า AI & โมเดล...", "Configure AI & Models..."), systemImage: "slider.horizontal.3")
@@ -911,11 +911,11 @@ struct MenuBarContentView: View {
 
     private func shortcutHint(for tool: WipaToolboxToolID) -> String? {
         switch tool {
-        case .quickDictate: return store.settings.dictationHotkey.symbolLabel
-        case .voiceAssistant: return store.settings.agentHotkey.symbolLabel
+        case .quickDictate: return settingsStore.settings.dictationHotkey.symbolLabel
+        case .voiceAssistant: return settingsStore.settings.agentHotkey.symbolLabel
         case .recordMeeting: return "⌘⇧R"
         case .captureSlideArea, .captureSlideFull, .captureSlideWindow:
-            return store.settings.slideCaptureHotkey.symbolLabel
+            return settingsStore.settings.slideCaptureHotkey.symbolLabel
         default: return nil
         }
     }

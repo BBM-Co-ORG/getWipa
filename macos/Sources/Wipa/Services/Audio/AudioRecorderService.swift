@@ -162,7 +162,7 @@ final class AudioRecorderService: NSObject, ObservableObject, AVAudioRecorderDel
         isPaused = false
         audioLevel = 0
         rawAudioLevel = 0
-        WipaStore.shared.hudLevel = 0
+        HUDStateStore.shared.level = 0
     }
 
     private func startMetering() {
@@ -182,7 +182,7 @@ final class AudioRecorderService: NSObject, ObservableObject, AVAudioRecorderDel
         rawAudioLevel = max(0.0, min(1.0, (power + 50.0) / 50.0))
         let normalized = max(0.05, min(1.0, (power + 55.0) / 50.0))
         audioLevel = normalized
-        WipaStore.shared.hudLevel = normalized
+        HUDStateStore.shared.level = normalized
 
         var updated = waveformSamples
         if updated.count >= 36 {

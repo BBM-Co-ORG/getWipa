@@ -1,4 +1,17 @@
 import Foundation
+import Combine
+
+/// Dedicated high-frequency observable store for Floating HUD state (`mode` and 30Hz `level`),
+/// isolated from `WipaStore` so waveform updates never trigger redraws across main windows.
+@MainActor
+final class HUDStateStore: ObservableObject {
+    static let shared = HUDStateStore()
+
+    @Published var mode: HUDMode = .idle
+    @Published var level: Float = 0.0
+
+    private init() {}
+}
 
 /// Shared transient HUD controller decoupled from `WipaCoordinator` so independent
 /// feature runners can report status without depending on each other.
@@ -12,16 +25,16 @@ final class HUDStatusController {
 
     func setHUD(_ mode: HUDMode) {
         dismissTask?.cancel()
-        WipaStore.shared.hudMode = mode
+        HUDStateStore.shared.mode = mode
     }
 
     func showTransient(_ mode: HUDMode, durationNanoseconds: UInt64 = 2_600_000_000) {
         dismissTask?.cancel()
-        WipaStore.shared.hudMode = mode
+        HUDStateStore.shared.mode = mode
         dismissTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: durationNanoseconds)
             if !Task.isCancelled {
-                WipaStore.shared.hudMode = .idle
+                HUDStateStore.shared.mode = .idle
             }
         }
     }

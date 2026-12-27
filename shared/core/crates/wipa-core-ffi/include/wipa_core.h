@@ -33,6 +33,9 @@ char *wipa_detect_auto_submit_json(const char *text);
 /* Computes 64-bit dHash from a 9x8 (72-byte) row-major grayscale luma buffer. */
 uint64_t wipa_compute_dhash_64(const uint8_t *luma_ptr, size_t len);
 
+/* Returns true if transcript text is likely a Whisper silence/noise hallucination. */
+bool wipa_is_likely_silence_hallucination(const char *text);
+
 /* Formats MeetingExportInput JSON to canonical Markdown. */
 char *wipa_format_meeting_markdown_json(const char *input_json);
 

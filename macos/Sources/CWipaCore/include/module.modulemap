@@ -1,0 +1,4 @@
+module CWipaCore {
+    header "wipa_core.h"
+    export *
+}

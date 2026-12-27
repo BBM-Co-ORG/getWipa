@@ -161,7 +161,7 @@ final class SlidePickerPanelController: ObservableObject {
 // MARK: - Shared Slide & Window Picker View (Stable — does NOT observe recorder/liveASR)
 
 struct SlideCapturePopoverContent: View {
-    @ObservedObject var store = WipaStore.shared
+    @ObservedObject var settingsStore = SettingsStore.shared
     @ObservedObject var systemCapture = SystemMeetingCaptureService.shared
     @ObservedObject var autoSlide = AutoSlideCaptureService.shared
 
@@ -225,7 +225,7 @@ struct SlideCapturePopoverContent: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 HStack(spacing: 6) {
-                    Image(systemName: store.settings.autoCaptureSlidesEnabled ? "sparkles" : "sparkles")
+                    Image(systemName: settingsStore.settings.autoCaptureSlidesEnabled ? "sparkles" : "sparkles")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Color(nsColor: NSColor(hex: 0xA78BFA)))
                     Text(L10n.t("เก็บสไลด์อัตโนมัติ", "Auto-Capture Unique Slides"))
@@ -236,15 +236,15 @@ struct SlideCapturePopoverContent: View {
                 Button {
                     WipaCoordinator.shared.toggleAutoSlideCaptureDuringMeeting()
                 } label: {
-                    Text(store.settings.autoCaptureSlidesEnabled ? L10n.t("เปิดอยู่", "ON") : L10n.t("ปิดอยู่", "OFF"))
+                    Text(settingsStore.settings.autoCaptureSlidesEnabled ? L10n.t("เปิดอยู่", "ON") : L10n.t("ปิดอยู่", "OFF"))
                         .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(store.settings.autoCaptureSlidesEnabled ? .white : secondaryText)
+                        .foregroundStyle(settingsStore.settings.autoCaptureSlidesEnabled ? .white : secondaryText)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(
                             Capsule()
                                 .fill(
-                                    store.settings.autoCaptureSlidesEnabled
+                                    settingsStore.settings.autoCaptureSlidesEnabled
                                         ? Color(nsColor: NSColor(hex: 0x10B981))
                                         : subtleFill
                                 )
@@ -257,9 +257,9 @@ struct SlideCapturePopoverContent: View {
             HStack(spacing: 8) {
                 HStack(spacing: 3) {
                     ForEach(AutoSlideSensitivity.allCases) { sens in
-                        let selected = store.settings.autoSlideSensitivity == sens
+                        let selected = settingsStore.settings.autoSlideSensitivity == sens
                         Button {
-                            store.settings.autoSlideSensitivity = sens
+                            settingsStore.settings.autoSlideSensitivity = sens
                         } label: {
                             Text(sens.shortName)
                                 .font(.system(size: 10, weight: selected ? .semibold : .medium))
@@ -279,9 +279,9 @@ struct SlideCapturePopoverContent: View {
 
                 HStack(spacing: 3) {
                     ForEach([1.5, 2.0, 3.0], id: \.self) { sec in
-                        let selected = abs(store.settings.autoSlideIntervalSeconds - sec) < 0.05
+                        let selected = abs(settingsStore.settings.autoSlideIntervalSeconds - sec) < 0.05
                         Button {
-                            store.settings.autoSlideIntervalSeconds = sec
+                            settingsStore.settings.autoSlideIntervalSeconds = sec
                         } label: {
                             Text("\(String(format: "%.1f", sec))s")
                                 .font(.system(size: 10, weight: selected ? .semibold : .medium, design: .monospaced))
@@ -305,7 +305,7 @@ struct SlideCapturePopoverContent: View {
     private var captureModeSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(L10n.t("โหมดเก็บสไลด์ (\(store.settings.slideCaptureHotkey.symbolLabel))", "Capture Mode (\(store.settings.slideCaptureHotkey.symbolLabel))"))
+                Text(L10n.t("โหมดเก็บสไลด์ (\(settingsStore.settings.slideCaptureHotkey.symbolLabel))", "Capture Mode (\(settingsStore.settings.slideCaptureHotkey.symbolLabel))"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(secondaryText)
                 Spacer()
@@ -345,9 +345,9 @@ struct SlideCapturePopoverContent: View {
     }
 
     private func modeChip(mode: SlideCaptureMode, title: String, icon: String) -> some View {
-        let selected = store.settings.slideCaptureMode == mode
+        let selected = settingsStore.settings.slideCaptureMode == mode
         return Button {
-            store.settings.slideCaptureMode = mode
+            settingsStore.settings.slideCaptureMode = mode
             if mode == .selectedWindow {
                 Task { await refreshWindowsNow() }
             }
@@ -433,7 +433,7 @@ struct SlideCapturePopoverContent: View {
                         width: picked.width,
                         height: picked.height
                     )
-                    store.settings.slideCaptureMode = .selectedWindow
+                    settingsStore.settings.slideCaptureMode = .selectedWindow
                     Task {
                         await systemCapture.refreshAvailableWindows()
                     }
@@ -494,12 +494,12 @@ struct SlideCapturePopoverContent: View {
     }
 
     private func windowRow(_ win: CapturableWindowOption) -> some View {
-        let isSelected = systemCapture.selectedWindowID == win.id && store.settings.slideCaptureMode == .selectedWindow
+        let isSelected = systemCapture.selectedWindowID == win.id && settingsStore.settings.slideCaptureMode == .selectedWindow
         let isHovered = hoveredWindowID == win.id
 
         return Button {
             systemCapture.selectWindow(win)
-            store.settings.slideCaptureMode = .selectedWindow
+            settingsStore.settings.slideCaptureMode = .selectedWindow
             onDismiss()
         } label: {
             HStack(spacing: 8) {

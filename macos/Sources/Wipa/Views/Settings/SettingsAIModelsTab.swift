@@ -39,46 +39,70 @@ extension SettingsView {
 
     private var currentModeStatusPill: some View {
         let matched = SimpleSettingsPreset.matchingPreset(for: draft)
-        return HStack(spacing: 8) {
-            Image(systemName: "wand.and.stars")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(WipaTheme.aiInk)
-
-            Text(L10n.t("โหมดปัจจุบัน:", "Current Mode:"))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(WipaTheme.textSecondary)
-
+        let modeBadge: AnyView = {
             if let matched {
-                WipaPillBadge(
+                return AnyView(WipaPillBadge(
                     text: matched.title,
                     icon: matched.icon,
                     ink: matched.accentInk,
                     tint: matched.accentSoft
-                )
+                ))
             } else {
-                WipaPillBadge(
+                return AnyView(WipaPillBadge(
                     text: L10n.t("กำหนดเอง (Custom)", "Custom"),
                     icon: "slider.horizontal.3",
                     ink: WipaTheme.aiInk,
                     tint: WipaTheme.aiSoft
-                )
+                ))
             }
+        }()
 
-            Spacer()
+        let changeButton = Button {
+            showPresetPicker = true
+            store.selectedSettingsTab = .general
+        } label: {
+            HStack(spacing: 4) {
+                Text(L10n.t("เปลี่ยนใน ทั่วไป", "Change in General"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .lineLimit(1)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+            }
+            .foregroundStyle(WipaTheme.aiInk)
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
 
-            Button {
-                showPresetPicker = true
-                store.selectedSettingsTab = .general
-            } label: {
-                HStack(spacing: 4) {
-                    Text(L10n.t("เปลี่ยนใน ทั่วไป", "Change in General"))
-                        .font(.system(size: 11.5, weight: .semibold))
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 9.5, weight: .semibold))
+        return Group {
+            if isCompactWindow {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "wand.and.stars")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(WipaTheme.aiInk)
+                        Text(L10n.t("โหมดปัจจุบัน:", "Current Mode:"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(WipaTheme.textSecondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 6)
+                        changeButton
+                    }
+                    modeBadge
                 }
-                .foregroundStyle(WipaTheme.aiInk)
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(WipaTheme.aiInk)
+                    Text(L10n.t("โหมดปัจจุบัน:", "Current Mode:"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(WipaTheme.textSecondary)
+                        .lineLimit(1)
+                    modeBadge
+                    Spacer()
+                    changeButton
+                }
             }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -110,29 +134,34 @@ extension SettingsView {
                         Text(L10n.t("ตั้งค่าการเชื่อมต่อ & API Keys ขั้นสูง (Provider Credentials)", "Advanced: Provider Credentials & API Keys"))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(WipaTheme.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(L10n.t("กรอก API Key, Base URL, พาธ CLI และทดสอบการเชื่อมต่อ", "Configure API keys, custom endpoints, CLI paths, and test connections"))
                             .font(.system(size: 11))
                             .foregroundStyle(WipaTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
+                    Spacer(minLength: 6)
                     if hasUnsavedConnections {
                         WipaPillBadge(
                             text: L10n.t("ยังไม่บันทึก", "Unsaved"),
                             ink: WipaTheme.agentInk,
                             tint: WipaTheme.agentSoft
                         )
+                        .fixedSize(horizontal: true, vertical: false)
                     } else if activeNeedsSetup {
                         WipaPillBadge(
                             text: L10n.t("ต้องตั้งค่าเพิ่ม", "Needs Setup"),
                             ink: WipaTheme.agentInk,
                             tint: WipaTheme.agentSoft
                         )
+                        .fixedSize(horizontal: true, vertical: false)
                     } else {
                         WipaPillBadge(
                             text: L10n.t("พร้อมใช้งาน", "Ready"),
                             ink: WipaTheme.statusReady,
                             tint: WipaTheme.statusReady.opacity(0.14)
                         )
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                 }
                 .padding(.horizontal, 14)
@@ -151,49 +180,73 @@ extension SettingsView {
 
     var collapsiblePresetBar: some View {
         let matched = SimpleSettingsPreset.matchingPreset(for: draft)
-        return HStack(spacing: 10) {
-            Image(systemName: "wand.and.stars")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(WipaTheme.aiInk)
-
-            Text(L10n.t("โหมดตั้งค่าด่วน:", "Quick Mode:"))
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(WipaTheme.textPrimary)
-
+        let modeBadge: AnyView = {
             if let matched {
-                WipaPillBadge(
+                return AnyView(WipaPillBadge(
                     text: matched.title,
                     icon: matched.icon,
                     ink: matched.accentInk,
                     tint: matched.accentSoft
-                )
+                ))
             } else {
-                WipaPillBadge(
+                return AnyView(WipaPillBadge(
                     text: L10n.t("กำหนดเอง (Custom)", "Custom"),
                     icon: "slider.horizontal.3",
                     ink: WipaTheme.aiInk,
                     tint: WipaTheme.aiSoft
-                )
+                ))
             }
+        }()
 
-            Spacer()
+        let toggleButton = Button {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                showPresetPicker.toggle()
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(showPresetPicker
+                     ? L10n.t("ซ่อนโหมดด่วน", "Hide Presets")
+                     : L10n.t("เปลี่ยนโหมดด่วน", "Change Preset"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                Image(systemName: showPresetPicker ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize(horizontal: true, vertical: false)
 
-            Button {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                    showPresetPicker.toggle()
+        return Group {
+            if isCompactWindow {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "wand.and.stars")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(WipaTheme.aiInk)
+                        Text(L10n.t("โหมดตั้งค่าด่วน:", "Quick Mode:"))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(WipaTheme.textPrimary)
+                            .lineLimit(1)
+                        Spacer(minLength: 6)
+                        toggleButton
+                    }
+                    modeBadge
                 }
-            } label: {
-                HStack(spacing: 5) {
-                    Text(showPresetPicker
-                         ? L10n.t("ซ่อนโหมดด่วน", "Hide Presets")
-                         : L10n.t("เปลี่ยนโหมดด่วน", "Change Preset"))
-                        .font(.system(size: 12, weight: .semibold))
-                    Image(systemName: showPresetPicker ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
+            } else {
+                HStack(spacing: 10) {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(WipaTheme.aiInk)
+                    Text(L10n.t("โหมดตั้งค่าด่วน:", "Quick Mode:"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(WipaTheme.textPrimary)
+                        .lineLimit(1)
+                    modeBadge
+                    Spacer()
+                    toggleButton
                 }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -201,75 +254,90 @@ extension SettingsView {
     }
 
     private var livePipelineStrip: some View {
-        HStack(spacing: 4) {
-            pipelineStepCard(
-                stepNumber: "1",
-                title: L10n.t("ฟังเสียง", "ASR"),
-                icon: "waveform",
-                activeSummary: activeASRSummary,
-                isReady: isDraftASRReady,
-                hasUnsaved: hasUnsavedASR,
-                isSelected: store.selectedSettingsAISubTab == .asr
-            ) {
-                store.selectedSettingsAISubTab = .asr
+        let monthSummary = AIUsageTracker.shared.summary(for: .thisMonth)
+        let usageSummaryText: String = {
+            if monthSummary.totalCalls == 0 {
+                return L10n.t("ยังไม่มีรายการเดือนนี้", "No calls this month")
             }
-
-            Image(systemName: "chevron.right")
-                .font(.system(size: 8.5, weight: .bold))
-                .foregroundStyle(WipaTheme.textTertiary)
-
-            pipelineStepCard(
-                stepNumber: "2",
-                title: L10n.t("เกลาคำ", "LLM"),
-                icon: "sparkles",
-                activeSummary: activeLLMSummary,
-                isReady: isDraftLLMReady,
-                hasUnsaved: hasUnsavedAI || draft.dictationPolishSpeed != store.settings.dictationPolishSpeed,
-                isSelected: store.selectedSettingsAISubTab == .llm
-            ) {
-                store.selectedSettingsAISubTab = .llm
+            if monthSummary.totalCostUSD > 0 {
+                return "\(AIUsageTracker.shared.formatCurrency(monthSummary.totalCostUSD)) • \(monthSummary.totalCalls) \(L10n.t("ครั้ง", "calls"))"
             }
+            return L10n.t("Local ฟรี • \(monthSummary.totalCalls) ครั้ง", "Local Free • \(monthSummary.totalCalls) calls")
+        }()
 
-            Image(systemName: "chevron.right")
-                .font(.system(size: 8.5, weight: .bold))
-                .foregroundStyle(WipaTheme.textTertiary)
+        let asrCard = pipelineStepCard(
+            stepNumber: "1",
+            title: L10n.t("ฟังเสียง", "ASR"),
+            icon: "waveform",
+            activeSummary: activeASRSummary,
+            isReady: isDraftASRReady,
+            hasUnsaved: hasUnsavedASR,
+            isSelected: store.selectedSettingsAISubTab == .asr
+        ) {
+            store.selectedSettingsAISubTab = .asr
+        }
 
-            pipelineStepCard(
-                stepNumber: "3",
-                title: L10n.t("สไลด์", "OCR"),
-                icon: "doc.viewfinder",
-                activeSummary: activeOCRSummary,
-                isReady: isDraftOCRReady,
-                hasUnsaved: hasUnsavedOCR,
-                isSelected: store.selectedSettingsAISubTab == .ocr
-            ) {
-                store.selectedSettingsAISubTab = .ocr
-            }
+        let llmCard = pipelineStepCard(
+            stepNumber: "2",
+            title: L10n.t("เกลาคำ", "LLM"),
+            icon: "sparkles",
+            activeSummary: activeLLMSummary,
+            isReady: isDraftLLMReady,
+            hasUnsaved: hasUnsavedAI || draft.dictationPolishSpeed != store.settings.dictationPolishSpeed,
+            isSelected: store.selectedSettingsAISubTab == .llm
+        ) {
+            store.selectedSettingsAISubTab = .llm
+        }
 
-            Image(systemName: "chevron.right")
-                .font(.system(size: 8.5, weight: .bold))
-                .foregroundStyle(WipaTheme.textTertiary)
+        let ocrCard = pipelineStepCard(
+            stepNumber: "3",
+            title: L10n.t("สไลด์", "OCR"),
+            icon: "doc.viewfinder",
+            activeSummary: activeOCRSummary,
+            isReady: isDraftOCRReady,
+            hasUnsaved: hasUnsavedOCR,
+            isSelected: store.selectedSettingsAISubTab == .ocr
+        ) {
+            store.selectedSettingsAISubTab = .ocr
+        }
 
-            let monthSummary = AIUsageTracker.shared.summary(for: .thisMonth)
-            let usageSummaryText: String = {
-                if monthSummary.totalCalls == 0 {
-                    return L10n.t("ยังไม่มีรายการเดือนนี้", "No calls this month")
+        let costCard = pipelineStepCard(
+            stepNumber: "4",
+            title: L10n.t("ค่าใช้จ่าย", "Cost"),
+            icon: "chart.bar.doc.horizontal",
+            activeSummary: usageSummaryText,
+            isReady: true,
+            hasUnsaved: false,
+            isSelected: store.selectedSettingsAISubTab == .usage
+        ) {
+            store.selectedSettingsAISubTab = .usage
+        }
+
+        return Group {
+            if isCompactWindow {
+                let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+                LazyVGrid(columns: columns, spacing: 8) {
+                    asrCard
+                    llmCard
+                    ocrCard
+                    costCard
                 }
-                if monthSummary.totalCostUSD > 0 {
-                    return "\(AIUsageTracker.shared.formatCurrency(monthSummary.totalCostUSD)) • \(monthSummary.totalCalls) \(L10n.t("ครั้ง", "calls"))"
+            } else {
+                HStack(spacing: 4) {
+                    asrCard
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(WipaTheme.textTertiary)
+                    llmCard
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(WipaTheme.textTertiary)
+                    ocrCard
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(WipaTheme.textTertiary)
+                    costCard
                 }
-                return L10n.t("Local ฟรี • \(monthSummary.totalCalls) ครั้ง", "Local Free • \(monthSummary.totalCalls) calls")
-            }()
-            pipelineStepCard(
-                stepNumber: "4",
-                title: L10n.t("ค่าใช้จ่าย", "Cost"),
-                icon: "chart.bar.doc.horizontal",
-                activeSummary: usageSummaryText,
-                isReady: true,
-                hasUnsaved: false,
-                isSelected: store.selectedSettingsAISubTab == .usage
-            ) {
-                store.selectedSettingsAISubTab = .usage
             }
         }
     }
@@ -448,12 +516,14 @@ extension SettingsView {
             .font(.caption)
             .foregroundStyle(.secondary)
 
-            Picker(L10n.t("ตั้งค่าผู้ให้บริการ", "Configure Provider"), selection: $editingConnectionProvider) {
-                ForEach(AIProvider.llmProviders) { provider in
-                    HStack {
-                        Text(isConnectionReady(provider) ? "● \(provider.displayName)" : "○ \(provider.displayName)")
+            settingsPickerRow(title: L10n.t("ตั้งค่าผู้ให้บริการ", "Configure Provider")) {
+                Picker(L10n.t("ตั้งค่าผู้ให้บริการ", "Configure Provider"), selection: $editingConnectionProvider) {
+                    ForEach(AIProvider.llmProviders) { provider in
+                        HStack {
+                            Text(isConnectionReady(provider) ? "● \(provider.displayName)" : "○ \(provider.displayName)")
+                        }
+                        .tag(provider)
                     }
-                    .tag(provider)
                 }
             }
 
@@ -484,9 +554,10 @@ extension SettingsView {
                     TextField(L10n.t("OpenAI-Compatible Base URL (Ollama: http://127.0.0.1:11434/v1 หรือ vLLM Server)", "OpenAI-Compatible Base URL (Ollama: http://127.0.0.1:11434/v1 or vLLM)"), text: $draft.openThaiLLMBaseURL)
                         .textFieldStyle(.roundedBorder)
 
-                    HStack {
+                    compactResponsiveFieldRow {
                         TextField(L10n.t("ชื่อโมเดล (เช่น openthai2.0 หรือโมเดลใน Ollama)", "Model Name (e.g. openthai2.0)"), text: $draft.openThaiLLMModel)
                             .textFieldStyle(.roundedBorder)
+                    } actions: {
                         if !openThai.availableLLMModels.isEmpty {
                             Menu(L10n.t("เลือกจาก Server", "Pick from Server")) {
                                 ForEach(openThai.availableLLMModels, id: \.self) { m in
@@ -597,9 +668,10 @@ extension SettingsView {
                     }
                     TextField(L10n.t("พาธคำสั่ง claude (เว้นว่างเพื่อค้นหาอัตโนมัติ)", "Path to claude binary (blank = auto-detect)"), text: $draft.claudeCLIPath)
                         .textFieldStyle(.roundedBorder)
-                    HStack {
+                    compactResponsiveFieldRow {
                         TextField(L10n.t("รุ่นโมเดล (ไม่บังคับ เช่น sonnet, claude-opus-5-5 — เว้นว่างใช้ค่าเริ่มต้นของ CLI)", "Model override (optional e.g. sonnet, claude-opus-5-5 — blank = CLI default)"), text: $draft.claudeCLIModel)
                             .textFieldStyle(.roundedBorder)
+                    } actions: {
                         Menu(localCLI.availableClaudeModels.isEmpty ? L10n.t("รุ่นแนะนำ", "Presets") : L10n.t("เลือกโมเดล (\(localCLI.availableClaudeModels.count))", "Pick Model (\(localCLI.availableClaudeModels.count))")) {
                             Button(L10n.t("ค่าเริ่มต้นของ CLI (เว้นว่าง)", "CLI Default (blank)")) { draft.claudeCLIModel = "" }
                             Divider()
@@ -643,9 +715,10 @@ extension SettingsView {
                     }
                     TextField(L10n.t("พาธคำสั่ง codex (เว้นว่างเพื่อค้นหาอัตโนมัติ)", "Path to codex binary (blank = auto-detect)"), text: $draft.codexCLIPath)
                         .textFieldStyle(.roundedBorder)
-                    HStack {
+                    compactResponsiveFieldRow {
                         TextField(L10n.t("รุ่นโมเดล (เว้นว่างใช้ค่าจาก ~/.codex/config.toml หรือเลือกจากรายการ)", "Model override (blank = ~/.codex/config.toml, or pick available model)"), text: $draft.codexCLIModel)
                             .textFieldStyle(.roundedBorder)
+                    } actions: {
                         Menu(L10n.t("เลือกโมเดล", "Pick Model")) {
                             Button(L10n.t("ค่าเริ่มต้นของ CLI (เว้นว่าง)", "CLI Default (blank)")) { draft.codexCLIModel = "" }
                             if !localCLI.availableCodexModels.isEmpty {
@@ -684,9 +757,10 @@ extension SettingsView {
                     }
                     TextField(L10n.t("พาธคำสั่ง agy (เว้นว่างเพื่อค้นหาอัตโนมัติ)", "Path to agy binary (blank = auto-detect)"), text: $draft.agyCLIPath)
                         .textFieldStyle(.roundedBorder)
-                    HStack {
+                    compactResponsiveFieldRow {
                         TextField(L10n.t("รุ่นโมเดล (เว้นว่างใช้ค่าเริ่มต้นของ agy หรือเลือกจากรายการ)", "Model override (blank = agy default, or pick available model)"), text: $draft.agyCLIModel)
                             .textFieldStyle(.roundedBorder)
+                    } actions: {
                         Menu(localCLI.availableAgyModels.isEmpty ? L10n.t("เลือกโมเดล", "Pick Model") : L10n.t("เลือกโมเดล (\(localCLI.availableAgyModels.count))", "Pick Model (\(localCLI.availableAgyModels.count))")) {
                             Button(L10n.t("ค่าเริ่มต้นของ CLI (เว้นว่าง)", "CLI Default (blank)")) { draft.agyCLIModel = "" }
                             if !localCLI.availableAgyModels.isEmpty {
@@ -725,9 +799,10 @@ extension SettingsView {
                     }
                     TextField(L10n.t("พาธคำสั่ง thclaws (เว้นว่างเพื่อค้นหาอัตโนมัติ)", "Path to thclaws binary (blank = auto-detect)"), text: $draft.thClawsCLIPath)
                         .textFieldStyle(.roundedBorder)
-                    HStack {
+                    compactResponsiveFieldRow {
                         TextField(L10n.t("รุ่นโมเดล (เช่น opencode-go/deepseek-v4.1-flash)", "Model override (e.g. opencode-go/deepseek-v4.1-flash)"), text: $draft.thClawsCLIModel)
                             .textFieldStyle(.roundedBorder)
+                    } actions: {
                         Menu(localCLI.availableThClawsModels.isEmpty ? L10n.t("เลือกโมเดล", "Pick Model") : L10n.t("เลือกโมเดล (\(localCLI.availableThClawsModels.count))", "Pick Model (\(localCLI.availableThClawsModels.count))")) {
                             Button(L10n.t("ค่าเริ่มต้นของ CLI (เว้นว่าง)", "CLI Default (blank)")) { draft.thClawsCLIModel = "" }
                             Button("opencode-go/deepseek-v4.1-flash") { draft.thClawsCLIModel = "opencode-go/deepseek-v4.1-flash" }
@@ -750,9 +825,10 @@ extension SettingsView {
                 VStack(alignment: .leading, spacing: 8) {
                     SecureField("Gemini API Key (AIza...)", text: $draft.geminiAPIKey)
                         .textFieldStyle(.roundedBorder)
-                    HStack {
+                    compactResponsiveFieldRow {
                         TextField(L10n.t("Model (เช่น gemini-2.5-flash)", "Model (e.g. gemini-2.5-flash)"), text: $draft.geminiModel)
                             .textFieldStyle(.roundedBorder)
+                    } actions: {
                         Menu(fetchedGeminiModels.isEmpty ? L10n.t("รุ่นแนะนำ", "Presets") : L10n.t("เลือกโมเดล (\(fetchedGeminiModels.count))", "Pick Model (\(fetchedGeminiModels.count))")) {
                             if !fetchedGeminiModels.isEmpty {
                                 ForEach(fetchedGeminiModels, id: \.self) { m in
@@ -805,9 +881,10 @@ extension SettingsView {
                 VStack(alignment: .leading, spacing: 8) {
                     SecureField("OpenAI API Key (sk-...)", text: $draft.openAIAPIKey)
                         .textFieldStyle(.roundedBorder)
-                    HStack {
+                    compactResponsiveFieldRow {
                         TextField(L10n.t("Chat Model (เช่น gpt-4o-mini)", "Chat Model (e.g. gpt-4o-mini)"), text: $draft.openAIModel)
                             .textFieldStyle(.roundedBorder)
+                    } actions: {
                         Menu(fetchedOpenAIModels.isEmpty ? L10n.t("รุ่นแนะนำ", "Presets") : L10n.t("เลือกโมเดล (\(fetchedOpenAIModels.count))", "Pick Model (\(fetchedOpenAIModels.count))")) {
                             if !fetchedOpenAIModels.isEmpty {
                                 ForEach(fetchedOpenAIModels, id: \.self) { m in
@@ -843,9 +920,10 @@ extension SettingsView {
                 VStack(alignment: .leading, spacing: 8) {
                     SecureField("Anthropic Claude API Key (sk-ant-...)", text: $draft.claudeAPIKey)
                         .textFieldStyle(.roundedBorder)
-                    HStack {
+                    compactResponsiveFieldRow {
                         TextField(L10n.t("Model (เช่น claude-sonnet-4-5, claude-haiku-4-5)", "Model (e.g. claude-sonnet-4-5, claude-haiku-4-5)"), text: $draft.claudeAPIModel)
                             .textFieldStyle(.roundedBorder)
+                    } actions: {
                         Menu(fetchedClaudeAPIModels.isEmpty ? L10n.t("รุ่นแนะนำ", "Presets") : L10n.t("เลือกโมเดล (\(fetchedClaudeAPIModels.count))", "Pick Model (\(fetchedClaudeAPIModels.count))")) {
                             if !fetchedClaudeAPIModels.isEmpty {
                                 ForEach(fetchedClaudeAPIModels, id: \.self) { m in
@@ -885,9 +963,10 @@ extension SettingsView {
                         .textFieldStyle(.roundedBorder)
                     SecureField(L10n.t("API Key (เว้นว่างได้หาก Endpoint ไม่ต้องใช้)", "API Key (optional if endpoint needs none)"), text: $draft.openAICompatAPIKey)
                         .textFieldStyle(.roundedBorder)
-                    HStack {
+                    compactResponsiveFieldRow {
                         TextField(L10n.t("Model ID (เช่น deepseek-chat, qwen-plus)", "Model ID (e.g. deepseek-chat, qwen-plus)"), text: $draft.openAICompatModel)
                             .textFieldStyle(.roundedBorder)
+                    } actions: {
                         if !fetchedOpenAICompatModels.isEmpty {
                             Menu(L10n.t("เลือกโมเดล (\(fetchedOpenAICompatModels.count))", "Pick Model (\(fetchedOpenAICompatModels.count))")) {
                                 ForEach(fetchedOpenAICompatModels, id: \.self) { m in
@@ -924,9 +1003,10 @@ extension SettingsView {
                         .textFieldStyle(.roundedBorder)
                     SecureField(L10n.t("API Key (ส่งผ่าน Header x-api-key)", "API Key (sent via x-api-key header)"), text: $draft.anthropicCompatAPIKey)
                         .textFieldStyle(.roundedBorder)
-                    HStack {
+                    compactResponsiveFieldRow {
                         TextField(L10n.t("Model ID", "Model ID"), text: $draft.anthropicCompatModel)
                             .textFieldStyle(.roundedBorder)
+                    } actions: {
                         if !fetchedAnthropicCompatModels.isEmpty {
                             Menu(L10n.t("เลือกโมเดล (\(fetchedAnthropicCompatModels.count))", "Pick Model (\(fetchedAnthropicCompatModels.count))")) {
                                 ForEach(fetchedAnthropicCompatModels, id: \.self) { m in
@@ -982,15 +1062,19 @@ extension SettingsView {
             hasUnsavedChanges: hasUnsavedRouting || draft.dictationPolishSpeed != store.settings.dictationPolishSpeed
         ) {
             VStack(alignment: .leading, spacing: 10) {
-                Picker(L10n.t("LLM หลักที่ใช้งาน (Active Provider)", "Active LLM Provider"), selection: $draft.provider) {
-                    ForEach(AIProvider.allCases) { provider in
-                        Text(provider.displayName).tag(provider)
+                settingsPickerRow(title: L10n.t("LLM หลักที่ใช้งาน (Active Provider)", "Active LLM Provider")) {
+                    Picker(L10n.t("LLM หลักที่ใช้งาน (Active Provider)", "Active LLM Provider"), selection: $draft.provider) {
+                        ForEach(AIProvider.allCases) { provider in
+                            Text(provider.displayName).tag(provider)
+                        }
                     }
                 }
 
-                Picker(L10n.t("ความเร็วในการเกลาคำ (Dictation Polish)", "Dictation Polish Speed"), selection: $draft.dictationPolishSpeed) {
-                    ForEach(DictationPolishSpeed.allCases) { speed in
-                        Text(speed.displayName).tag(speed)
+                settingsPickerRow(title: L10n.t("ความเร็วในการเกลาคำ (Dictation Polish)", "Dictation Polish Speed")) {
+                    Picker(L10n.t("ความเร็วในการเกลาคำ (Dictation Polish)", "Dictation Polish Speed"), selection: $draft.dictationPolishSpeed) {
+                        ForEach(DictationPolishSpeed.allCases) { speed in
+                            Text(speed.displayName).tag(speed)
+                        }
                     }
                 }
 
@@ -1097,42 +1181,82 @@ extension SettingsView {
             }
 
             if !route.wrappedValue.useDefault {
-                HStack(spacing: 8) {
-                    Picker(L10n.t("Provider", "Provider"), selection: route.provider) {
-                        ForEach(task.allowedProviders) { p in
-                            Text(p.shortName).tag(p)
-                        }
+                let providerPicker = Picker(L10n.t("Provider", "Provider"), selection: route.provider) {
+                    ForEach(task.allowedProviders) { p in
+                        Text(p.shortName).tag(p)
                     }
-                    .labelsHidden()
-                    .frame(width: 175)
+                }
+                .labelsHidden()
 
-                    if route.wrappedValue.provider.isRealLLM {
-                        let defaultM = draft.defaultModel(for: route.wrappedValue.provider)
-                        TextField(
-                            defaultM.isEmpty
-                                ? L10n.t("รุ่นโมเดล (เว้นว่าง = ค่าหลักของ Provider)", "Model override (blank = provider default)")
-                                : L10n.t("เว้นว่าง = \(defaultM)", "Blank = \(defaultM)"),
-                            text: route.modelOverride
-                        )
-                        .textFieldStyle(.roundedBorder)
+                if isCompactWindow {
+                    VStack(alignment: .leading, spacing: 6) {
+                        providerPicker
+                            .frame(maxWidth: .infinity, alignment: .leading)
 
-                        let suggestions = knownModels(for: route.wrappedValue.provider)
-                        if !suggestions.isEmpty {
-                            Menu(L10n.t("เลือก", "Pick")) {
-                                Button(L10n.t("ใช้ค่าหลักของ Provider (เว้นว่าง)", "Provider Default (blank)")) {
-                                    route.wrappedValue.modelOverride = ""
-                                }
-                                Divider()
-                                ForEach(suggestions, id: \.self) { m in
-                                    Button(m) { route.wrappedValue.modelOverride = m }
+                        if route.wrappedValue.provider.isRealLLM {
+                            HStack(spacing: 8) {
+                                let defaultM = draft.defaultModel(for: route.wrappedValue.provider)
+                                TextField(
+                                    defaultM.isEmpty
+                                        ? L10n.t("รุ่นโมเดล (เว้นว่าง = ค่าหลักของ Provider)", "Model override (blank = provider default)")
+                                        : L10n.t("เว้นว่าง = \(defaultM)", "Blank = \(defaultM)"),
+                                    text: route.modelOverride
+                                )
+                                .textFieldStyle(.roundedBorder)
+
+                                let suggestions = knownModels(for: route.wrappedValue.provider)
+                                if !suggestions.isEmpty {
+                                    Menu(L10n.t("เลือก", "Pick")) {
+                                        Button(L10n.t("ใช้ค่าหลักของ Provider (เว้นว่าง)", "Provider Default (blank)")) {
+                                            route.wrappedValue.modelOverride = ""
+                                        }
+                                        Divider()
+                                        ForEach(suggestions, id: \.self) { m in
+                                            Button(m) { route.wrappedValue.modelOverride = m }
+                                        }
+                                    }
+                                    .controlSize(.small)
                                 }
                             }
-                            .controlSize(.small)
+                        } else {
+                            Text(L10n.t("ทำงานแบบพื้นฐานบนเครื่อง (ไม่ส่งเข้า LLM)", "Basic local processing only (no LLM call)"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
-                    } else {
-                        Text(L10n.t("ทำงานแบบพื้นฐานบนเครื่อง (ไม่ส่งเข้า LLM)", "Basic local processing only (no LLM call)"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        providerPicker
+                            .frame(width: 175)
+
+                        if route.wrappedValue.provider.isRealLLM {
+                            let defaultM = draft.defaultModel(for: route.wrappedValue.provider)
+                            TextField(
+                                defaultM.isEmpty
+                                    ? L10n.t("รุ่นโมเดล (เว้นว่าง = ค่าหลักของ Provider)", "Model override (blank = provider default)")
+                                    : L10n.t("เว้นว่าง = \(defaultM)", "Blank = \(defaultM)"),
+                                text: route.modelOverride
+                            )
+                            .textFieldStyle(.roundedBorder)
+
+                            let suggestions = knownModels(for: route.wrappedValue.provider)
+                            if !suggestions.isEmpty {
+                                Menu(L10n.t("เลือก", "Pick")) {
+                                    Button(L10n.t("ใช้ค่าหลักของ Provider (เว้นว่าง)", "Provider Default (blank)")) {
+                                        route.wrappedValue.modelOverride = ""
+                                    }
+                                    Divider()
+                                    ForEach(suggestions, id: \.self) { m in
+                                        Button(m) { route.wrappedValue.modelOverride = m }
+                                    }
+                                }
+                                .controlSize(.small)
+                            }
+                        } else {
+                            Text(L10n.t("ทำงานแบบพื้นฐานบนเครื่อง (ไม่ส่งเข้า LLM)", "Basic local processing only (no LLM call)"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
 

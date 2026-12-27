@@ -9,7 +9,7 @@ This document is the canonical technical architecture reference for **Wipa** acr
 | Path | Role |
 | :--- | :--- |
 | `shared/` | **Single Source of Truth** for cross-platform contracts: JSON schemas (`schemas/`), AI prompt specs (`prompts/`), reference pricing (`pricing/pricing.json`), and ASR API contracts (`api-contracts/`). |
-| `macos/` | Native Swift + SwiftUI macOS app (`Package.swift`, `Sources/Wipa/`, `Tests/WipaTests/`). |
+| `macos/` | Native Swift + SwiftUI macOS app (`Package.swift`, `Sources/Wipa/`, `Sources/CWipaCore/`, `Tests/WipaTests/`), statically linked against `shared/core` (`libwipa_core_ffi.a`). |
 | `android/` | Native Kotlin + Jetpack Compose Android app. |
 | `scripts/` | Build, release, local ASR/Whisper setup scripts, and local sidecar server (`openthai_asr_server.py`). |
 | `docs/` | Product & engineering documentation (`ARCHITECTURE.md`, `PLATFORM_MATRIX.md`, `BRAND_GUIDE.md`, `RELEASE_POLICY.md`, `BACKLOG.md`, user guides). |
@@ -33,14 +33,15 @@ This document is the canonical technical architecture reference for **Wipa** acr
                              ▼
 ┌──────────────────────────────────────────────────────────┐
 │  AI / ASR / OCR Gateway & Metering Wrapper               │
-│  • AIService, SlideOCRService, OpenThaiStreamingService  │
+│  • AIService + Services/Providers/*, SlideOCRService     │
 │  • AIUsageTracker (token/audio/cost ledger + pricing)    │
-│  • Future Phase 2/3: shared/core (Rust -> Native + Wasm) │
+│  • shared/core (Rust -> libwipa_core_ffi.a + Wasm)       │
 └────────────────────────────┬─────────────────────────────┘
                              ▼
 ┌──────────────────────────────────────────────────────────┐
 │  OS Drivers (Audio, ScreenCapture, Hotkeys, Keychain)    │
-│  • Platform-specific, never shared in Wasm/Core          │
+│  • Services/Audio/, Services/Platform/, Integrations/    │
+│  • Routed via Core/Ports/HardwarePorts.swift             │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -75,7 +76,7 @@ This document is the canonical technical architecture reference for **Wipa** acr
 | Phase | Target | Key Deliverables |
 | :--- | :--- | :--- |
 | **Phase 1 (Done)** | macOS + `shared/` | Canonical usage schema & pricing catalog, `AIUsageTracker` SQLite WAL wrapper, Usage & Cost dashboard, architecture guardrail tests. |
-| **Phase 2 (Done)** | `shared/core` (Rust) → Native (`wipa-core-ffi`) + Web (`wipa-core-wasm`) | Pure Rust `wipa-core` (`pricing`, `usage`, `dictation`, `slide_dedup` dHash, `export`), C-ABI FFI + `wipa_core.h`, `wasm-bindgen` WebAssembly module, and `./scripts/build-core.sh`. |
+| **Phase 2 (Done)** | `shared/core` (Rust) → Native (`wipa-core-ffi`) + Web (`wipa-core-wasm`) | Pure Rust `wipa-core` (`pricing`, `usage`, `dictation`, `silence_guard`, `slide_dedup` dHash, `export`), C-ABI FFI + `wipa_core.h` statically linked into macOS (`CWipaCore` + `WipaCoreBridge.swift`), `wasm-bindgen` WebAssembly module, and `./scripts/build-core.sh`. |
 | **Phase 3 (Done)** | Wasm Plugin Runtime (`wipa-plugin-host` + macOS Settings UI) | Sandboxed `.wasm` ABI v1 runtime (`wasmi` fuel metering + memory caps + zero host imports), canonical `plugin-manifest.schema.json`, example `thai-meeting-formatter` plugin (60 KB), and macOS `Settings → Integrations → Wasm Plugins` runner UI. |
 
 ---
@@ -86,5 +87,6 @@ Guardrails run at **two levels**:
 1. **Cross-Platform Repo Checker (`python3 scripts/check-architecture.py`):**
    * Validates all `shared/` JSON contracts and verifies every platform copy of `pricing.json` (`macos/`, `android/`, `ios/`, `windows/`, `web/`) matches `shared/pricing/pricing.json`.
    * Enforces wrapper boundaries across **macOS/iOS** (`.swift`), **Android** (`.kt`), **Web** (`.ts`/`.tsx`), and **Windows** (`.cs`) — automatically activating as new platform folders are added.
+   * Enforces platform-agnostic boundaries on macOS: `Core/` (except `MacOSHardwareAdapters.swift`), `Features/`, `Models/`, and `Storage/` must not import `AppKit`/`ScreenCaptureKit`/`Carbon`/`AVFoundation`, and `Features/` must access audio/sound/floating-bar services through `PlatformHardwarePorts`.
 2. **macOS Unit Tests (`macos/Tests/WipaTests/WipaCoreTests.swift`):**
    * Runs `swift test` checks for pricing calculation, provider usage JSON extraction, CSV export, and macOS wrapper guardrails.

@@ -54,7 +54,7 @@ struct SlideFrameFingerprint: Sendable {
         let rows = 8
         let cellW = max(1, innerW / cols)
         let cellH = max(1, innerH / rows)
-        var grid = [Int](repeating: 0, count: cols * rows)
+        var grid = [UInt8](repeating: 0, count: cols * rows)
 
         for r in 0..<rows {
             let y0 = marginY + r * cellH
@@ -71,21 +71,12 @@ struct SlideFrameFingerprint: Sendable {
                         count += 1
                     }
                 }
-                grid[r * cols + c] = count > 0 ? (sum / count) : 0
+                grid[r * cols + c] = UInt8(clamping: count > 0 ? (sum / count) : 0)
             }
         }
 
-        var hash: UInt64 = 0
-        var bit: UInt64 = 1
-        for r in 0..<rows {
-            for c in 0..<8 {
-                if grid[r * cols + c] > grid[r * cols + c + 1] {
-                    hash |= bit
-                }
-                bit &<<= 1
-            }
-        }
-        return hash
+        // Delegate 64-bit dHash computation to shared Rust `wipa-core` FFI for cross-platform parity.
+        return WipaCoreBridge.computeDHash64(luma9x8: grid)
     }
 
     /// Computes per-tile mean absolute grayscale difference AND stroke-pixel change ratio (catches thin handwriting & minimalist text).

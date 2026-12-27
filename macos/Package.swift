@@ -11,13 +11,20 @@ let package = Package(
         .executable(name: "Wipa", targets: ["Wipa"])
     ],
     targets: [
+        .target(
+            name: "CWipaCore",
+            path: "Sources/CWipaCore",
+            publicHeadersPath: "include"
+        ),
         .executableTarget(
             name: "Wipa",
+            dependencies: ["CWipaCore"],
             path: "Sources/Wipa",
             resources: [
                 .process("Resources")
             ],
             linkerSettings: [
+                .unsafeFlags(["-L../shared/core/target/release", "-lwipa_core_ffi"]),
                 .linkedFramework("AppKit"),
                 .linkedFramework("AudioToolbox"),
                 .linkedFramework("CoreAudio"),

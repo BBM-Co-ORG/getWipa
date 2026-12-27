@@ -128,6 +128,42 @@ def check_swift_platform(
                         f"{repo_rel}:{idx}: Views must not call URLSession directly (route through Services/Wrappers)."
                     )
 
+        # Platform-agnostic layers must not import macOS hardware/UI frameworks directly
+        is_platform_agnostic_layer = (
+            rel.startswith(("Core/", "Features/", "Models/", "Storage/"))
+            and rel != "Core/Ports/MacOSHardwareAdapters.swift"
+        )
+        if is_platform_agnostic_layer:
+            forbidden_imports = (
+                "import AppKit",
+                "import ScreenCaptureKit",
+                "import Carbon",
+                "import AVFoundation",
+                "import Vision",
+                "import Speech",
+                "import EventKit",
+                "import IOKit",
+            )
+            for idx, line in enumerate(lines, start=1):
+                stripped = line.strip()
+                if stripped in forbidden_imports:
+                    violations.append(
+                        f"{repo_rel}:{idx}: Platform-agnostic layer must not '{stripped}' directly (use HardwarePorts/Adapters)."
+                    )
+
+        if rel.startswith("Features/"):
+            forbidden_singletons = (
+                "AudioRecorderService.shared",
+                "WipaSoundService.shared",
+                "FloatingMeetingBarController.shared",
+            )
+            for idx, line in enumerate(lines, start=1):
+                for singleton in forbidden_singletons:
+                    if singleton in line:
+                        violations.append(
+                            f"{repo_rel}:{idx}: Features must access '{singleton}' through PlatformHardwarePorts instead of directly."
+                        )
+
         is_allowed = (
             file_path.name in allowed_wrapper_files
             or rel.startswith("Services/Providers/")

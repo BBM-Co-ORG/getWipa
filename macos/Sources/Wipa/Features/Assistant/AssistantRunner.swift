@@ -60,7 +60,7 @@ final class AssistantRunner: ObservableObject {
     }
 
     var isVoiceRecordingActive: Bool {
-        (ports.audioCapture.isRecording && AudioRecorderService.shared.activeMode == .agentCommand)
+        (ports.audioCapture.isRecording && ports.audioCapture.activeMode == .agentCommand)
             || (openThaiStream.isStreaming && isStreamingActive)
     }
 
@@ -123,14 +123,14 @@ final class AssistantRunner: ObservableObject {
             _ = await openThaiStream.stopLiveStreaming()
             cancelled = true
         }
-        if ports.audioCapture.isRecording && AudioRecorderService.shared.activeMode == .agentCommand {
+        if ports.audioCapture.isRecording && ports.audioCapture.activeMode == .agentCommand {
             ports.audioCapture.cancelRecording()
             cancelled = true
         }
         releaseLease()
 
         if cancelled && !silent {
-            WipaSoundService.shared.playCancel()
+            ports.soundFeedback.playCancel()
             WipaLogger.shared.info("Assistant", "Cancelled active assistant voice recording")
             hud.showTransient(.completed(L10n.t("ยกเลิกการอัดเสียงแล้ว", "Recording cancelled")))
         }
@@ -247,7 +247,7 @@ final class AssistantRunner: ObservableObject {
     }
 
     private func armEscapeCancel() {
-        WipaSoundService.shared.playStart()
+        ports.soundFeedback.playStart()
         HotkeyAndPasteService.shared.startEscapeCancelMonitor { [weak self] in
             Task { @MainActor in
                 await self?.cancelVoiceRecording()

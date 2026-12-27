@@ -1,29 +1,42 @@
 import SwiftUI
 
 struct SettingsWasmPluginsCard: View {
+    @Environment(\.wipaIsNarrowContent) private var isCompactWindow
     @ObservedObject var pluginService = WipaPluginService.shared
-    @ObservedObject var store = WipaStore.shared
+    @ObservedObject var meetingHistory = MeetingHistoryStore.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+            let headerTitle = HStack(spacing: 8) {
                 Image(systemName: "puzzlepiece.extension.fill")
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(WipaTheme.aiInk)
                 Text(L10n.t("Wasm Plugins (Sandbox Runtime)", "Wasm Plugins (Sandbox Runtime)"))
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(WipaTheme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            let statusBadge = WipaPillBadge(
+                text: pluginService.isRuntimeAvailable
+                    ? L10n.t("Sandbox พร้อมใช้งาน", "Sandbox Ready")
+                    : L10n.t("ยังไม่ได้ build runtime", "Runtime Not Built"),
+                icon: pluginService.isRuntimeAvailable ? "checkmark.shield.fill" : "exclamationmark.triangle.fill",
+                ink: pluginService.isRuntimeAvailable ? WipaTheme.statusReady : WipaTheme.agentIcon,
+                tint: pluginService.isRuntimeAvailable ? WipaTheme.statusReadySoft : WipaTheme.agentIcon.opacity(0.12)
+            )
+            .fixedSize(horizontal: true, vertical: false)
 
-                Spacer()
-
-                WipaPillBadge(
-                    text: pluginService.isRuntimeAvailable
-                        ? L10n.t("Sandbox พร้อมใช้งาน", "Sandbox Ready")
-                        : L10n.t("ยังไม่ได้ build runtime", "Runtime Not Built"),
-                    icon: pluginService.isRuntimeAvailable ? "checkmark.shield.fill" : "exclamationmark.triangle.fill",
-                    ink: pluginService.isRuntimeAvailable ? WipaTheme.statusReady : WipaTheme.agentIcon,
-                    tint: pluginService.isRuntimeAvailable ? WipaTheme.statusReadySoft : WipaTheme.agentIcon.opacity(0.12)
-                )
+            if isCompactWindow {
+                VStack(alignment: .leading, spacing: 6) {
+                    headerTitle
+                    statusBadge
+                }
+            } else {
+                HStack(spacing: 8) {
+                    headerTitle
+                    Spacer()
+                    statusBadge
+                }
             }
 
             Text(L10n.t(
@@ -77,59 +90,74 @@ struct SettingsWasmPluginsCard: View {
         let isRunning = pluginService.isRunningPluginID == plugin.id
         let lastResult = pluginService.lastRunResultByID[plugin.id]
 
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(plugin.manifest.name)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(WipaTheme.textPrimary)
-                        Text("v\(plugin.manifest.version)")
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(WipaTheme.textTertiary)
-                        Text(plugin.manifest.kind.displayName)
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(WipaTheme.aiInk)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(WipaTheme.aiSoft))
-                    }
-                    if !plugin.manifest.description.isEmpty {
-                        Text(plugin.manifest.description)
-                            .font(.caption)
-                            .foregroundStyle(WipaTheme.textSecondary)
-                    }
-                    HStack(spacing: 8) {
-                        Text(plugin.wasmExists
-                             ? "\(plugin.manifest.entry) (\(ByteCountFormatter.string(fromByteCount: Int64(plugin.wasmSizeBytes), countStyle: .file)))"
-                             : L10n.t("ยังไม่พบไฟล์ \(plugin.manifest.entry)", "Missing \(plugin.manifest.entry)"))
-                        Text("• Fuel \(plugin.manifest.capabilities.maxFuel / 1_000_000)M")
-                        Text("• RAM \(Int(plugin.manifest.capabilities.maxMemoryPages) * 64 / 1024) MB")
-                        Text("• \(plugin.manifest.capabilities.allowedHosts.isEmpty ? L10n.t("ออฟไลน์ล้วน", "Zero Network") : "\(plugin.manifest.capabilities.allowedHosts.count) hosts")")
-                    }
-                    .font(.system(size: 10, design: .monospaced))
+        let pluginMeta = VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text(plugin.manifest.name)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(WipaTheme.textPrimary)
+                    .lineLimit(1)
+                Text("v\(plugin.manifest.version)")
+                    .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(WipaTheme.textTertiary)
-                }
+                Text(plugin.manifest.kind.displayName)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(WipaTheme.aiInk)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(WipaTheme.aiSoft))
+            }
+            if !plugin.manifest.description.isEmpty {
+                Text(plugin.manifest.description)
+                    .font(.caption)
+                    .foregroundStyle(WipaTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            let entryLabel = plugin.wasmExists
+                ? "\(plugin.manifest.entry) (\(ByteCountFormatter.string(fromByteCount: Int64(plugin.wasmSizeBytes), countStyle: .file)))"
+                : L10n.t("ยังไม่พบไฟล์ \(plugin.manifest.entry)", "Missing \(plugin.manifest.entry)")
+            let hostLabel = plugin.manifest.capabilities.allowedHosts.isEmpty
+                ? L10n.t("ออฟไลน์ล้วน", "Zero Network")
+                : "\(plugin.manifest.capabilities.allowedHosts.count) hosts"
+            Text("\(entryLabel) • Fuel \(plugin.manifest.capabilities.maxFuel / 1_000_000)M • RAM \(Int(plugin.manifest.capabilities.maxMemoryPages) * 64 / 1024) MB • \(hostLabel)")
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(WipaTheme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
 
-                Spacer()
+        let testRunButton = Button {
+            Task {
+                let sampleJSON = buildSampleInputJSON()
+                _ = await pluginService.runPlugin(plugin, inputJSON: sampleJSON)
+            }
+        } label: {
+            if isRunning {
+                ProgressView().controlSize(.small)
+            } else {
+                Label(L10n.t("ทดลองรัน", "Test Run"), systemImage: "play.fill")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(WipaTheme.prismCobalt)
+        .controlSize(.small)
+        .fixedSize(horizontal: true, vertical: false)
+        .disabled(isRunning || !plugin.wasmExists || !pluginService.isRuntimeAvailable)
 
-                Button {
-                    Task {
-                        let sampleJSON = buildSampleInputJSON()
-                        _ = await pluginService.runPlugin(plugin, inputJSON: sampleJSON)
-                    }
-                } label: {
-                    if isRunning {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label(L10n.t("ทดลองรัน", "Test Run"), systemImage: "play.fill")
-                            .font(.system(size: 11, weight: .semibold))
+        return VStack(alignment: .leading, spacing: 8) {
+            if isCompactWindow {
+                VStack(alignment: .leading, spacing: 8) {
+                    pluginMeta
+                    HStack {
+                        Spacer()
+                        testRunButton
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(WipaTheme.prismCobalt)
-                .controlSize(.small)
-                .disabled(isRunning || !plugin.wasmExists || !pluginService.isRuntimeAvailable)
+            } else {
+                HStack(alignment: .top, spacing: 10) {
+                    pluginMeta
+                    Spacer()
+                    testRunButton
+                }
             }
 
             if let lastResult {
@@ -161,7 +189,7 @@ struct SettingsWasmPluginsCard: View {
     }
 
     private func buildSampleInputJSON() -> String {
-        if let latest = store.meetings.first, let summary = latest.summary {
+        if let latest = meetingHistory.meetings.first, let summary = latest.summary {
             let payload: [String: Any] = [
                 "title": latest.title,
                 "overview": summary.overview,

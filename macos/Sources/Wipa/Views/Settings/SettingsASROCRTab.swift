@@ -8,15 +8,19 @@ extension SettingsView {
             icon: "waveform",
             hasUnsavedChanges: hasUnsavedASR
         ) {
-            Picker(L10n.t("ตัวถอดเสียง (Speech-to-Text)", "Speech-to-Text Engine"), selection: $draft.asrEngine) {
-                ForEach(ASREngine.allCases) { engine in
-                    Text(engine.displayName).tag(engine)
+            settingsPickerRow(title: L10n.t("ตัวถอดเสียง (Speech-to-Text)", "Speech-to-Text Engine")) {
+                Picker(L10n.t("ตัวถอดเสียง (Speech-to-Text)", "Speech-to-Text Engine"), selection: $draft.asrEngine) {
+                    ForEach(ASREngine.allCases) { engine in
+                        Text(engine.displayName).tag(engine)
+                    }
                 }
             }
 
-            Picker(L10n.t("ภาษาของเสียงหลัก (Audio Language)", "Default Audio Language"), selection: $draft.language) {
-                ForEach(SpeechLanguage.allCases) { lang in
-                    Text(lang.displayName).tag(lang)
+            settingsPickerRow(title: L10n.t("ภาษาของเสียงหลัก (Audio Language)", "Default Audio Language")) {
+                Picker(L10n.t("ภาษาของเสียงหลัก (Audio Language)", "Default Audio Language"), selection: $draft.language) {
+                    ForEach(SpeechLanguage.allCases) { lang in
+                        Text(lang.displayName).tag(lang)
+                    }
                 }
             }
 
@@ -66,9 +70,11 @@ extension SettingsView {
                     TextField(L10n.t("OpenThai ASR Server URL (Local: http://127.0.0.1:18081 หรือ Remote Server)", "OpenThai ASR Server URL (Local: http://127.0.0.1:18081 or remote)"), text: $draft.openThaiASRBaseURL)
                         .textFieldStyle(.roundedBorder)
 
-                    Picker(L10n.t("ระดับความหน่วง (Latency Profile)", "Latency Profile"), selection: $draft.openThaiASRLatency) {
-                        ForEach(OpenThaiLatencyProfile.allCases) { p in
-                            Text(p.displayName).tag(p)
+                    settingsPickerRow(title: L10n.t("ระดับความหน่วง (Latency Profile)", "Latency Profile")) {
+                        Picker(L10n.t("ระดับความหน่วง (Latency Profile)", "Latency Profile"), selection: $draft.openThaiASRLatency) {
+                            ForEach(OpenThaiLatencyProfile.allCases) { p in
+                                Text(p.displayName).tag(p)
+                            }
                         }
                     }
 
@@ -80,7 +86,7 @@ extension SettingsView {
                     Toggle(L10n.t("แยกผู้พูดอัตโนมัติด้วยโทนเสียง (Local Speaker Diarization — Pyannote + TitaNet)", "Offline Voiceprint Speaker Diarization (Pyannote 3.0 + TitaNet)"), isOn: $draft.enableSpeakerDiarization)
                         .font(.caption.bold())
 
-                    HStack {
+                    let diarizationStatus = HStack(spacing: 6) {
                         Circle()
                             .fill(openThai.diarizationReady ? WipaTheme.statusReady : WipaTheme.agentIcon)
                             .frame(width: 7, height: 7)
@@ -89,27 +95,42 @@ extension SettingsView {
                              : L10n.t("ยังไม่พบโมเดล Diarization (รัน scripts/setup-openthai-asr.sh)", "Diarization models not installed (run scripts/setup-openthai-asr.sh)"))
                             .font(.caption2)
                             .foregroundStyle(WipaTheme.textSecondary)
-                        Spacer()
-                        Picker(L10n.t("จำนวนผู้พูด", "Speakers"), selection: $draft.diarizationExpectedSpeakers) {
-                            Text(L10n.t("อัตโนมัติ", "Auto")).tag(0)
-                            Text(L10n.t("2 คน", "2 speakers")).tag(2)
-                            Text(L10n.t("3 คน", "3 speakers")).tag(3)
-                            Text(L10n.t("4 คน", "4 speakers")).tag(4)
-                            Text(L10n.t("5 คน", "5 speakers")).tag(5)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    let speakerCountPicker = Picker(L10n.t("จำนวนผู้พูด", "Speakers"), selection: $draft.diarizationExpectedSpeakers) {
+                        Text(L10n.t("อัตโนมัติ", "Auto")).tag(0)
+                        Text(L10n.t("2 คน", "2 speakers")).tag(2)
+                        Text(L10n.t("3 คน", "3 speakers")).tag(3)
+                        Text(L10n.t("4 คน", "4 speakers")).tag(4)
+                        Text(L10n.t("5 คน", "5 speakers")).tag(5)
+                    }
+                    .disabled(!draft.enableSpeakerDiarization)
+
+                    if isCompactWindow {
+                        VStack(alignment: .leading, spacing: 6) {
+                            diarizationStatus
+                            speakerCountPicker
                         }
-                        .frame(width: 155)
-                        .disabled(!draft.enableSpeakerDiarization)
+                    } else {
+                        HStack {
+                            diarizationStatus
+                            Spacer()
+                            speakerCountPicker
+                                .frame(width: 155)
+                        }
                     }
 
                     Divider()
 
-                    HStack(spacing: 10) {
+                    let vpInfo = HStack(alignment: .top, spacing: 10) {
                         Image(systemName: "person.wave.2.fill")
                             .font(.caption)
                             .foregroundStyle(WipaTheme.aiInk)
+                            .padding(.top, 2)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(L10n.t("จำเสียงผู้พูดข้ามประชุม (Voiceprint Profiles)", "Cross-Meeting Speaker Recognition (Voiceprint Profiles)"))
                                 .font(.caption.bold())
+                                .fixedSize(horizontal: false, vertical: true)
                             Text(
                                 store.settings.enableVoiceprintMatching
                                     ? L10n.t("เปิดใช้งานอยู่ • จำเสียงแล้ว \(openThai.voiceprints.count) คน (Threshold \(Int((store.settings.voiceprintMatchThreshold * 100).rounded()))%)", "Enabled • \(openThai.voiceprints.count) profile(s) saved (Threshold \(Int((store.settings.voiceprintMatchThreshold * 100).rounded()))%)")
@@ -117,15 +138,35 @@ extension SettingsView {
                             )
                             .font(.caption2)
                             .foregroundStyle(WipaTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
                         }
-                        Spacer()
-                        Button {
-                            store.openSettings(tab: .library, librarySubTab: .voiceprints)
-                        } label: {
-                            Label(L10n.t("จัดการใน คลังข้อมูล", "Manage in Library"), systemImage: "books.vertical.fill")
+                    }
+                    let vpManageButton = Button {
+                        store.openSettings(tab: .library, librarySubTab: .voiceprints)
+                    } label: {
+                        Label(L10n.t("จัดการใน คลังข้อมูล", "Manage in Library"), systemImage: "books.vertical.fill")
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    Group {
+                        if isCompactWindow {
+                            VStack(alignment: .leading, spacing: 8) {
+                                vpInfo
+                                HStack {
+                                    Spacer()
+                                    vpManageButton
+                                }
+                            }
+                        } else {
+                            HStack(spacing: 10) {
+                                vpInfo
+                                Spacer()
+                                vpManageButton
+                            }
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                     }
                     .task {
                         _ = await openThai.fetchVoiceprints(baseURL: draft.openThaiASRBaseURL)
@@ -282,7 +323,7 @@ extension SettingsView {
                     }
 
                     if isLiteModel {
-                        HStack(alignment: .center, spacing: 8) {
+                        let warningBody = HStack(alignment: .top, spacing: 8) {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.orange)
                             Text(L10n.t(
@@ -291,12 +332,31 @@ extension SettingsView {
                             ))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                            Spacer()
-                            Button(L10n.t("สลับเป็น gemini-2.5-flash", "Switch to gemini-2.5-flash")) {
-                                draft.geminiModel = "gemini-2.5-flash"
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                        let switchBtn = Button(L10n.t("สลับเป็น gemini-2.5-flash", "Switch to gemini-2.5-flash")) {
+                            draft.geminiModel = "gemini-2.5-flash"
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
+
+                        Group {
+                            if isCompactWindow {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    warningBody
+                                    HStack {
+                                        Spacer()
+                                        switchBtn
+                                    }
+                                }
+                            } else {
+                                HStack(alignment: .center, spacing: 8) {
+                                    warningBody
+                                    Spacer()
+                                    switchBtn
+                                }
                             }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
                         }
                         .padding(8)
                         .background(Color.orange.opacity(0.08))
@@ -373,15 +433,19 @@ extension SettingsView {
             icon: "text.viewfinder",
             hasUnsavedChanges: hasUnsavedOCR
         ) {
-            Picker(L10n.t("ตัวอ่านสไลด์ (OCR Engine)", "Slide OCR Engine"), selection: $draft.slideOCREngine) {
-                ForEach(SlideOCREngine.allCases) { engine in
-                    Text(engine.displayName).tag(engine)
+            settingsPickerRow(title: L10n.t("ตัวอ่านสไลด์ (OCR Engine)", "Slide OCR Engine")) {
+                Picker(L10n.t("ตัวอ่านสไลด์ (OCR Engine)", "Slide OCR Engine"), selection: $draft.slideOCREngine) {
+                    ForEach(SlideOCREngine.allCases) { engine in
+                        Text(engine.displayName).tag(engine)
+                    }
                 }
             }
 
-            Picker(L10n.t("จังหวะการอ่านสไลด์ (OCR Timing)", "Slide OCR Timing"), selection: $draft.slideOCRTiming) {
-                ForEach(SlideOCRTiming.allCases) { timing in
-                    Text(timing.displayName).tag(timing)
+            settingsPickerRow(title: L10n.t("จังหวะการอ่านสไลด์ (OCR Timing)", "Slide OCR Timing")) {
+                Picker(L10n.t("จังหวะการอ่านสไลด์ (OCR Timing)", "Slide OCR Timing"), selection: $draft.slideOCRTiming) {
+                    ForEach(SlideOCRTiming.allCases) { timing in
+                        Text(timing.displayName).tag(timing)
+                    }
                 }
             }
             Text(L10n.t("โหมด \"อ่านทันทีระหว่างประชุม\" จะทยอยอ่านสไลด์เบื้องหลังทีละใบโดยไม่จ่ายซ้ำตอนจบ ทำให้หลังกดหยุดประชุมสรุปเสร็จเร็วขึ้นมาก", "\"While Recording\" queues slides 1-by-1 in the background and reuses results after the meeting with zero duplicate work."))
@@ -421,9 +485,10 @@ extension SettingsView {
                     TextField("OpenAI-Compatible Vision URL (Ollama: http://127.0.0.1:11434/v1)", text: $draft.openThaiOCRBaseURL)
                         .textFieldStyle(.roundedBorder)
 
-                    HStack {
+                    compactResponsiveFieldRow {
                         TextField(L10n.t("ชื่อโมเดล OCR (เช่น iapp/openthai2.0-ocr-markdown)", "OCR Model (e.g. iapp/openthai2.0-ocr-markdown)"), text: $draft.openThaiOCRModel)
                             .textFieldStyle(.roundedBorder)
+                    } actions: {
                         Menu(slideOCR.availableOCRModels.isEmpty ? L10n.t("รุ่นแนะนำ", "Presets") : L10n.t("เลือกโมเดล (\(slideOCR.availableOCRModels.count))", "Pick (\(slideOCR.availableOCRModels.count))")) {
                             Button("iapp/openthai2.0-ocr-markdown (OpenThai OCR 2.0)") {
                                 draft.openThaiOCRModel = "iapp/openthai2.0-ocr-markdown"
@@ -625,7 +690,7 @@ extension SettingsView {
         let isThisBusy = openThai.activeModelOperation == kind
         let isAnyBusy = openThai.activeModelOperation != nil
 
-        HStack(spacing: 10) {
+        let modelInfo = HStack(spacing: 10) {
             Image(systemName: installed ? "checkmark.circle.fill" : "arrow.down.circle")
                 .font(.caption)
                 .foregroundStyle(installed ? Color.green : Color.secondary)
@@ -634,15 +699,16 @@ extension SettingsView {
                 Text(kind.displayName)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(WipaTheme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(installed
                      ? L10n.t("ติดตั้งแล้ว • \(sizeText)", "Installed • \(sizeText)")
                      : L10n.t("ยังไม่ได้ติดตั้ง • \(kind.approxSizeHint)", "Not installed • \(kind.approxSizeHint)"))
                     .font(.caption2)
                     .foregroundStyle(WipaTheme.textSecondary)
             }
+        }
 
-            Spacer()
-
+        let actionButtons = HStack(spacing: 6) {
             if isThisBusy {
                 ProgressView()
                     .controlSize(.small)
@@ -678,6 +744,25 @@ extension SettingsView {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .disabled(isAnyBusy)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+
+        Group {
+            if isCompactWindow {
+                VStack(alignment: .leading, spacing: 8) {
+                    modelInfo
+                    HStack {
+                        Spacer()
+                        actionButtons
+                    }
+                }
+            } else {
+                HStack(spacing: 10) {
+                    modelInfo
+                    Spacer()
+                    actionButtons
+                }
             }
         }
         .padding(.horizontal, 10)

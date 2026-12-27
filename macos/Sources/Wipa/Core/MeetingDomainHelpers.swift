@@ -1,5 +1,4 @@
 import Foundation
-import AppKit
 
 struct PendingAccidentalMeetingStop {
     let title: String
@@ -252,12 +251,6 @@ struct SilenceGuardState: Equatable {
     static let silenceThreshold: Float = 0.03
     static let hallucinationTriggerCount: Int = 6
 
-    private static let silenceHallucinationTokens: Set<String> = [
-        "so", "you", "thank you", "thanks", "thanks for watching", "thank you for watching",
-        "okay", "ok", "hmm", "hm", "uh", "um", "ah", "oh", "yeah", "yes", "bye", "bye bye",
-        "subtitles by", "amara.org", "ครับ", "ค่ะ", "อืม", "เอ่อ"
-    ]
-
     var continuousSilenceSeconds: Int = 0
     var consecutiveHallucinationSegments: Int = 0
     var isShowingPrompt: Bool = false
@@ -272,29 +265,9 @@ struct SilenceGuardState: Equatable {
 
     /// Detects classic Whisper hallucinations produced on faint background noise / silence
     /// (e.g. "...", "so", "thank you", or the same phrase looped 3+ times).
+    /// Delegated to the shared Rust `wipa-core` FFI library so all platforms stay identical.
     static func isLikelySilenceHallucination(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return true }
-
-        let stripped = trimmed
-            .trimmingCharacters(in: .punctuationCharacters.union(.symbols).union(.whitespacesAndNewlines))
-            .lowercased()
-        if stripped.isEmpty { return true }
-        if silenceHallucinationTokens.contains(stripped) { return true }
-
-        // Detect repetitive phrase loops (e.g. Japanese/Thai/English phrase repeated 3+ times)
-        if stripped.count >= 24 {
-            let parts = stripped
-                .components(separatedBy: CharacterSet(charactersIn: " ,.、。!?"))
-                .filter { $0.count >= 2 }
-            if parts.count >= 6 {
-                let uniqueCount = Set(parts).count
-                if Double(uniqueCount) / Double(parts.count) <= 0.50 {
-                    return true
-                }
-            }
-        }
-        return false
+        WipaCoreBridge.isLikelySilenceHallucination(text)
     }
 
     mutating func recordLiveSegment(text: String) {

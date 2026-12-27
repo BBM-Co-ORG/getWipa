@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 struct QuickGuideView: View {
-    @ObservedObject var store = WipaStore.shared
+    @ObservedObject var settingsStore = SettingsStore.shared
     @Environment(\.dismiss) private var dismiss
 
     enum GuideTab: String, CaseIterable, Identifiable {
@@ -93,26 +93,26 @@ struct QuickGuideView: View {
             }
         }
         .frame(width: 720, height: 590)
-        .background(WipaTheme.windowCanvasTint(for: store.settings.glassFinish))
+        .background(WipaTheme.windowCanvasTint(for: settingsStore.settings.glassFinish))
     }
 
     private var shortcutsTab: some View {
         VStack(alignment: .leading, spacing: 12) {
             guideCard(title: L10n.t("คีย์ลัดทั่วระบบ (ใช้ได้จากทุกแอปบน macOS)", "Global Hotkeys (Work in Any macOS App)"), icon: "command") {
                 shortcutRow(
-                    keys: store.settings.holdToTalkKey == .disabled ? "—" : "\(store.settings.holdToTalkKey.symbolLabel) (Hold)",
+                    keys: settingsStore.settings.holdToTalkKey == .disabled ? "—" : "\(settingsStore.settings.holdToTalkKey.symbolLabel) (Hold)",
                     desc: L10n.t("กดค้างพูด แล้วปล่อยมือเพื่อเกลาคำและวางทันที (แตะ 2 ทีเพื่อล็อกโหมดแฮนด์ฟรี)", "Hold to speak, release to polish & paste (double-tap for hands-free lock)")
                 )
                 shortcutRow(
-                    keys: store.settings.dictationHotkey.symbolLabel,
+                    keys: settingsStore.settings.dictationHotkey.symbolLabel,
                     desc: L10n.t("สลับเปิด/ปิด พิมพ์เสียง (หากคลุมข้อความอยู่จะเข้าโหมดสั่งแก้ข้อความอัตโนมัติ)", "Toggle Quick Dictate (auto-enters Voice Edit when text is selected)")
                 )
                 shortcutRow(
-                    keys: store.settings.agentHotkey.symbolLabel,
+                    keys: settingsStore.settings.agentHotkey.symbolLabel,
                     desc: L10n.t("พูดสั่งงานผู้ช่วยวิภา (สร้างงาน, Reminders, Calendar, ร่างอีเมล, โน้ต)", "Trigger Wipa Assistant voice command")
                 )
                 shortcutRow(
-                    keys: store.settings.slideCaptureHotkey.symbolLabel,
+                    keys: settingsStore.settings.slideCaptureHotkey.symbolLabel,
                     desc: L10n.t("เก็บภาพสไลด์ระหว่างอัดประชุม (ทำงานจาก Zoom / Chrome / Keynote ได้ทันที)", "Capture slide snapshot during meeting recording from any app")
                 )
                 shortcutRow(
@@ -135,8 +135,8 @@ struct QuickGuideView: View {
     private var dictationTab: some View {
         VStack(alignment: .leading, spacing: 12) {
             guideCard(title: L10n.t("1. กดค้างพูด & แฮนด์ฟรี (Hold-to-Talk)", "1. Hold-to-Talk & Hands-Free Lock"), icon: "hand.tap.fill") {
-                bullet(L10n.t("กด \(store.settings.holdToTalkKey.symbolLabel) ค้างไว้แล้วพูด พอปล่อยมือข้อความจะถูกเกลาและวางลงช่องอัตโนมัติ (พร้อมคืนค่า Clipboard เดิมให้ไม่ทับของที่ก๊อปไว้)", "Hold \(store.settings.holdToTalkKey.symbolLabel) to dictate and release to polish & paste immediately (your previous clipboard is restored automatically)."))
-                bullet(L10n.t("แตะ \(store.settings.holdToTalkKey.symbolLabel) 2 ทีติดกัน เพื่อล็อกพูดยาวแบบแฮนด์ฟรี แล้วแตะอีกครั้งเมื่อพูดจบ", "Double-tap \(store.settings.holdToTalkKey.symbolLabel) to lock hands-free recording; tap once again to finish."))
+                bullet(L10n.t("กด \(settingsStore.settings.holdToTalkKey.symbolLabel) ค้างไว้แล้วพูด พอปล่อยมือข้อความจะถูกเกลาและวางลงช่องอัตโนมัติ (พร้อมคืนค่า Clipboard เดิมให้ไม่ทับของที่ก๊อปไว้)", "Hold \(settingsStore.settings.holdToTalkKey.symbolLabel) to dictate and release to polish & paste immediately (your previous clipboard is restored automatically)."))
+                bullet(L10n.t("แตะ \(settingsStore.settings.holdToTalkKey.symbolLabel) 2 ทีติดกัน เพื่อล็อกพูดยาวแบบแฮนด์ฟรี แล้วแตะอีกครั้งเมื่อพูดจบ", "Double-tap \(settingsStore.settings.holdToTalkKey.symbolLabel) to lock hands-free recording; tap once again to finish."))
             }
 
             guideCard(title: L10n.t("2. Smart Tone ตามแอป + โหมดสั่งงาน AI Prompt", "2. App-Aware Smart Tone & AI Prompt Mode"), icon: "sparkles") {
@@ -161,7 +161,7 @@ struct QuickGuideView: View {
             }
 
             guideCard(title: L10n.t("2. เก็บสไลด์ 3 โหมด + อ่านข้อความสไลด์ (Slide OCR)", "2. 3-Mode Slide Capture & Slide OCR"), icon: "text.viewfinder") {
-                bullet(L10n.t("กด \(store.settings.slideCaptureHotkey.symbolLabel) หรือปุ่ม เก็บสไลด์ บนแถบลอย เลือกได้ทั้ง ทั้งหน้าจอ (ซ่อน Wipa อัตโนมัติ) / เฉพาะหน้าต่าง / ลากครอบกรอบสไลด์ พร้อมพรีวิวภาพจริงเด้งยืนยันทันที", "Press \(store.settings.slideCaptureHotkey.symbolLabel) or click Slide on the mini-bar: Full Screen (hiding Wipa), Specific Window, or Drag-to-Crop — with an instant live thumbnail toast."))
+                bullet(L10n.t("กด \(settingsStore.settings.slideCaptureHotkey.symbolLabel) หรือปุ่ม เก็บสไลด์ บนแถบลอย เลือกได้ทั้ง ทั้งหน้าจอ (ซ่อน Wipa อัตโนมัติ) / เฉพาะหน้าต่าง / ลากครอบกรอบสไลด์ พร้อมพรีวิวภาพจริงเด้งยืนยันทันที", "Press \(settingsStore.settings.slideCaptureHotkey.symbolLabel) or click Slide on the mini-bar: Full Screen (hiding Wipa), Specific Window, or Drag-to-Crop — with an instant live thumbnail toast."))
                 bullet(L10n.t("ระบบอ่านข้อความและตัวเลขบนสไลด์ด้วย OpenThai OCR / Typhoon OCR (Ollama/vLLM) หรือ Apple Vision On-Device ออฟไลน์ แล้วส่งเข้าสรุปประชุม ค้นหา และ Ask Wipa ให้อัตโนมัติ", "Slides are automatically OCR'd via OpenThai OCR / Typhoon OCR (Ollama/vLLM) or offline Apple Vision and fed into summaries, search, and Ask Wipa."))
             }
 

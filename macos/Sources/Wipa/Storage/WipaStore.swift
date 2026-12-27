@@ -1,6 +1,5 @@
 import Foundation
 import Combine
-import AppKit
 
 /// Backward-compatible Facade over independent feature stores during Modular Redesign (Phase 0–2).
 ///
@@ -62,8 +61,14 @@ final class WipaStore: ObservableObject {
     @Published var selectedSettingsAISubTab: SettingsAISubTab = .llm
     @Published var selectedLibrarySubTab: SettingsLibrarySubTab = .dictionary
     @Published var selectedMeetingID: UUID?
-    @Published var hudMode: HUDMode = .idle
-    @Published var hudLevel: Float = 0.0
+    var hudMode: HUDMode {
+        get { HUDStateStore.shared.mode }
+        set { HUDStateStore.shared.mode = newValue }
+    }
+    var hudLevel: Float {
+        get { HUDStateStore.shared.level }
+        set { HUDStateStore.shared.level = newValue }
+    }
     @Published var lastStatusBanner: String?
     @Published var showQuickGuideSheet: Bool = false
     @Published var showOnboardingSheet: Bool = false

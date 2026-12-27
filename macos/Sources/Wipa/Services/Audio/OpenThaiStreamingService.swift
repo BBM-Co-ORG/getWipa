@@ -317,7 +317,7 @@ final class OpenThaiStreamingService: ObservableObject {
             let level = Self.computeLevel(from: buffer)
             Task { @MainActor in
                 AudioRecorderService.shared.audioLevel = level
-                WipaStore.shared.hudLevel = level
+                HUDStateStore.shared.level = level
                 var samples = AudioRecorderService.shared.waveformSamples
                 if samples.count >= 36 { samples.removeFirst() }
                 samples.append(level)
@@ -385,7 +385,7 @@ final class OpenThaiStreamingService: ObservableObject {
         webSocketTask = nil
         isStreaming = false
         streamStartDate = nil
-        WipaStore.shared.hudLevel = 0
+        HUDStateStore.shared.level = 0
     }
 
     private func startReceiveLoop(task: URLSessionWebSocketTask) {

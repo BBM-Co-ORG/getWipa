@@ -2,7 +2,7 @@
 
 # Wipa — Complete User Guide (English)
 
-**Wipa** (`v0.4.0-preview.7`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and a 19-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
+**Wipa** (`v0.4.0-preview.8`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and a 19-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
 
 ---
 
@@ -159,14 +159,16 @@ Click the **Wipa icon in the macOS Menu Bar** to open the **Wipa Toolbox** — 1
 
 ## 6. Settings, Library & External Local AI Models
 
-Open **Settings (`⌘,`)** (or press **`⌘4`** to jump straight to **Library**) to access 7 scrollable tabs:
+Open **Settings (`⌘,`)** (or press **`⌘4`** to jump straight to **Library**) to access 7 responsive tabs (automatically adapting to **Compact Mode `⌘\`** with stacked pickers, 2×2 pipeline/KPI grids, and single-column cards):
 1. **General:** Collapsible Quick Setup Presets (**Thai + English Best**, **Thai + English Hybrid**, **Balanced**, **Local / Private**, **Fastest Thai ⚡**), compact System Readiness summary, First-Run Setup Wizard launcher, Language, Appearance, and Liquid Glass finish.
-2. **AI & Models:** Current Mode pill, interactive **Live Pipeline Strip** (`1. ASR` → `2. LLM` → `3. OCR` → `4. Cost`) showing live active models & readiness, **Active AI Engine** (with inline **Per-Task Routing**), expandable **Advanced: Provider Credentials & API Keys** (including **Auto/Manual Background Ollama Manager** for `ollama serve`), **Gemini Audio `flash-lite` guardrail**, **1-Click Local ASR Model Manager**, and a **Unified Sticky Save / Revert Bar** at the bottom.
+2. **AI & Models:** Current Mode pill, interactive **Live Pipeline Strip** (`1. ASR` → `2. LLM` → `3. OCR` → `4. Cost`, 2×2 grid in Compact Mode) showing live active models & readiness, **Active AI Engine** (with inline **Per-Task Routing**), expandable **Advanced: Provider Credentials & API Keys** (including **Auto/Manual Background Ollama Manager** for `ollama serve`), **Gemini Audio `flash-lite` guardrail**, **1-Click Local ASR Model Manager**, and a **Unified Sticky Save / Revert Bar** at the bottom.
 3. **Meetings:** Dedicated Meeting Copilot settings — auto meeting detection, silence guard & 10s auto-stop, max recording duration cap, cost-safety guard, live meeting mode, post-meeting ASR reuse, and live caption/digest toggles.
 4. **Library (`⌘4`):** Central hub for **Personal Dictionary**, **Voice Snippets**, and **Voiceprint Profiles**.
-5. **Permissions & Hotkeys:** macOS permission checks and global shortcut customization.
+5. **Permissions & Hotkeys:** macOS permission checks (including macOS 27's **System & App Protection Override** Accessibility flow) and global shortcut customization.
 6. **Integrations:** Workspace notes folder, Local MCP Server, macOS Shortcuts, Wasm Plugins, and Webhook endpoints.
 7. **Diagnostics:** Quick access to diagnostic logs (`wipa.log`) and sidecar health.
+
+> **Unified Hero Cards & Responsive Layout (`⌘\`):** Across **both Expanded and Compact modes**, all three workspaces share the same **Hero Card + list/workspace** rhythm (**Dictate** blue mic orb, **Voice Notes** red **Record Hero Card** with inline audio source/import/options, and **Assistant** `Run Command` box). In **Compact Mode (`⌘\`)** (`< 640pt`) Wipa switches to a streamlined 2-row top chrome, and whenever the active content pane narrows below `640pt` (including half-screen Expanded windows `640–850pt` with the sidebar open), Settings, Library, Usage & Cost, Dictate, and Assistant automatically adapt to stacked pickers, 2×2 grids, and single-column cards.
 
 All external model weights live outside `Wipa.app` in `~/Library/Application Support/Wipa/Models/`.
 

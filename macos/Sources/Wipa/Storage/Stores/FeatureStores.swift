@@ -1,6 +1,5 @@
 import Foundation
 import Combine
-import AppKit
 
 // MARK: - Default App Support Directory Helper
 
@@ -72,17 +71,6 @@ final class SettingsStore: ObservableObject {
             L10n.applyLanguage(settings.appLanguage)
         }
         self.isLoading = false
-    }
-
-    func applyAppearance() {
-        switch settings.appearance {
-        case .system:
-            NSApp?.appearance = nil
-        case .light:
-            NSApp?.appearance = NSAppearance(named: .aqua)
-        case .dark:
-            NSApp?.appearance = NSAppearance(named: .darkAqua)
-        }
     }
 
     func isToolPinned(_ tool: WipaToolboxToolID) -> Bool {

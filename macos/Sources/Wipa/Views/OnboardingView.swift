@@ -6,7 +6,7 @@ struct OnboardingView: View {
     @AppStorage("wipa.hasCompletedOnboarding") private var hasCompletedOnboarding: Bool = false
     @Environment(\.dismiss) private var dismiss
 
-    @ObservedObject private var store = WipaStore.shared
+    @ObservedObject private var settingsStore = SettingsStore.shared
     @ObservedObject private var recorder = AudioRecorderService.shared
     @ObservedObject private var hotkeys = HotkeyAndPasteService.shared
     @ObservedObject private var systemCapture = SystemMeetingCaptureService.shared
@@ -41,13 +41,13 @@ struct OnboardingView: View {
     init() {}
 
     private var activePreset: SimpleSettingsPreset? {
-        SimpleSettingsPreset.matchingPreset(for: store.settings)
+        SimpleSettingsPreset.matchingPreset(for: settingsStore.settings)
     }
 
     private var preferredCloudOrCLIProvider: AIProvider {
         let candidates: [AIProvider] = [.gemini, .agyCLI, .claudeCLI, .codexCLI, .thClawsCLI, .claudeAPI, .openAI]
         return candidates.first { provider in
-            var copy = store.settings
+            var copy = settingsStore.settings
             copy.provider = provider
             return AIService.shared.configurationIssue(settings: copy) == nil
         } ?? .gemini
@@ -78,7 +78,7 @@ struct OnboardingView: View {
             footerBar
         }
         .frame(width: 720, height: 600)
-        .background(WipaTheme.windowCanvasTint(for: store.settings.glassFinish))
+        .background(WipaTheme.windowCanvasTint(for: settingsStore.settings.glassFinish))
         .onAppear {
             refreshAllPermissions()
         }
@@ -333,9 +333,9 @@ struct OnboardingView: View {
 
         return Button {
             withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                var updated = store.settings
+                var updated = settingsStore.settings
                 preset.apply(to: &updated, preferredCloudOrCLIProvider: preferredCloudOrCLIProvider)
-                store.settings = updated
+                settingsStore.settings = updated
                 WipaReadinessService.shared.refreshAllChecks()
             }
         } label: {
@@ -400,7 +400,7 @@ struct OnboardingView: View {
     // MARK: - Step 3: Ready & Key Shortcuts
 
     private var readyStepView: some View {
-        let holdKey = store.settings.holdToTalkKey == .disabled ? "Right ⌥" : store.settings.holdToTalkKey.symbolLabel
+        let holdKey = settingsStore.settings.holdToTalkKey == .disabled ? "Right ⌥" : settingsStore.settings.holdToTalkKey.symbolLabel
         return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Label(L10n.t("พร้อมใช้งานแล้ว! คีย์ลัดหลักที่ควรจำ", "You're Ready! Core Shortcuts"), systemImage: "sparkles")
@@ -422,7 +422,7 @@ struct OnboardingView: View {
                 )
 
                 shortcutSummaryCard(
-                    keys: store.settings.dictationHotkey.symbolLabel,
+                    keys: settingsStore.settings.dictationHotkey.symbolLabel,
                     title: L10n.t("พิมพ์เสียงทันที (Dictate)", "Quick Dictate"),
                     subtitle: L10n.t("สลับเปิด/ปิด พิมพ์เสียง หรือสั่งแก้ข้อความที่คลุมอยู่", "Toggle Quick Dictate, or Voice Edit highlighted text"),
                     icon: "mic.fill",
@@ -440,7 +440,7 @@ struct OnboardingView: View {
                 )
 
                 shortcutSummaryCard(
-                    keys: store.settings.agentHotkey.symbolLabel,
+                    keys: settingsStore.settings.agentHotkey.symbolLabel,
                     title: L10n.t("ผู้ช่วยวิภา (Assistant)", "Wipa Assistant"),
                     subtitle: L10n.t("พูดสั่งงานสร้างนัดหมาย, Reminders, อีเมล และ Task Board", "Speak commands for Calendar, Reminders, Mail, and Task Board"),
                     icon: "cpu",

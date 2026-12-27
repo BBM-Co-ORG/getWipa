@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+## [0.4.0-preview.8] - 2026-12-27
+
+### Added
+- **Unified Record Hero Card (Compact & Expanded):** Added a **Record Hero Card** (`Ready to Record` red orb + `⌘⇧R` + inline Audio Source, Import Audio, and Options) to **Voice Notes** across both Compact and Expanded modes so **Quick Dictate**, **Voice Notes**, and **Wipa Assistant** share one consistent Hero Card + workspace rhythm.
+- **Responsive Content-Pane Layout (`wipaIsNarrowContent`):** Added content-pane width awareness (`< 640pt`) so all 7 **Settings** tabs, **Library**, **Usage & Cost**, **Simple Presets**, **Dictate**, and **Assistant** automatically switch to stacked pickers, 2×2 pipeline/KPI grids, and single-column cards in both Compact Mode and half-screen Expanded windows (`640–850pt` with sidebar).
+- **Static Rust Core FFI & Shared `silence_guard` (Phase D2):** Statically linked `wipa-core-ffi` into the macOS target and unified silence-guard evaluation in `shared/core`.
+
+### Improved
+- **Streamlined Compact Top Chrome:** Left-aligned the Compact Mode brand header (`Wipa`) cleanly with the tab bar and removed redundant 3rd-row section titles on **Dictate**, **Voice Notes**, and **Assistant**.
+- **Modular Services & Dedicated Stores (Phases A–D1):** Split `AIService` into `Services/Providers/`, decomposed capture/floating-bar/model/agent files, enforced cross-platform hardware ports, and isolated `HUDStateStore` and domain stores from the `WipaStore` facade.
+
+### Fixed
+- **Active Recording & Display-Sleep Guards:** Guarded active recordings against accidental background quit and display-sleep `SCStream` drops.
+- **Compact & Narrow-Window Wrapping:** Fixed Settings `System Readiness` vertical letter-wrapping, `Live Pipeline Strip` truncation, `Library` fixed-width segmented picker overflow, `DictationHistoryView` card header overlap (now clean 2-row metadata), and `Assistant` `Run Command` truncation (with collapsible `+ Add Task`).
+
 ## [0.4.0-preview.7] - 2026-12-23
 
 ### Added

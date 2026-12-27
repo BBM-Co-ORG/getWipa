@@ -1,11 +1,57 @@
 import SwiftUI
 import AppKit
 
+/// Pure decision helper for `applicationShouldTerminate(_:)` so background macOS daemons
+/// (such as `linkd` / AppIntents idle grace timers) cannot silently kill Wipa while recording.
+enum WipaTerminationDecision: Equatable {
+    case allow
+    case cancelSilently
+    case confirmWithUser
+    case saveAndQuit
+}
+
+enum WipaTerminationGuard {
+    /// FourCharCode values for macOS `kAEQuitReason` AppleEvent attribute (`why?`).
+    private static let systemLogoutOrShutdownReasons: Set<OSType> = [
+        0x6C6F676F, // 'logo' (kAELogOut)
+        0x726C676F, // 'rlgo' (kAEReallyLogOut)
+        0x72727374, // 'rrst' (kAEShowRestartDialog)
+        0x7273646E  // 'rsdn' (kAEShowShutdownDialog)
+    ]
+
+    static func evaluate(
+        hasActiveRecording: Bool,
+        isAppActive: Bool,
+        quitReasonCode: OSType?
+    ) -> WipaTerminationDecision {
+        guard hasActiveRecording else { return .allow }
+        if let reason = quitReasonCode, systemLogoutOrShutdownReasons.contains(reason) {
+            return .saveAndQuit
+        }
+        if !isAppActive {
+            return .cancelSilently
+        }
+        return .confirmWithUser
+    }
+
+    static func currentQuitReasonCode() -> OSType? {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent else { return nil }
+        // kAEQuitReason = 'why?' = 0x7768793F
+        let reasonAttr = event.attributeDescriptor(forKeyword: 0x7768793F)
+        let code = reasonAttr?.enumCodeValue ?? 0
+        return code == 0 ? nil : code
+    }
+}
+
 @MainActor
 final class WipaAppDelegate: NSObject, NSApplicationDelegate {
+    private var isFinishingTermination = false
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSWindow.allowsAutomaticWindowTabbing = false
+        ProcessInfo.processInfo.disableAutomaticTermination("Wipa background hotkey, meeting detection, and recording service")
+        ProcessInfo.processInfo.disableSuddenTermination()
         if let appIcon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns").flatMap({ NSImage(contentsOf: $0) })
             ?? WipaBrandAssets.logoImage {
             NSApp.applicationIconImage = appIcon
@@ -51,6 +97,86 @@ final class WipaAppDelegate: NSObject, NSApplicationDelegate {
         }
         WipaWindowModeController.shared.showMainWindow()
         return false
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if isFinishingTermination {
+            return .terminateNow
+        }
+
+        let coordinator = WipaCoordinator.shared
+        let hasActiveMeeting = coordinator.isMeetingRecordingActive
+        let hasActiveRecording = hasActiveMeeting
+            || coordinator.isDictationRecordingActive
+            || coordinator.isAgentVoiceRecordingActive
+
+        let decision = WipaTerminationGuard.evaluate(
+            hasActiveRecording: hasActiveRecording,
+            isAppActive: NSApp.isActive,
+            quitReasonCode: WipaTerminationGuard.currentQuitReasonCode()
+        )
+
+        switch decision {
+        case .allow:
+            return .terminateNow
+
+        case .cancelSilently:
+            WipaLogger.shared.warning(
+                "App",
+                "Blocked background termination request while recording is active (meeting=\(hasActiveMeeting))"
+            )
+            return .terminateCancel
+
+        case .saveAndQuit:
+            WipaLogger.shared.warning("App", "System logout/shutdown requested during active recording — saving before exit")
+            saveActiveMeetingAndTerminate(sender, hasActiveMeeting: hasActiveMeeting)
+            return .terminateLater
+
+        case .confirmWithUser:
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = L10n.t("กำลังบันทึกเสียงอยู่", "Recording in Progress")
+            alert.informativeText = hasActiveMeeting
+                ? L10n.t(
+                    "Wipa กำลังบันทึกการประชุมอยู่ หากออกตอนนี้ระบบจะบันทึกไฟล์เสียงที่อัดไว้ก่อนปิดแอป คุณต้องการออกหรือไม่?",
+                    "Wipa is currently recording a meeting. If you quit now, Wipa will save the captured audio before exiting. Do you want to quit?"
+                )
+                : L10n.t(
+                    "Wipa กำลังบันทึกเสียงอยู่ คุณต้องการยกเลิกและปิดแอปหรือไม่?",
+                    "Wipa is currently recording audio. Do you want to stop recording and quit?"
+                )
+            alert.addButton(withTitle: L10n.t("อัดต่อ", "Keep Recording"))
+            alert.addButton(withTitle: hasActiveMeeting
+                ? L10n.t("บันทึกแล้วออก", "Save & Quit")
+                : L10n.t("ปิดแอป", "Quit"))
+
+            let response = alert.runModal()
+            if response == .alertSecondButtonReturn {
+                if hasActiveMeeting {
+                    saveActiveMeetingAndTerminate(sender, hasActiveMeeting: true)
+                    return .terminateLater
+                }
+                return .terminateNow
+            }
+            return .terminateCancel
+        }
+    }
+
+    private func saveActiveMeetingAndTerminate(_ sender: NSApplication, hasActiveMeeting: Bool) {
+        isFinishingTermination = true
+        guard hasActiveMeeting else {
+            sender.reply(toApplicationShouldTerminate: true)
+            return
+        }
+        Task { @MainActor in
+            let coordinator = WipaCoordinator.shared
+            await coordinator.finishMeetingRecording(
+                title: coordinator.draftMeetingTitle,
+                template: coordinator.draftMeetingTemplate,
+                skipAutoSummarize: true
+            )
+            sender.reply(toApplicationShouldTerminate: true)
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

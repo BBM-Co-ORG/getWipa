@@ -184,9 +184,13 @@ Feature Runners และ Stores ต้องเรียกผ่าน **Ports
 - [x] **Assistant:** แยก `AssistantCommandView` กับ `AssistantArchiveView` (Run Logs + Task Board) (`#12`)
 - [x] *(Optional Desktop)* เพิ่ม Multi-Window / Pop-out สำหรับ `Live Meeting Studio` และ `Quick Assistant` (`#13`)
 
-### Phase 3 — Cross-Platform Core Alignment
-- [ ] ย้าย Pure Logic ที่ยังไม่เป็น Rust (เช่น `SilenceGuardState`, `TranscriptRangeHelper`) เข้า `shared/core` (`wipa-core` → FFI + Wasm)
-- [ ] อัปเดต `scripts/check-architecture.py` ให้ตรวจขอบเขต Feature Isolation เพิ่มเติม (ห้าม Feature หนึ่ง import/เรียก Runner ของอีก Feature ตรงๆ)
+### Phase 3 — Cross-Platform Core Alignment & Service Modularization *(Done)*
+- [x] แตก `AIService.swift` (3,816 บรรทัด) เป็นโมดูลย่อยใน `Services/Providers/` (`GeminiProvider`, `OpenAIProvider`, `AnthropicProvider`, `LocalFallbackProvider`, `AIConnectionAndDiscovery`, `AIDictationPipeline`, `AIMeetingIntelligence`, `AIMeetingAskAndSlides`, `AIAgentPlanner`)
+- [x] แตก God Files ฝั่ง Capture/UI/Models (`SystemMeetingCaptureService`, `FloatingMeetingBarController`/`View`, `WipaModels` ตามโดเมน, `AgentWorkspaceView`/`AgentTaskBoardView`/`AgentTaskSheets`)
+- [x] จัดโครงสร้างโฟลเดอร์ `Services/` เป็น `Providers/`, `Audio/`, `Platform/`, `Integrations/` และขยาย `PlatformHardwarePorts` (`SoundFeedbackPort`, `FloatingBarPresentationPort`, `AudioCapturePort.activeMode`) พร้อมถอด `import AppKit` ออกจาก `Core/` และ `Storage/`
+- [x] แยก `HUDStateStore` ออกจาก `WipaStore` (ตัด 30Hz redraw ข้ามหน้าต่าง) และย้าย Views ส่วนใหญ่ไป observe Feature Stores โดยตรง
+- [x] เชื่อม `shared/core` (`wipa-core-ffi`) แบบ static library เข้า `macos/Package.swift` ผ่าน `CWipaCore` + `WipaCoreBridge.swift` พร้อมย้าย `silence_guard` และเชื่อม `slide_dedup` dHash ให้รันบน Rust จริง
+- [x] อัปเดต `scripts/check-architecture.py` ให้ตรวจขอบเขต Platform-Agnostic (`Core/`, `Features/`, `Models/`, `Storage/` ห้าม import AppKit/ScreenCaptureKit/Carbon/AVFoundation และ `Features/` ห้ามเรียก macOS hardware singletons ตรงๆ)
 
 ### Verification Gate (ต้องผ่านทุก Phase)
 ```bash

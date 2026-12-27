@@ -13,6 +13,10 @@ protocol AudioCapturePort: AnyObject {
     var isPaused: Bool { get }
     var elapsedTime: TimeInterval { get }
     var audioLevel: Float { get }
+    var rawAudioLevel: Float { get }
+    var waveformSamples: [Float] { get }
+    var highlightTimestamps: [TimeInterval] { get }
+    var activeMode: AudioRecorderService.RecordingPurpose? { get }
     var microphoneAuthorized: Bool { get }
 
     func refreshMicrophoneStatus()
@@ -97,6 +101,20 @@ protocol LocalActionPort: AnyObject {
     func execute(action: AgentActionPlan, store: WipaStore) async -> String
 }
 
+@MainActor
+protocol SoundFeedbackPort: AnyObject {
+    func playStart()
+    func playSuccess()
+    func playCancel()
+}
+
+@MainActor
+protocol FloatingBarPresentationPort: AnyObject {
+    func show(minimizeMainWindow: Bool)
+    func hide(restoreMainWindow: Bool)
+    func setTemporarilyHidden(_ hidden: Bool)
+}
+
 /// Dependency bundle of platform hardware ports injected into feature runners.
 @MainActor
 struct PlatformHardwarePorts {
@@ -107,5 +125,7 @@ struct PlatformHardwarePorts {
     let textInjection: any TextInjectionPort
     let hotkeys: any HotkeyPort
     let localActions: any LocalActionPort
+    let soundFeedback: any SoundFeedbackPort
+    let floatingBar: any FloatingBarPresentationPort
     let arbiter: AudioSessionArbiter
 }

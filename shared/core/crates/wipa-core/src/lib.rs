@@ -7,6 +7,7 @@
 pub mod dictation;
 pub mod export;
 pub mod pricing;
+pub mod silence_guard;
 pub mod slide_dedup;
 pub mod usage;
 

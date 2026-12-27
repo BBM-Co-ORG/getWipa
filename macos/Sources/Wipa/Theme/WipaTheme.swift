@@ -193,10 +193,21 @@ private struct WipaIsCompactWindowKey: EnvironmentKey {
     static let defaultValue: Bool = false
 }
 
+private struct WipaIsNarrowContentKey: EnvironmentKey {
+    static let defaultValue: Bool = false
+}
+
 extension EnvironmentValues {
     var wipaIsCompactWindow: Bool {
         get { self[WipaIsCompactWindowKey.self] }
         set { self[WipaIsCompactWindowKey.self] = newValue }
+    }
+
+    /// True whenever the active content pane is narrower than 640pt
+    /// (both in Compact Mode and when an expanded window with sidebar is resized to 640–850pt).
+    var wipaIsNarrowContent: Bool {
+        get { self[WipaIsNarrowContentKey.self] }
+        set { self[WipaIsNarrowContentKey.self] = newValue }
     }
 }
 

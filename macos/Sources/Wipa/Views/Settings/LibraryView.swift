@@ -4,6 +4,7 @@ import AVFoundation
 import UniformTypeIdentifiers
 
 struct LibraryView: View {
+    @Environment(\.wipaIsNarrowContent) private var isCompactWindow
     @ObservedObject var store = WipaStore.shared
     @ObservedObject var recorder = AudioRecorderService.shared
     @ObservedObject var openThai = OpenThaiStreamingService.shared
@@ -52,24 +53,38 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(headerTitle)
-                        .font(.title3.bold())
-                    Text(headerSubtitle)
-                        .font(.caption)
-                        .foregroundStyle(WipaTheme.textSecondary)
+        VStack(alignment: .leading, spacing: isCompactWindow ? 14 : 18) {
+            let titleBlock = VStack(alignment: .leading, spacing: 4) {
+                Text(headerTitle)
+                    .font(isCompactWindow ? .headline.bold() : .title3.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(headerSubtitle)
+                    .font(.caption)
+                    .foregroundStyle(WipaTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            let categoryPicker = Picker(L10n.t("หมวดหมู่", "Category"), selection: $store.selectedLibrarySubTab) {
+                ForEach(SettingsLibrarySubTab.allCases) { tab in
+                    Text(tab.title).tag(tab)
                 }
-                Spacer()
-                Picker(L10n.t("หมวดหมู่", "Category"), selection: $store.selectedLibrarySubTab) {
-                    ForEach(SettingsLibrarySubTab.allCases) { tab in
-                        Text(tab.title).tag(tab)
-                    }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            if isCompactWindow {
+                VStack(alignment: .leading, spacing: 10) {
+                    categoryPicker
+                        .frame(maxWidth: .infinity)
+                    titleBlock
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 340)
+            } else {
+                HStack(alignment: .center, spacing: 12) {
+                    titleBlock
+                    Spacer()
+                    categoryPicker
+                        .frame(maxWidth: 340)
+                }
             }
 
             switch store.selectedLibrarySubTab {
@@ -85,21 +100,44 @@ struct LibraryView: View {
 
     private var dictionaryTabBody: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                TextField(L10n.t("คำที่ได้ยิน (เช่น วิภา)", "Spoken term (e.g. Wipa)"), text: $spokenTerm)
-                    .textFieldStyle(.roundedBorder)
-                Image(systemName: "arrow.right")
-                    .foregroundStyle(.secondary)
-                TextField(L10n.t("คำที่ต้องการให้เขียน (เช่น Wipa)", "Preferred spelling (e.g. Wipa)"), text: $replacement)
-                    .textFieldStyle(.roundedBorder)
-                TextField(L10n.t("หมายเหตุ (ไม่บังคับ)", "Note (optional)"), text: $note)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 170)
-                Button(L10n.t("เพิ่มคำ", "Add Term")) {
-                    addEntry()
+            let addTermButton = Button(L10n.t("เพิ่มคำ", "Add Term")) {
+                addEntry()
+            }
+            .buttonStyle(.borderedProminent)
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(spokenTerm.trimmingCharacters(in: .whitespaces).isEmpty || replacement.trimmingCharacters(in: .whitespaces).isEmpty)
+
+            Group {
+                if isCompactWindow {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            TextField(L10n.t("คำที่ได้ยิน (เช่น วิภา)", "Spoken term (e.g. Wipa)"), text: $spokenTerm)
+                                .textFieldStyle(.roundedBorder)
+                            Image(systemName: "arrow.right")
+                                .foregroundStyle(.secondary)
+                            TextField(L10n.t("คำที่ต้องการ (เช่น Wipa)", "Preferred spelling"), text: $replacement)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        HStack(spacing: 8) {
+                            TextField(L10n.t("หมายเหตุ (ไม่บังคับ)", "Note (optional)"), text: $note)
+                                .textFieldStyle(.roundedBorder)
+                            addTermButton
+                        }
+                    }
+                } else {
+                    HStack(spacing: 10) {
+                        TextField(L10n.t("คำที่ได้ยิน (เช่น วิภา)", "Spoken term (e.g. Wipa)"), text: $spokenTerm)
+                            .textFieldStyle(.roundedBorder)
+                        Image(systemName: "arrow.right")
+                            .foregroundStyle(.secondary)
+                        TextField(L10n.t("คำที่ต้องการให้เขียน (เช่น Wipa)", "Preferred spelling (e.g. Wipa)"), text: $replacement)
+                            .textFieldStyle(.roundedBorder)
+                        TextField(L10n.t("หมายเหตุ (ไม่บังคับ)", "Note (optional)"), text: $note)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 170)
+                        addTermButton
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(spokenTerm.trimmingCharacters(in: .whitespaces).isEmpty || replacement.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .wipaCard(cornerRadius: 14, padding: 14)
 
@@ -111,36 +149,75 @@ struct LibraryView: View {
             } else {
                 VStack(spacing: 8) {
                     ForEach($store.dictionary) { $entry in
-                        HStack(spacing: 12) {
-                            Toggle("", isOn: $entry.isEnabled)
-                                .labelsHidden()
-                            Text(entry.spokenTerm)
-                                .font(.body.bold())
-                                .frame(minWidth: 130, alignment: .leading)
-                            Image(systemName: "arrow.right")
-                                .foregroundStyle(.secondary)
-                            Text(entry.replacement)
-                                .font(.body)
-                                .foregroundStyle(WipaTheme.dictationInk)
-                                .frame(minWidth: 130, alignment: .leading)
-                            if !entry.note.isEmpty {
-                                Text(entry.note)
-                                    .font(.caption)
+                        if isCompactWindow {
+                            HStack(alignment: .center, spacing: 10) {
+                                Toggle("", isOn: $entry.isEnabled)
+                                    .labelsHidden()
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(entry.spokenTerm)
+                                            .font(.subheadline.bold())
+                                            .lineLimit(1)
+                                        Image(systemName: "arrow.right")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                        Text(entry.replacement)
+                                            .font(.subheadline)
+                                            .foregroundStyle(WipaTheme.dictationInk)
+                                            .lineLimit(1)
+                                    }
+                                    if !entry.note.isEmpty {
+                                        Text(entry.note)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer(minLength: 4)
+                                Button(role: .destructive) {
+                                    store.dictionary.removeAll { $0.id == entry.id }
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .foregroundStyle(.red.opacity(0.85))
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(WipaTheme.subtle.opacity(0.55))
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        } else {
+                            HStack(spacing: 12) {
+                                Toggle("", isOn: $entry.isEnabled)
+                                    .labelsHidden()
+                                Text(entry.spokenTerm)
+                                    .font(.body.bold())
+                                    .frame(minWidth: 130, alignment: .leading)
+                                Image(systemName: "arrow.right")
                                     .foregroundStyle(.secondary)
+                                Text(entry.replacement)
+                                    .font(.body)
+                                    .foregroundStyle(WipaTheme.dictationInk)
+                                    .frame(minWidth: 130, alignment: .leading)
+                                if !entry.note.isEmpty {
+                                    Text(entry.note)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button(role: .destructive) {
+                                    store.dictionary.removeAll { $0.id == entry.id }
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .foregroundStyle(.red.opacity(0.85))
+                                }
+                                .buttonStyle(.borderless)
                             }
-                            Spacer()
-                            Button(role: .destructive) {
-                                store.dictionary.removeAll { $0.id == entry.id }
-                            } label: {
-                                Image(systemName: "trash")
-                                    .foregroundStyle(.red.opacity(0.85))
-                            }
-                            .buttonStyle(.borderless)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(WipaTheme.subtle.opacity(0.55))
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(WipaTheme.subtle.opacity(0.55))
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                 }
             }
@@ -150,26 +227,51 @@ struct LibraryView: View {
     private var snippetsTabBody: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    TextField(L10n.t("วลีที่พูด (เช่น ลิงก์นัดประชุม, ที่อยู่บริษัท)", "Trigger phrase (e.g. meeting link, email sign-off)"), text: $snippetTrigger)
-                        .textFieldStyle(.roundedBorder)
-                    TextField(L10n.t("หมายเหตุ (ไม่บังคับ)", "Note (optional)"), text: $snippetNote)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 220)
+                if isCompactWindow {
+                    VStack(alignment: .leading, spacing: 8) {
+                        TextField(L10n.t("วลีที่พูด (เช่น ลิงก์นัดประชุม, ที่อยู่บริษัท)", "Trigger phrase (e.g. meeting link, email sign-off)"), text: $snippetTrigger)
+                            .textFieldStyle(.roundedBorder)
+                        TextField(L10n.t("หมายเหตุ (ไม่บังคับ)", "Note (optional)"), text: $snippetNote)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                } else {
+                    HStack(spacing: 10) {
+                        TextField(L10n.t("วลีที่พูด (เช่น ลิงก์นัดประชุม, ที่อยู่บริษัท)", "Trigger phrase (e.g. meeting link, email sign-off)"), text: $snippetTrigger)
+                            .textFieldStyle(.roundedBorder)
+                        TextField(L10n.t("หมายเหตุ (ไม่บังคับ)", "Note (optional)"), text: $snippetNote)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 220)
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Text(L10n.t("ข้อความที่จะแทรก (รองรับหลายบรรทัด)", "Expansion Text (multi-line supported)"))
-                            .font(.caption.bold())
-                            .foregroundStyle(WipaTheme.textSecondary)
-                        Spacer()
-                        ForEach(["{{date}}", "{{time}}", "{{weekday}}", "{{iso_date}}"], id: \.self) { token in
-                            Button("+ \(token)") {
-                                snippetExpansion += token
+                    let tokenButtons = ForEach(["{{date}}", "{{time}}", "{{weekday}}", "{{iso_date}}"], id: \.self) { token in
+                        Button("+ \(token)") {
+                            snippetExpansion += token
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+
+                    if isCompactWindow {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(L10n.t("ข้อความที่จะแทรก (รองรับหลายบรรทัด)", "Expansion Text (multi-line supported)"))
+                                .font(.caption.bold())
+                                .foregroundStyle(WipaTheme.textSecondary)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    tokenButtons
+                                }
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
+                        }
+                    } else {
+                        HStack(spacing: 6) {
+                            Text(L10n.t("ข้อความที่จะแทรก (รองรับหลายบรรทัด)", "Expansion Text (multi-line supported)"))
+                                .font(.caption.bold())
+                                .foregroundStyle(WipaTheme.textSecondary)
+                            Spacer()
+                            tokenButtons
                         }
                     }
 
@@ -197,6 +299,7 @@ struct LibraryView: View {
                         addSnippet()
                     }
                     .buttonStyle(.borderedProminent)
+                    .fixedSize(horizontal: true, vertical: false)
                     .disabled(
                         snippetTrigger.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             || snippetExpansion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -258,15 +361,13 @@ struct LibraryView: View {
     private var voiceprintsTabBody: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Toggle(L10n.t(
-                        "จำเสียงผู้พูดข้ามประชุมอัตโนมัติ (Auto-Recognize Known Voices)",
-                        "Auto-Recognize Known Voices Across Meetings"
-                    ), isOn: $store.settings.enableVoiceprintMatching)
-                        .font(.subheadline.bold())
+                let vpToggle = Toggle(L10n.t(
+                    "จำเสียงผู้พูดข้ามประชุมอัตโนมัติ (Auto-Recognize Known Voices)",
+                    "Auto-Recognize Known Voices Across Meetings"
+                ), isOn: $store.settings.enableVoiceprintMatching)
+                    .font(.subheadline.bold())
 
-                    Spacer()
-
+                let vpStatusAndRefresh = HStack(spacing: 8) {
                     HStack(spacing: 6) {
                         Circle()
                             .fill(openThai.voiceprintsReady ? WipaTheme.statusReady : WipaTheme.agentIcon)
@@ -291,54 +392,104 @@ struct LibraryView: View {
                     .help(L10n.t("รีเฟรชรายการ Voiceprints", "Refresh Voiceprint Profiles"))
                 }
 
-                HStack(spacing: 10) {
-                    Text(L10n.t("ความเข้มงวดในการจับคู่เสียง:", "Match Threshold:"))
-                        .font(.caption)
-                        .foregroundStyle(WipaTheme.textSecondary)
-                    Slider(value: $store.settings.voiceprintMatchThreshold, in: 0.45...0.75, step: 0.01)
-                        .frame(width: 180)
-                        .disabled(!store.settings.enableVoiceprintMatching)
-                    Text("\(Int((store.settings.voiceprintMatchThreshold * 100).rounded()))%")
-                        .font(.caption.monospacedDigit().bold())
-                        .foregroundStyle(WipaTheme.textPrimary)
-                        .frame(width: 38, alignment: .leading)
-                    Text(L10n.t("(แนะนำ 55–62%)", "(Recommended 55–62%)"))
-                        .font(.caption2)
-                        .foregroundStyle(WipaTheme.textTertiary)
-                    Spacer()
+                if isCompactWindow {
+                    VStack(alignment: .leading, spacing: 6) {
+                        vpToggle
+                        vpStatusAndRefresh
+                    }
+                } else {
+                    HStack {
+                        vpToggle
+                        Spacer()
+                        vpStatusAndRefresh
+                    }
+                }
+
+                if isCompactWindow {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Text(L10n.t("ความเข้มงวดในการจับคู่เสียง:", "Match Threshold:"))
+                                .font(.caption)
+                                .foregroundStyle(WipaTheme.textSecondary)
+                            Text("\(Int((store.settings.voiceprintMatchThreshold * 100).rounded()))%")
+                                .font(.caption.monospacedDigit().bold())
+                                .foregroundStyle(WipaTheme.textPrimary)
+                            Text(L10n.t("(แนะนำ 55–62%)", "(Recommended 55–62%)"))
+                                .font(.caption2)
+                                .foregroundStyle(WipaTheme.textTertiary)
+                        }
+                        Slider(value: $store.settings.voiceprintMatchThreshold, in: 0.45...0.75, step: 0.01)
+                            .disabled(!store.settings.enableVoiceprintMatching)
+                    }
+                } else {
+                    HStack(spacing: 10) {
+                        Text(L10n.t("ความเข้มงวดในการจับคู่เสียง:", "Match Threshold:"))
+                            .font(.caption)
+                            .foregroundStyle(WipaTheme.textSecondary)
+                        Slider(value: $store.settings.voiceprintMatchThreshold, in: 0.45...0.75, step: 0.01)
+                            .frame(width: 180)
+                            .disabled(!store.settings.enableVoiceprintMatching)
+                        Text("\(Int((store.settings.voiceprintMatchThreshold * 100).rounded()))%")
+                            .font(.caption.monospacedDigit().bold())
+                            .foregroundStyle(WipaTheme.textPrimary)
+                            .frame(width: 38, alignment: .leading)
+                        Text(L10n.t("(แนะนำ 55–62%)", "(Recommended 55–62%)"))
+                            .font(.caption2)
+                            .foregroundStyle(WipaTheme.textTertiary)
+                        Spacer()
+                    }
                 }
 
                 Divider()
 
                 // Enroll new or add sample to existing speaker
-                HStack(spacing: 8) {
-                    TextField(L10n.t("ชื่อเจ้าของเสียง (เช่น ไก่ / พี่บอส) — พิมพ์ชื่อเดิมเพื่อเพิ่มตัวอย่างเสียง", "Speaker name (e.g. Kai / Boss) — reuse a name to add more samples"), text: $vpNameInput)
-                        .textFieldStyle(.roundedBorder)
-                        .disabled(isEnrollingVP)
+                let vpNameField = TextField(L10n.t("ชื่อเจ้าของเสียง (เช่น ไก่ / พี่บอส) — พิมพ์ชื่อเดิมเพื่อเพิ่มตัวอย่างเสียง", "Speaker name (e.g. Kai / Boss) — reuse a name to add more samples"), text: $vpNameInput)
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(isEnrollingVP)
 
-                    Button {
-                        toggleVoiceprintRecording()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: isRecordingVPSample ? "stop.circle.fill" : "mic.fill")
-                                .foregroundStyle(isRecordingVPSample ? .red : WipaTheme.meetingsInk)
-                            Text(isRecordingVPSample
-                                 ? L10n.t("หยุด & บันทึก (\(vpRecordElapsed)s)", "Stop & Save (\(vpRecordElapsed)s)")
-                                 : L10n.t("อัดเสียงตัวอย่าง", "Record Sample"))
+                let vpRecordButton = Button {
+                    toggleVoiceprintRecording()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: isRecordingVPSample ? "stop.circle.fill" : "mic.fill")
+                            .foregroundStyle(isRecordingVPSample ? .red : WipaTheme.meetingsInk)
+                        Text(isRecordingVPSample
+                             ? L10n.t("หยุด & บันทึก (\(vpRecordElapsed)s)", "Stop & Save (\(vpRecordElapsed)s)")
+                             : L10n.t("อัดเสียงตัวอย่าง", "Record Sample"))
+                            .lineLimit(1)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled((!isRecordingVPSample && vpNameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || isEnrollingVP || !openThai.voiceprintsReady)
+                .help(L10n.t("อัดเสียงพูดสั้นๆ 5–10 วินาทีเพื่อสร้าง Voiceprint Profile", "Record a 5–10s speech sample to enroll a Voiceprint Profile"))
+
+                let vpFileButton = Button {
+                    enrollVoiceprintFromFile()
+                } label: {
+                    Label(L10n.t("จากไฟล์เสียง", "From Audio"), systemImage: "doc.badge.plus")
+                        .lineLimit(1)
+                }
+                .buttonStyle(.bordered)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(vpNameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isEnrollingVP || isRecordingVPSample || !openThai.voiceprintsReady)
+                .help(L10n.t("เลือกไฟล์เสียง (.m4a, .wav, .mp3) เพื่อลงทะเบียน Voiceprint", "Pick an audio file (.m4a, .wav, .mp3) to enroll a Voiceprint"))
+
+                if isCompactWindow {
+                    VStack(alignment: .leading, spacing: 8) {
+                        vpNameField
+                        HStack(spacing: 8) {
+                            vpRecordButton
+                            vpFileButton
+                            Spacer(minLength: 0)
                         }
                     }
-                    .buttonStyle(.bordered)
-                    .disabled((!isRecordingVPSample && vpNameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || isEnrollingVP || !openThai.voiceprintsReady)
-                    .help(L10n.t("อัดเสียงพูดสั้นๆ 5–10 วินาทีเพื่อสร้าง Voiceprint Profile", "Record a 5–10s speech sample to enroll a Voiceprint Profile"))
-
-                    Button {
-                        enrollVoiceprintFromFile()
-                    } label: {
-                        Label(L10n.t("จากไฟล์เสียง", "From Audio"), systemImage: "doc.badge.plus")
+                } else {
+                    HStack(spacing: 8) {
+                        vpNameField
+                        vpRecordButton
+                        vpFileButton
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(vpNameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isEnrollingVP || isRecordingVPSample || !openThai.voiceprintsReady)
-                    .help(L10n.t("เลือกไฟล์เสียง (.m4a, .wav, .mp3) เพื่อลงทะเบียน Voiceprint", "Pick an audio file (.m4a, .wav, .mp3) to enroll a Voiceprint"))
                 }
 
                 if isEnrollingVP {
@@ -378,7 +529,7 @@ struct LibraryView: View {
             } else {
                 VStack(spacing: 8) {
                     ForEach(openThai.voiceprints) { vp in
-                        HStack(spacing: 10) {
+                        let vpProfileInfo = HStack(spacing: 10) {
                             Image(systemName: "person.wave.2.fill")
                                 .font(.body)
                                 .foregroundStyle(WipaTheme.aiInk)
@@ -389,19 +540,25 @@ struct LibraryView: View {
                                 Text(vp.name)
                                     .font(.subheadline.bold())
                                     .foregroundStyle(WipaTheme.textPrimary)
+                                    .lineLimit(1)
                                 Text(L10n.t("เก็บตัวอย่างเสียงแล้ว \(vp.sampleCount) ช่วง (สูงสุด 12)", "\(vp.sampleCount) voice sample(s) saved (max 12)"))
                                     .font(.caption2)
                                     .foregroundStyle(WipaTheme.textTertiary)
+                                    .lineLimit(1)
                             }
-                            Spacer()
+                        }
+
+                        let vpActions = HStack(spacing: 8) {
                             Button {
                                 vpNameInput = vp.name
                             } label: {
                                 Label(L10n.t("เพิ่มตัวอย่าง", "Add Sample"), systemImage: "plus.circle")
                                     .font(.caption)
+                                    .lineLimit(1)
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
                             .help(L10n.t("ใส่ชื่อนี้ในช่องด้านบนเพื่ออัดหรือเพิ่มไฟล์เสียงตัวอย่างให้แม่นขึ้น", "Prefill this name above to add another voice sample"))
 
                             Button {
@@ -432,6 +589,24 @@ struct LibraryView: View {
                             }
                             .buttonStyle(.borderless)
                             .help(L10n.t("ลบโปรไฟล์เสียงนี้", "Delete this Voiceprint Profile"))
+                        }
+
+                        Group {
+                            if isCompactWindow {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    vpProfileInfo
+                                    HStack {
+                                        Spacer()
+                                        vpActions
+                                    }
+                                }
+                            } else {
+                                HStack(spacing: 10) {
+                                    vpProfileInfo
+                                    Spacer()
+                                    vpActions
+                                }
+                            }
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)

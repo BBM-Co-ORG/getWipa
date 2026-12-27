@@ -381,6 +381,46 @@ extension SettingsView {
         isPresetStaged = false
     }
 
+    @ViewBuilder
+    func settingsPickerRow<PickerContent: View>(
+        title: String,
+        @ViewBuilder picker: () -> PickerContent
+    ) -> some View {
+        if isCompactWindow {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(WipaTheme.textSecondary)
+                picker()
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else {
+            picker()
+        }
+    }
+
+    @ViewBuilder
+    func compactResponsiveFieldRow<Field: View, Actions: View>(
+        @ViewBuilder field: () -> Field,
+        @ViewBuilder actions: () -> Actions
+    ) -> some View {
+        if isCompactWindow {
+            VStack(alignment: .leading, spacing: 6) {
+                field()
+                HStack(spacing: 8) {
+                    actions()
+                    Spacer(minLength: 0)
+                }
+            }
+        } else {
+            HStack {
+                field()
+                actions()
+            }
+        }
+    }
+
     func engineActionBar(
         testTitle: String,
         isTesting: Bool,
@@ -389,40 +429,74 @@ extension SettingsView {
         onRevert: @escaping () -> Void,
         onSave: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 10) {
-            Button(action: onTest) {
-                HStack(spacing: 6) {
-                    if isTesting {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: "bolt.horizontal.circle.fill")
-                    }
-                    Text(isTesting ? L10n.t("กำลังทดสอบ...", "Testing...") : testTitle)
+        let testButton = Button(action: onTest) {
+            HStack(spacing: 6) {
+                if isTesting {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "bolt.horizontal.circle.fill")
                 }
+                Text(isTesting ? L10n.t("กำลังทดสอบ...", "Testing...") : testTitle)
+                    .lineLimit(1)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(isTesting)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize(horizontal: true, vertical: false)
+        .disabled(isTesting)
 
-            Spacer()
+        return Group {
+            if isCompactWindow && hasUnsavedChanges {
+                VStack(alignment: .leading, spacing: 8) {
+                    testButton
+                    HStack(spacing: 8) {
+                        Spacer()
+                        Button(L10n.t("ยกเลิก", "Revert"), action: onRevert)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .disabled(isTesting)
 
-            if hasUnsavedChanges {
-                Button(L10n.t("ยกเลิก", "Revert"), action: onRevert)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(isTesting)
-
-                Button(action: onSave) {
-                    Label(L10n.t("บันทึกการตั้งค่า", "Save Changes"), systemImage: "checkmark")
+                        Button(action: onSave) {
+                            Label(L10n.t("บันทึกการตั้งค่า", "Save Changes"), systemImage: "checkmark")
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(WipaTheme.prismCobalt)
+                        .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(isTesting)
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(WipaTheme.prismCobalt)
-                .controlSize(.small)
-                .disabled(isTesting)
             } else {
-                Label(L10n.t("บันทึกแล้ว", "Saved"), systemImage: "checkmark.circle.fill")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(WipaTheme.statusReady)
+                HStack(spacing: 10) {
+                    testButton
+
+                    Spacer()
+
+                    if hasUnsavedChanges {
+                        Button(L10n.t("ยกเลิก", "Revert"), action: onRevert)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .disabled(isTesting)
+
+                        Button(action: onSave) {
+                            Label(L10n.t("บันทึกการตั้งค่า", "Save Changes"), systemImage: "checkmark")
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(WipaTheme.prismCobalt)
+                        .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(isTesting)
+                    } else {
+                        Label(L10n.t("บันทึกแล้ว", "Saved"), systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(WipaTheme.statusReady)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
             }
         }
         .padding(.top, 4)
@@ -437,7 +511,8 @@ extension SettingsView {
                 Text(result.title)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(WipaTheme.textPrimary)
-                Spacer()
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
                 Text("\(result.latencyMs) ms")
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(WipaTheme.textSecondary)
@@ -445,6 +520,7 @@ extension SettingsView {
                     .padding(.vertical, 2)
                     .background(WipaTheme.subtle)
                     .clipShape(Capsule())
+                    .fixedSize(horizontal: true, vertical: false)
             }
             if !result.detail.isEmpty {
                 Text(result.detail)
@@ -476,11 +552,12 @@ extension SettingsView {
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Label(title, systemImage: icon)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: isCompactWindow ? 14.5 : 16, weight: .semibold))
                     .foregroundStyle(WipaTheme.textPrimary)
-                Spacer()
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
                 if hasUnsavedChanges {
                     WipaPillBadge(
                         text: L10n.t("ยังไม่บันทึก", "Unsaved"),
@@ -488,32 +565,58 @@ extension SettingsView {
                         ink: WipaTheme.agentInk,
                         tint: WipaTheme.agentSoft
                     )
+                    .fixedSize(horizontal: true, vertical: false)
                 }
             }
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .wipaCard(cornerRadius: 14, padding: 18)
+        .wipaCard(cornerRadius: 14, padding: isCompactWindow ? 14 : 18)
     }
 
+    @ViewBuilder
     func permissionRow(title: String, granted: Bool, actionTitle: String, action: @escaping () -> Void) -> some View {
-        HStack {
-            Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                .foregroundStyle(granted ? WipaTheme.statusReady : WipaTheme.agentIcon)
-            Text(title)
-                .font(.system(size: 13.5))
-                .foregroundStyle(WipaTheme.textPrimary)
-            Spacer()
-            if granted {
-                WipaPillBadge(
-                    text: L10n.t("อนุญาตแล้ว", "Granted"),
-                    ink: WipaTheme.statusReady,
-                    tint: WipaTheme.statusReadySoft
-                )
-            } else {
-                Button(actionTitle, action: action)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+        if isCompactWindow && !granted {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .foregroundStyle(WipaTheme.agentIcon)
+                        .padding(.top, 2)
+                    Text(title)
+                        .font(.system(size: 13))
+                        .foregroundStyle(WipaTheme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    Spacer()
+                    Button(actionTitle, action: action)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+        } else {
+            HStack(spacing: 8) {
+                Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    .foregroundStyle(granted ? WipaTheme.statusReady : WipaTheme.agentIcon)
+                Text(title)
+                    .font(.system(size: isCompactWindow ? 13 : 13.5))
+                    .foregroundStyle(WipaTheme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 6)
+                if granted {
+                    WipaPillBadge(
+                        text: L10n.t("อนุญาตแล้ว", "Granted"),
+                        ink: WipaTheme.statusReady,
+                        tint: WipaTheme.statusReadySoft
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                } else {
+                    Button(actionTitle, action: action)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
             }
         }
     }

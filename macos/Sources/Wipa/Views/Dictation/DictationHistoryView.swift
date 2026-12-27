@@ -6,6 +6,7 @@ import AppKit
 /// Observes `DictationHistoryStore` and `AIUsageTracker` directly — zero coupling
 /// to microphone capture, `DictationRunner`, or live HUD state.
 struct DictationHistoryView: View {
+    @Environment(\.wipaIsNarrowContent) private var isCompactWindow
     @ObservedObject var historyStore = DictationHistoryStore.shared
     @ObservedObject var settingsStore = SettingsStore.shared
     @ObservedObject var usageTracker = AIUsageTracker.shared
@@ -30,50 +31,73 @@ struct DictationHistoryView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Search & Filter Toolbar
-            HStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
+        let searchBar = HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(WipaTheme.textTertiary)
+            TextField(L10n.t("ค้นหาข้อความที่เกลาแล้ว เสียงดิบ หรือชื่อแอป...", "Search polished text, raw transcript, or app..."), text: $searchQuery)
+                .textFieldStyle(.plain)
+            if !searchQuery.isEmpty {
+                Button {
+                    searchQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(WipaTheme.textTertiary)
-                    TextField(L10n.t("ค้นหาข้อความที่เกลาแล้ว เสียงดิบ หรือชื่อแอป...", "Search polished text, raw transcript, or app..."), text: $searchQuery)
-                        .textFieldStyle(.plain)
-                    if !searchQuery.isEmpty {
-                        Button {
-                            searchQuery = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(WipaTheme.textTertiary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(WipaTheme.subtle)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+        let stylePicker = Picker(L10n.t("สไตล์", "Style"), selection: $selectedStyleFilter) {
+            Text(L10n.t("ทุกสไตล์", "All Styles")).tag(DictationStyle?.none)
+            ForEach(DictationStyle.allCases) { style in
+                Text(style.shortName).tag(DictationStyle?.some(style))
+            }
+        }
+        .labelsHidden()
+        .frame(width: isCompactWindow ? 128 : 140)
+
+        let clearButton = Group {
+            if !historyStore.entries.isEmpty {
+                Button(role: .destructive) {
+                    showClearAllConfirm = true
+                } label: {
+                    Label(L10n.t("ล้างทั้งหมด", "Clear All"), systemImage: "trash")
+                        .lineLimit(1)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+
+        return VStack(spacing: 0) {
+            // Search & Filter Toolbar
+            Group {
+                if isCompactWindow {
+                    VStack(alignment: .leading, spacing: 8) {
+                        searchBar
+                        HStack(spacing: 8) {
+                            stylePicker
+                            Spacer()
+                            clearButton
                         }
-                        .buttonStyle(.plain)
                     }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(WipaTheme.subtle)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                Picker(L10n.t("สไตล์", "Style"), selection: $selectedStyleFilter) {
-                    Text(L10n.t("ทุกสไตล์", "All Styles")).tag(DictationStyle?.none)
-                    ForEach(DictationStyle.allCases) { style in
-                        Text(style.shortName).tag(DictationStyle?.some(style))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                } else {
+                    HStack(spacing: 10) {
+                        searchBar
+                        stylePicker
+                        clearButton
                     }
-                }
-                .labelsHidden()
-                .frame(width: 140)
-
-                if !historyStore.entries.isEmpty {
-                    Button(role: .destructive) {
-                        showClearAllConfirm = true
-                    } label: {
-                        Label(L10n.t("ล้างทั้งหมด", "Clear All"), systemImage: "trash")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 12)
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 12)
 
             Divider()
 
@@ -93,12 +117,12 @@ struct DictationHistoryView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 12) {
+                    LazyVStack(spacing: isCompactWindow ? 10 : 12) {
                         ForEach(filteredEntries) { item in
                             dictationCard(item)
                         }
                     }
-                    .padding(24)
+                    .padding(isCompactWindow ? 12 : 24)
                 }
             }
         }
@@ -133,70 +157,148 @@ struct DictationHistoryView: View {
 
     private func dictationCard(_ item: DictationEntry) -> some View {
         let isExpanded = expandedRawIDs.contains(item.id)
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                if item.isVoiceCommandEdit {
-                    WipaPillBadge(
-                        text: L10n.t("สั่งแก้ข้อความ", "Voice Edit"),
-                        icon: "wand.and.stars",
-                        ink: WipaTheme.aiInk,
-                        tint: WipaTheme.aiSoft
-                    )
-                }
-                if let app = item.targetAppName, !app.isEmpty {
-                    WipaPillBadge(
-                        text: app,
-                        icon: "macwindow",
-                        ink: WipaTheme.aiInk,
-                        tint: WipaTheme.aiSoft
-                    )
-                }
-                WipaPillBadge(
-                    text: item.style.shortName,
-                    icon: "sparkles",
-                    ink: WipaTheme.dictationInk,
-                    tint: WipaTheme.dictationSoft
-                )
-                Text(item.providerUsed.shortName)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(WipaTheme.textSecondary)
-                if item.pastedAutomatically {
-                    WipaPillBadge(
-                        text: L10n.t("พิมพ์อัตโนมัติแล้ว", "Auto-Pasted"),
-                        ink: WipaTheme.statusReady,
-                        tint: WipaTheme.statusReadySoft
-                    )
-                }
-                if let latency = item.polishLatencySeconds {
-                    let unit = L10n.t("วิ", "s")
-                    Text(latency < 0.2 ? "⚡ \(String(format: "%.2f", latency)) \(unit)" : "\(String(format: "%.1f", latency)) \(unit)")
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(latency < 0.5 ? WipaTheme.statusReady : WipaTheme.textTertiary)
-                }
-                if let costUSD = item.estimatedCostUSD {
-                    let isPaid = costUSD > 0
-                    let isCLI = [.claudeCLI, .codexCLI, .agyCLI, .thClawsCLI].contains(item.providerUsed)
-                    let costText: String = {
-                        if isPaid {
-                            if let tok = item.totalTokens, tok > 0 {
-                                return "\(usageTracker.formatCurrency(costUSD)) · \(AIUsageTracker.formatTokenCount(tok))"
-                            }
-                            return usageTracker.formatCurrency(costUSD)
+        return VStack(alignment: .leading, spacing: 10) {
+            if isCompactWindow {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        if item.isVoiceCommandEdit {
+                            WipaPillBadge(
+                                text: L10n.t("สั่งแก้", "Voice Edit"),
+                                icon: "wand.and.stars",
+                                ink: WipaTheme.aiInk,
+                                tint: WipaTheme.aiSoft
+                            )
                         }
-                        return isCLI ? L10n.t("แพ็กเกจ CLI", "CLI Plan") : L10n.t("Local ฟรี", "Local Free")
-                    }()
-                    WipaPillBadge(
-                        text: costText,
-                        icon: isPaid ? "dollarsign.circle" : "leaf.fill",
-                        ink: isPaid ? WipaTheme.aiInk : WipaTheme.statusReady,
-                        tint: isPaid ? WipaTheme.aiSoft : WipaTheme.statusReadySoft
-                    )
+                        if let app = item.targetAppName, !app.isEmpty {
+                            WipaPillBadge(
+                                text: app,
+                                icon: "macwindow",
+                                ink: WipaTheme.aiInk,
+                                tint: WipaTheme.aiSoft
+                            )
+                        }
+                        WipaPillBadge(
+                            text: item.style.shortName,
+                            icon: "sparkles",
+                            ink: WipaTheme.dictationInk,
+                            tint: WipaTheme.dictationSoft
+                        )
+                        Spacer(minLength: 4)
+                        Text(item.createdAt, style: .time)
+                            .font(.system(size: 11, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(WipaTheme.textTertiary)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+
+                    HStack(spacing: 6) {
+                        if item.pastedAutomatically {
+                            WipaPillBadge(
+                                text: L10n.t("วางอัตโนมัติ", "Auto-Pasted"),
+                                ink: WipaTheme.statusReady,
+                                tint: WipaTheme.statusReadySoft
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                        Text(item.providerUsed.shortName)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(WipaTheme.textSecondary)
+                            .lineLimit(1)
+                        if let latency = item.polishLatencySeconds {
+                            let unit = L10n.t("วิ", "s")
+                            Text(latency < 0.2 ? "⚡ \(String(format: "%.2f", latency))\(unit)" : "\(String(format: "%.1f", latency))\(unit)")
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(latency < 0.5 ? WipaTheme.statusReady : WipaTheme.textTertiary)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        Spacer(minLength: 4)
+                        if let costUSD = item.estimatedCostUSD {
+                            let isPaid = costUSD > 0
+                            let isCLI = [.claudeCLI, .codexCLI, .agyCLI, .thClawsCLI].contains(item.providerUsed)
+                            let costText: String = {
+                                if isPaid {
+                                    return usageTracker.formatCurrency(costUSD)
+                                }
+                                return isCLI ? L10n.t("CLI", "CLI Plan") : L10n.t("ฟรี", "Free")
+                            }()
+                            WipaPillBadge(
+                                text: costText,
+                                icon: isPaid ? "dollarsign.circle" : "leaf.fill",
+                                ink: isPaid ? WipaTheme.aiInk : WipaTheme.statusReady,
+                                tint: isPaid ? WipaTheme.aiSoft : WipaTheme.statusReadySoft
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
                 }
-                Spacer()
-                Text(item.createdAt, style: .time)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(WipaTheme.textTertiary)
+            } else {
+                HStack(spacing: 8) {
+                    if item.isVoiceCommandEdit {
+                        WipaPillBadge(
+                            text: L10n.t("สั่งแก้ข้อความ", "Voice Edit"),
+                            icon: "wand.and.stars",
+                            ink: WipaTheme.aiInk,
+                            tint: WipaTheme.aiSoft
+                        )
+                    }
+                    if let app = item.targetAppName, !app.isEmpty {
+                        WipaPillBadge(
+                            text: app,
+                            icon: "macwindow",
+                            ink: WipaTheme.aiInk,
+                            tint: WipaTheme.aiSoft
+                        )
+                    }
+                    WipaPillBadge(
+                        text: item.style.shortName,
+                        icon: "sparkles",
+                        ink: WipaTheme.dictationInk,
+                        tint: WipaTheme.dictationSoft
+                    )
+                    Text(item.providerUsed.shortName)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(WipaTheme.textSecondary)
+                        .lineLimit(1)
+                    if item.pastedAutomatically {
+                        WipaPillBadge(
+                            text: L10n.t("พิมพ์อัตโนมัติแล้ว", "Auto-Pasted"),
+                            ink: WipaTheme.statusReady,
+                            tint: WipaTheme.statusReadySoft
+                        )
+                    }
+                    if let latency = item.polishLatencySeconds {
+                        let unit = L10n.t("วิ", "s")
+                        Text(latency < 0.2 ? "⚡ \(String(format: "%.2f", latency)) \(unit)" : "\(String(format: "%.1f", latency)) \(unit)")
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(latency < 0.5 ? WipaTheme.statusReady : WipaTheme.textTertiary)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    if let costUSD = item.estimatedCostUSD {
+                        let isPaid = costUSD > 0
+                        let isCLI = [.claudeCLI, .codexCLI, .agyCLI, .thClawsCLI].contains(item.providerUsed)
+                        let costText: String = {
+                            if isPaid {
+                                if let tok = item.totalTokens, tok > 0 {
+                                    return "\(usageTracker.formatCurrency(costUSD)) · \(AIUsageTracker.formatTokenCount(tok))"
+                                }
+                                return usageTracker.formatCurrency(costUSD)
+                            }
+                            return isCLI ? L10n.t("แพ็กเกจ CLI", "CLI Plan") : L10n.t("Local ฟรี", "Local Free")
+                        }()
+                        WipaPillBadge(
+                            text: costText,
+                            icon: isPaid ? "dollarsign.circle" : "leaf.fill",
+                            ink: isPaid ? WipaTheme.aiInk : WipaTheme.statusReady,
+                            tint: isPaid ? WipaTheme.aiSoft : WipaTheme.statusReadySoft
+                        )
+                    }
+                    Spacer()
+                    Text(item.createdAt, style: .time)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(WipaTheme.textTertiary)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
             }
 
             Text(item.polishedText)

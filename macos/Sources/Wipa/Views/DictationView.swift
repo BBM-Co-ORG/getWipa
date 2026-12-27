@@ -8,6 +8,7 @@ struct DictationView: View {
     @ObservedObject var dictationRunner = DictationRunner.shared
     @Environment(\.openWindow) private var openWindow
     @Environment(\.wipaIsCompactWindow) private var isCompactWindow
+    @Environment(\.wipaIsNarrowContent) private var isNarrowContent
 
     enum DictationSurfaceMode: String, CaseIterable, Identifiable {
         case command
@@ -25,8 +26,10 @@ struct DictationView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            headerBar
-            Divider()
+            if !isCompactWindow || isPopoutWindow {
+                headerBar
+                Divider()
+            }
 
             Group {
                 if isPopoutWindow {
@@ -38,7 +41,7 @@ struct DictationView: View {
                     }
                 } else {
                     VStack(spacing: 0) {
-                        DictationCommandView(isCompact: isCompactWindow, isUnifiedStrip: true)
+                        DictationCommandView(isCompact: isNarrowContent, isUnifiedStrip: true)
                         Divider()
                         DictationHistoryView()
                     }

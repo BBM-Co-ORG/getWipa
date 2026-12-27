@@ -31,74 +31,53 @@ extension SettingsView {
                 let aiAllOK = aiReadyCount == 3
                 let permsOK = recorder.microphoneAuthorized && systemCapture.isScreenCaptureAuthorized
 
-                HStack(spacing: 12) {
-                    Button {
-                        store.openSettings(tab: .aiModels)
-                    } label: {
-                        HStack(spacing: 7) {
-                            Circle()
-                                .fill(aiAllOK ? WipaTheme.statusReady : WipaTheme.agentIcon)
-                                .frame(width: 7, height: 7)
-                            Text(L10n.t("AI & โมเดล", "AI & Models"))
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(WipaTheme.textPrimary)
-                            Text(aiAllOK ? L10n.t("พร้อม \(aiReadyCount)/3", "\(aiReadyCount)/3 Ready") : L10n.t("ตั้งค่าเพิ่ม (\(aiReadyCount)/3)", "\(aiReadyCount)/3 Ready"))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(WipaTheme.textSecondary)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(WipaTheme.textTertiary)
+                let aiStatusButton = readinessStatusButton(
+                    title: L10n.t("AI & โมเดล", "AI & Models"),
+                    statusText: aiAllOK
+                        ? L10n.t("พร้อม \(aiReadyCount)/3", "\(aiReadyCount)/3 Ready")
+                        : L10n.t("ตั้งค่าเพิ่ม (\(aiReadyCount)/3)", "\(aiReadyCount)/3 Ready"),
+                    isOK: aiAllOK
+                ) {
+                    store.openSettings(tab: .aiModels)
+                }
+
+                let permsStatusButton = readinessStatusButton(
+                    title: L10n.t("สิทธิ์ระบบ macOS", "macOS Permissions"),
+                    statusText: permsOK ? L10n.t("ครบถ้วน", "All Ready") : L10n.t("ต้องเปิดเพิ่ม", "Action Needed"),
+                    isOK: permsOK
+                ) {
+                    store.openSettings(tab: .permissionsHotkeys)
+                }
+
+                let wizardButton = Button {
+                    store.showOnboardingSheet = true
+                } label: {
+                    Label(L10n.t("ตัวช่วยตั้งค่าเริ่มต้น", "Setup Wizard"), systemImage: "wand.and.stars")
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .help(L10n.t("เปิดหน้าต่างแนะนำการตั้งค่าสิทธิ์และโหมดการทำงานเริ่มต้นอีกครั้ง", "Re-open the First-Run Setup Wizard"))
+
+                if isCompactWindow {
+                    VStack(alignment: .leading, spacing: 8) {
+                        aiStatusButton
+                        permsStatusButton
+                        HStack {
+                            Spacer()
+                            wizardButton
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(WipaTheme.subtle)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(WipaTheme.borderHairline, lineWidth: 0.8)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .padding(.top, 2)
                     }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        store.openSettings(tab: .permissionsHotkeys)
-                    } label: {
-                        HStack(spacing: 7) {
-                            Circle()
-                                .fill(permsOK ? WipaTheme.statusReady : WipaTheme.agentIcon)
-                                .frame(width: 7, height: 7)
-                            Text(L10n.t("สิทธิ์ระบบ macOS", "macOS Permissions"))
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(WipaTheme.textPrimary)
-                            Text(permsOK ? L10n.t("ครบถ้วน", "All Ready") : L10n.t("ต้องเปิดเพิ่ม", "Action Needed"))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(WipaTheme.textSecondary)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(WipaTheme.textTertiary)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(WipaTheme.subtle)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(WipaTheme.borderHairline, lineWidth: 0.8)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                } else {
+                    HStack(spacing: 12) {
+                        aiStatusButton
+                        permsStatusButton
+                        Spacer(minLength: 8)
+                        wizardButton
                     }
-                    .buttonStyle(.plain)
-
-                    Spacer(minLength: 8)
-
-                    Button {
-                        store.showOnboardingSheet = true
-                    } label: {
-                        Label(L10n.t("ตัวช่วยตั้งค่าเริ่มต้น", "Setup Wizard"), systemImage: "wand.and.stars")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help(L10n.t("เปิดหน้าต่างแนะนำการตั้งค่าสิทธิ์และโหมดการทำงานเริ่มต้นอีกครั้ง", "Re-open the First-Run Setup Wizard"))
                 }
             }
 
@@ -118,22 +97,41 @@ extension SettingsView {
                         .labelsHidden()
 
                         if L10n.needsRestartForSystemMenus {
-                            HStack(spacing: 8) {
+                            let noticeContent = HStack(alignment: .top, spacing: 8) {
                                 Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
                                     .foregroundStyle(WipaTheme.dictationInk)
                                 Text(L10n.t(
                                     "รีสตาร์ท Wipa เพื่อให้เมนูระบบ macOS (แก้ไข/หน้าต่าง/เกี่ยวกับ) เปลี่ยนเป็นภาษาไทยครบ 100%",
                                     "Restart Wipa so all macOS system menus (Edit / Window / About) match English 100%."
                                 ))
-                                    .font(.caption)
-                                    .foregroundStyle(WipaTheme.textSecondary)
-                                Spacer()
-                                Button(L10n.t("รีสตาร์ทตอนนี้", "Restart Now")) {
-                                    L10n.relaunchApp()
+                                .font(.caption)
+                                .foregroundStyle(WipaTheme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            }
+                            let restartButton = Button(L10n.t("รีสตาร์ทตอนนี้", "Restart Now")) {
+                                L10n.relaunchApp()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(WipaTheme.prismCobalt)
+                            .controlSize(.mini)
+                            .fixedSize(horizontal: true, vertical: false)
+
+                            Group {
+                                if isCompactWindow {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        noticeContent
+                                        HStack {
+                                            Spacer()
+                                            restartButton
+                                        }
+                                    }
+                                } else {
+                                    HStack(spacing: 8) {
+                                        noticeContent
+                                        Spacer()
+                                        restartButton
+                                    }
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .tint(WipaTheme.prismCobalt)
-                                .controlSize(.mini)
                             }
                             .padding(8)
                             .background(WipaTheme.dictationSoft)
@@ -176,5 +174,46 @@ extension SettingsView {
                 }
             }
         }
+    }
+
+    private func readinessStatusButton(
+        title: String,
+        statusText: String,
+        isOK: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(isOK ? WipaTheme.statusReady : WipaTheme.agentIcon)
+                    .frame(width: 7, height: 7)
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(WipaTheme.textPrimary)
+                    .lineLimit(1)
+                if isCompactWindow {
+                    Spacer(minLength: 6)
+                }
+                Text(statusText)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(WipaTheme.textSecondary)
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(WipaTheme.textTertiary)
+            }
+            .frame(maxWidth: isCompactWindow ? .infinity : nil, alignment: .leading)
+            .fixedSize(horizontal: !isCompactWindow, vertical: false)
+            .padding(.horizontal, 10)
+            .padding(.vertical, isCompactWindow ? 9 : 7)
+            .background(WipaTheme.subtle)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(WipaTheme.borderHairline, lineWidth: 0.8)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }

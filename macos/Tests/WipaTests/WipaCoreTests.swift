@@ -1227,4 +1227,132 @@ final class WipaCoreTests: XCTestCase {
         let decoded = try JSONDecoder().decode(MeetingSlideSnapshot.self, from: encoded)
         XCTAssertTrue(decoded.isStarred)
     }
+
+    // MARK: - Termination Guard & Display-Sleep SCStream Recovery
+
+    func testTerminationGuardBlocksBackgroundQuitDuringActiveRecording() {
+        // Idle app can always quit cleanly (Cmd+Q, Dock Quit, or system)
+        XCTAssertEqual(
+            WipaTerminationGuard.evaluate(hasActiveRecording: false, isAppActive: false, quitReasonCode: nil),
+            .allow
+        )
+        XCTAssertEqual(
+            WipaTerminationGuard.evaluate(hasActiveRecording: false, isAppActive: true, quitReasonCode: nil),
+            .allow
+        )
+
+        // Background daemon Quit AppleEvent (e.g. macOS linkd AppIntents idle grace timer) while recording
+        // must be cancelled silently without losing the active recording.
+        XCTAssertEqual(
+            WipaTerminationGuard.evaluate(hasActiveRecording: true, isAppActive: false, quitReasonCode: nil),
+            .cancelSilently
+        )
+
+        // Foreground Cmd+Q / Quit menu while recording prompts user to Keep Recording vs Save & Quit
+        XCTAssertEqual(
+            WipaTerminationGuard.evaluate(hasActiveRecording: true, isAppActive: true, quitReasonCode: nil),
+            .confirmWithUser
+        )
+
+        // macOS logout / restart / shutdown during active recording saves first and quits cleanly
+        XCTAssertEqual(
+            WipaTerminationGuard.evaluate(hasActiveRecording: true, isAppActive: false, quitReasonCode: 0x6C6F676F), // 'logo'
+            .saveAndQuit
+        )
+        XCTAssertEqual(
+            WipaTerminationGuard.evaluate(hasActiveRecording: true, isAppActive: false, quitReasonCode: 0x7273646E), // 'rsdn'
+            .saveAndQuit
+        )
+    }
+
+    func testSystemAudioStreamHealthDisplayWakeLifecycle() {
+        var health = SystemAudioStreamHealth()
+        health.recordBufferReceived()
+
+        // Exhaust normal error retries while display is asleep -> enter waitingForDisplayWake
+        for expected in 1...SystemAudioStreamHealth.maxErrorRecoveryAttempts {
+            XCTAssertEqual(health.beginErrorRecovery(), expected)
+            health.finishRecoveryAttempt(succeeded: false, wasErrorRecovery: true)
+        }
+        XCTAssertNil(health.beginErrorRecovery())
+        XCTAssertTrue(health.hasPermanentStreamError)
+
+        // Transition into display-wake wait clears permanent failure and suppresses SilenceGuard & stall checks
+        health.enterWaitingForDisplayWake()
+        XCTAssertTrue(health.isWaitingForDisplayWake)
+        XCTAssertFalse(health.hasPermanentStreamError)
+        XCTAssertTrue(health.shouldSuppressSilenceGuard)
+        XCTAssertEqual(health.evaluateStall(secondsSinceLastActivity: 120, isPaused: false), .none)
+
+        // Display wakes -> resumes recovery cleanly starting at attempt 1
+        let wakeAttempt = health.resumeFromDisplayWake()
+        XCTAssertEqual(wakeAttempt, 1)
+        XCTAssertFalse(health.isWaitingForDisplayWake)
+        XCTAssertTrue(health.isRecovering)
+        XCTAssertFalse(health.hasPermanentStreamError)
+
+        // Once audio buffers arrive again, all recovery flags reset
+        health.recordBufferReceived()
+        XCTAssertFalse(health.isRecovering)
+        XCTAssertFalse(health.isWaitingForDisplayWake)
+        XCTAssertFalse(health.shouldSuppressSilenceGuard)
+    }
+
+    func testDisplayUnavailableErrorDetection() {
+        let noPrimaryDisplay = NSError(
+            domain: "Wipa.ScreenCapture",
+            code: 2,
+            userInfo: [NSLocalizedDescriptionKey: "No primary display found for system audio capture."]
+        )
+        XCTAssertTrue(SystemMeetingCaptureService.isDisplayUnavailableError(noPrimaryDisplay))
+
+        let scStreamNoDisplays = NSError(
+            domain: "com.apple.ScreenCaptureKit.SCStreamErrorDomain",
+            code: -3807,
+            userInfo: [NSLocalizedDescriptionKey: "Failed to find any displays or windows to capture"]
+        )
+        XCTAssertTrue(SystemMeetingCaptureService.isDisplayUnavailableError(scStreamNoDisplays))
+
+        let unrelatedError = NSError(
+            domain: "Wipa.Test",
+            code: 99,
+            userInfo: [NSLocalizedDescriptionKey: "Audio encoder failed"]
+        )
+        XCTAssertFalse(SystemMeetingCaptureService.isDisplayUnavailableError(unrelatedError))
+    }
+
+    func testRustWipaCoreFFIBridge() {
+        // Verify live C-ABI linkage to shared/core/target/release/libwipa_core_ffi.a
+        XCTAssertFalse(WipaCoreBridge.coreVersion.isEmpty)
+        XCTAssertNotEqual(WipaCoreBridge.coreVersion, "unknown")
+
+        // 64-bit dHash on strictly increasing 9x8 gradient -> all 64 bits set
+        var grad = [UInt8](repeating: 0, count: 72)
+        for row in 0..<8 {
+            for col in 0..<9 {
+                grad[row * 9 + col] = UInt8(col * 25)
+            }
+        }
+        XCTAssertEqual(WipaCoreBridge.computeDHash64(luma9x8: grad), UInt64.max)
+
+        // Silence hallucination detection via Rust FFI
+        XCTAssertTrue(WipaCoreBridge.isLikelySilenceHallucination("... ..."))
+        XCTAssertTrue(WipaCoreBridge.isLikelySilenceHallucination("Thank you."))
+        XCTAssertFalse(WipaCoreBridge.isLikelySilenceHallucination("Let's review Q4 revenue targets."))
+
+        // Dictation local cleanup via Rust FFI
+        let cleaned = WipaCoreBridge.cleanDictationLocally(rawText: "  hello   world  ", style: .natural)
+        XCTAssertEqual(cleaned, "hello world")
+
+        // Pricing calculation via Rust FFI (embedded shared/pricing/pricing.json)
+        let cost = WipaCoreBridge.calculateCost(
+            provider: "gemini",
+            model: "gemini-2.5-flash",
+            billingMode: "api_metered",
+            inputTokens: 1_000_000,
+            outputTokens: 1_000_000
+        )
+        XCTAssertNotNil(cost)
+        XCTAssertGreaterThan(cost?.costUSD ?? 0, 0)
+    }
 }

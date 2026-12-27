@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SettingsView: View {
+    @Environment(\.wipaIsNarrowContent) var isCompactWindow
     @ObservedObject var store = WipaStore.shared
     @ObservedObject var recorder = AudioRecorderService.shared
     @ObservedObject var speech = SpeechService.shared
@@ -200,19 +201,26 @@ struct SettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             // Sticky Header + 5-Tab Bar
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: isCompactWindow ? 10 : 12) {
+                HStack(alignment: .center, spacing: 8) {
                     Text(L10n.t("ตั้งค่า Wipa", "Wipa Settings"))
-                        .font(.system(size: 22, weight: .semibold))
+                        .font(.system(size: isCompactWindow ? 19 : 22, weight: .semibold))
                         .kerning(-0.35)
                         .foregroundStyle(WipaTheme.textPrimary)
-                    Spacer()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    Spacer(minLength: 8)
                     Button {
                         WipaReadinessService.shared.refreshAllChecks()
                     } label: {
-                        Label(L10n.t("รีเฟรชสถานะ", "Refresh Status"), systemImage: "arrow.clockwise")
-                            .font(.caption)
+                        Label(
+                            isCompactWindow ? L10n.t("รีเฟรช", "Refresh") : L10n.t("รีเฟรชสถานะ", "Refresh Status"),
+                            systemImage: "arrow.clockwise"
+                        )
+                        .font(.caption)
+                        .lineLimit(1)
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
@@ -227,15 +235,15 @@ struct SettingsView: View {
                     .padding(.vertical, 1)
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 18)
-            .padding(.bottom, 14)
+            .padding(.horizontal, isCompactWindow ? 14 : 24)
+            .padding(.top, isCompactWindow ? 14 : 18)
+            .padding(.bottom, isCompactWindow ? 12 : 14)
 
             Divider()
 
             // Active Tab Content (compact, fits ~1 screen!)
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: isCompactWindow ? 14 : 18) {
                     switch store.selectedSettingsTab {
                     case .general:
                         generalTabContent
@@ -253,38 +261,58 @@ struct SettingsView: View {
                         diagnosticsTabContent
                     }
                 }
-                .padding(24)
+                .padding(isCompactWindow ? 14 : 24)
             }
 
             if (store.selectedSettingsTab == .aiModels || store.selectedSettingsTab == .general) && hasAnyUnsavedAIModelChanges {
                 Divider()
-                HStack(spacing: 12) {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(WipaTheme.agentIcon)
-                            .frame(width: 8, height: 8)
-                        let names = unsavedAIModelSectionNames.joined(separator: " • ")
-                        Text(L10n.t(
-                            "มีการเปลี่ยนแปลงที่ยังไม่บันทึก\(names.isEmpty ? "" : " (\(names))")",
-                            "Unsaved changes\(names.isEmpty ? "" : " (\(names))")"
-                        ))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(WipaTheme.textPrimary)
-                    }
-                    Spacer()
+                let names = unsavedAIModelSectionNames.joined(separator: " • ")
+                let statusRow = HStack(spacing: 8) {
+                    Circle()
+                        .fill(WipaTheme.agentIcon)
+                        .frame(width: 8, height: 8)
+                    Text(L10n.t(
+                        "มีการเปลี่ยนแปลงที่ยังไม่บันทึก\(names.isEmpty ? "" : " (\(names))")",
+                        "Unsaved changes\(names.isEmpty ? "" : " (\(names))")"
+                    ))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(WipaTheme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                let actionButtons = HStack(spacing: 8) {
                     Button(L10n.t("ยกเลิกทั้งหมด", "Revert All")) {
                         revertAllAIModelChanges()
                     }
                     .buttonStyle(.bordered)
-                    .controlSize(.regular)
+                    .controlSize(isCompactWindow ? .small : .regular)
+                    .fixedSize(horizontal: true, vertical: false)
 
                     Button(L10n.t("บันทึกการตั้งค่า", "Save Changes")) {
                         saveAllAIModelChanges()
                     }
                     .buttonStyle(.borderedProminent)
-                    .controlSize(.regular)
+                    .controlSize(isCompactWindow ? .small : .regular)
+                    .fixedSize(horizontal: true, vertical: false)
                 }
-                .padding(.horizontal, 24)
+
+                Group {
+                    if isCompactWindow {
+                        VStack(alignment: .leading, spacing: 8) {
+                            statusRow
+                            HStack {
+                                Spacer()
+                                actionButtons
+                            }
+                        }
+                    } else {
+                        HStack(spacing: 12) {
+                            statusRow
+                            Spacer()
+                            actionButtons
+                        }
+                    }
+                }
+                .padding(.horizontal, isCompactWindow ? 14 : 24)
                 .padding(.vertical, 12)
                 .background(.ultraThinMaterial)
             }

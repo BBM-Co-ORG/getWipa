@@ -13,6 +13,12 @@ MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
 
 echo "==> Building ${APP_NAME} v${APP_VERSION} (build ${BUILD_NUMBER}, ${BUILD_CONFIG})..."
+if [ ! -f "${ROOT_DIR}/shared/core/target/release/libwipa_core_ffi.a" ]; then
+  echo "==> Building shared Rust FFI static library (libwipa_core_ffi.a)..."
+  cargo build --manifest-path "${ROOT_DIR}/shared/core/Cargo.toml" -p wipa-core-ffi --release
+fi
+cp "${ROOT_DIR}/shared/core/crates/wipa-core-ffi/include/wipa_core.h" \
+   "${MACOS_PKG_DIR}/Sources/CWipaCore/include/wipa_core.h"
 cd "${MACOS_PKG_DIR}"
 swift build -c "${BUILD_CONFIG}"
 

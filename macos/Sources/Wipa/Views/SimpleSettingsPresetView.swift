@@ -234,6 +234,7 @@ enum SimpleSettingsPreset: String, CaseIterable, Identifiable {
 }
 
 struct SimpleSettingsPresetView: View {
+    @Environment(\.wipaIsNarrowContent) private var isCompactWindow
     @Binding var draft: AppSettings
     @Binding var showAdvancedRouting: Bool
     var hasUnsavedChanges: Bool
@@ -258,7 +259,9 @@ struct SimpleSettingsPresetView: View {
         VStack(alignment: .leading, spacing: 14) {
             headerRow
 
-            let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+            let columns = isCompactWindow
+                ? [GridItem(.flexible())]
+                : [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
             LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
                 ForEach(SimpleSettingsPreset.allCases) { preset in
                     presetCard(preset)
@@ -274,20 +277,19 @@ struct SimpleSettingsPresetView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .wipaCard(cornerRadius: 14, padding: 18)
+        .wipaCard(cornerRadius: 14, padding: isCompactWindow ? 14 : 18)
     }
 
+    @ViewBuilder
     private var headerRow: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Label(
-                L10n.t("ตั้งค่าด่วน (Simple Presets)", "Quick Setup Presets"),
-                systemImage: "wand.and.stars"
-            )
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(WipaTheme.textPrimary)
+        let titleLabel = Label(
+            L10n.t("ตั้งค่าด่วน (Simple Presets)", "Quick Setup Presets"),
+            systemImage: "wand.and.stars"
+        )
+        .font(.system(size: isCompactWindow ? 14.5 : 16, weight: .semibold))
+        .foregroundStyle(WipaTheme.textPrimary)
 
-            Spacer()
-
+        let badges = HStack(spacing: 6) {
             if let activePreset {
                 WipaPillBadge(
                     text: activePreset.title,
@@ -311,6 +313,19 @@ struct SimpleSettingsPresetView: View {
                     ink: WipaTheme.agentInk,
                     tint: WipaTheme.agentSoft
                 )
+            }
+        }
+
+        if isCompactWindow {
+            VStack(alignment: .leading, spacing: 6) {
+                titleLabel
+                badges
+            }
+        } else {
+            HStack(alignment: .center, spacing: 8) {
+                titleLabel
+                Spacer()
+                badges
             }
         }
     }
@@ -371,7 +386,7 @@ struct SimpleSettingsPresetView: View {
                 }
             }
             .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 156, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: isCompactWindow ? nil : 156, alignment: .topLeading)
             .background(isSelected ? preset.accentSoft.opacity(0.55) : WipaTheme.subtle)
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)

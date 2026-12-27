@@ -13,6 +13,7 @@ use wipa_core::{
     },
     export::{format_meeting_chat, format_meeting_markdown, MeetingExportInput},
     pricing::{AIBillingMode, PricingCatalog},
+    silence_guard::is_likely_silence_hallucination,
     slide_dedup::compute_dhash_64,
     usage::{aggregate, AIUsageEvent},
     CORE_VERSION,
@@ -152,6 +153,14 @@ pub extern "C" fn wipa_compute_dhash_64(luma_ptr: *const u8, len: usize) -> u64 
     }
     let slice = unsafe { std::slice::from_raw_parts(luma_ptr, len) };
     compute_dhash_64(slice).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn wipa_is_likely_silence_hallucination(text: *const c_char) -> bool {
+    let Some(raw) = ptr_to_str(text) else {
+        return true;
+    };
+    is_likely_silence_hallucination(raw)
 }
 
 #[no_mangle]

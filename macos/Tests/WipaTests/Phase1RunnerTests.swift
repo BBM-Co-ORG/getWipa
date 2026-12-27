@@ -33,6 +33,8 @@ final class Phase1RunnerTests: XCTestCase {
             textInjection: HotkeyAndPasteService.shared,
             hotkeys: HotkeyAndPasteService.shared,
             localActions: AgentExecutorService.shared,
+            soundFeedback: WipaSoundService.shared,
+            floatingBar: FloatingMeetingBarController.shared,
             arbiter: arbiter
         )
 

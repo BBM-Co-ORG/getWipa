@@ -16,6 +16,8 @@ struct MainWindowView: View {
     var body: some View {
         GeometryReader { geo in
             let isCompact = geo.size.width < WipaWindowModeController.compactThreshold
+            let contentPaneWidth = isCompact ? geo.size.width : (geo.size.width - 211)
+            let isNarrowContent = contentPaneWidth < WipaWindowModeController.compactThreshold
             ZStack {
                 LiquidGlassStageBackdrop(finish: store.settings.glassFinish)
                 LiquidGlassWindowAccessor()
@@ -40,6 +42,7 @@ struct MainWindowView: View {
                 }
             }
             .environment(\.wipaIsCompactWindow, isCompact)
+            .environment(\.wipaIsNarrowContent, isNarrowContent)
             .onAppear {
                 windowMode.openMainWindowHandler = { openWindow(id: "main") }
                 windowMode.syncCompactState(width: geo.size.width)
@@ -113,13 +116,11 @@ struct MainWindowView: View {
 
     private var compactTopHeader: some View {
         let active = recorder.isRecording || openThai.isStreaming || systemCapture.isCapturingSystemAudio
-        return VStack(spacing: 8) {
-            // Top bar aligned with macOS traffic lights
+        return VStack(spacing: 6) {
+            // Top bar with left-aligned brand + appearance toggle + expand control
             HStack(spacing: 8) {
-                Spacer().frame(width: 68) // Reserve space for macOS traffic light buttons
-
                 HStack(spacing: 7) {
-                    WipaLogoView(size: 20)
+                    WipaLogoView(size: 19)
                         .shadow(color: WipaTheme.prismCobalt.opacity(0.25), radius: 3, y: 1)
                     Text(L10n.t("Wipa", "Wipa"))
                         .font(.system(size: 13.5, weight: .semibold))

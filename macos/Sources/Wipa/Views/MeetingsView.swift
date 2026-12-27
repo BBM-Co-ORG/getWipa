@@ -20,6 +20,7 @@ struct MeetingsView: View {
     @ObservedObject var usageTracker = AIUsageTracker.shared
     @Environment(\.openWindow) private var openWindow
     @Environment(\.wipaIsCompactWindow) private var isCompactWindow
+    @Environment(\.wipaIsNarrowContent) private var isNarrowContent
 
     enum MeetingSurfaceMode: String, CaseIterable, Identifiable {
         case liveStudio
@@ -153,8 +154,10 @@ struct MeetingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            meetingsHeaderBar
-            Divider()
+            if !isCompactWindow || isPopoutWindow || captureRunner.isMeetingRecordingActive {
+                meetingsHeaderBar
+                Divider()
+            }
 
             Group {
                 if isPopoutWindow {
@@ -289,80 +292,16 @@ struct MeetingsView: View {
                     .tint(WipaTheme.statusRecording)
                     .controlSize(.small)
                     .fixedSize()
-                } else {
-                    HStack(spacing: 6) {
-                        if !isCompactWindow {
-                            Menu {
-                                ForEach(MeetingAudioSource.allCases) { src in
-                                    Button {
-                                        selectedAudioSource = src
-                                    } label: {
-                                        if selectedAudioSource == src {
-                                            Label(src.displayName, systemImage: "checkmark")
-                                        } else {
-                                            Text(src.displayName)
-                                        }
-                                    }
-                                }
-                            } label: {
-                                Text(selectedAudioSource.shortName)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .lineLimit(1)
-                            }
-                            .menuStyle(.borderedButton)
-                            .controlSize(.small)
-                            .fixedSize()
-                            .help(L10n.t("เลือกแหล่งเสียงสำหรับอัดประชุม", "Choose audio source for recording"))
-                        }
-
-                        Button {
-                            Task { await coordinator.startMeetingRecording(source: selectedAudioSource) }
-                        } label: {
-                            Label(L10n.t("อัดประชุม", "Record"), systemImage: "record.circle.fill")
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(WipaTheme.statusRecording)
-                        .controlSize(.small)
-                        .fixedSize()
-                        .help(L10n.t("เริ่มอัดเสียงประชุมทันที (⌘⇧R)", "Start meeting recording immediately (⌘⇧R)"))
-
-                        if !isCompactWindow {
-                            Button {
-                                importAudioFile()
-                            } label: {
-                                Label(L10n.t("นำเข้า", "Import"), systemImage: "square.and.arrow.down")
-                                    .font(.system(size: 11.5, weight: .medium))
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .fixedSize()
-                            .help(L10n.t("นำเข้าไฟล์เสียง .m4a / .mp3 / .wav (⌘I)", "Import .m4a / .mp3 / .wav audio file (⌘I)"))
-
-                            Button {
-                                showRecorderOptionsPopover.toggle()
-                            } label: {
-                                Image(systemName: "slider.horizontal.3")
-                                    .font(.system(size: 12, weight: .semibold))
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .help(L10n.t("ตัวเลือกการอัด (ชื่อเรื่อง, เทมเพลต, สไลด์อัตโนมัติ)", "Recording options (title, template, auto-slides)"))
-                            .popover(isPresented: $showRecorderOptionsPopover, arrowEdge: .bottom) {
-                                recorderOptionsPopoverContent
-                            }
-
-                            Button {
-                                openWindow(id: "meeting-studio")
-                            } label: {
-                                Image(systemName: "arrow.up.forward.square")
-                                    .font(.system(size: 13, weight: .semibold))
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .help(L10n.t("เปิดสตูดิโออัดสดแยกหน้าต่าง (Pop-out)", "Pop out Live Meeting Studio in a separate window"))
-                        }
+                } else if !isCompactWindow {
+                    Button {
+                        openWindow(id: "meeting-studio")
+                    } label: {
+                        Image(systemName: "arrow.up.forward.square")
+                            .font(.system(size: 13, weight: .semibold))
                     }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(L10n.t("เปิดสตูดิโออัดสดแยกหน้าต่าง (Pop-out)", "Pop out Live Meeting Studio in a separate window"))
                 }
             }
         }
@@ -553,36 +492,148 @@ struct MeetingsView: View {
 
     @ViewBuilder
     private var librarySurface: some View {
-        if isCompactWindow && !isPopoutWindow {
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Text(L10n.t("เลือกบันทึกเพื่อขยายดูสรุปเต็มจอ", "Select a note to expand full details"))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(WipaTheme.textSecondary)
-                    Spacer()
-                    Button {
-                        WipaWindowModeController.shared.setCompactMode(false)
-                    } label: {
-                        Label(L10n.t("ขยายเต็มจอ", "Expand"), systemImage: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+        VStack(spacing: 0) {
+            if !isPopoutWindow {
+                recordHeroCard
                 Divider()
-                leftListColumn
             }
-        } else {
-            HSplitView {
-                leftListColumn
-                    .frame(minWidth: 220, idealWidth: 245, maxWidth: 320)
 
-                rightDetailColumn
-                    .frame(minWidth: 300, maxWidth: .infinity)
+            if isCompactWindow && !isPopoutWindow {
+                leftListColumn
+            } else {
+                HSplitView {
+                    leftListColumn
+                        .frame(minWidth: 220, idealWidth: 245, maxWidth: 320)
+
+                    rightDetailColumn
+                        .frame(minWidth: 300, maxWidth: .infinity)
+                }
             }
         }
+    }
+
+    private var recordHeroCard: some View {
+        let compactHero = isCompactWindow || isNarrowContent
+        let orbSize: CGFloat = compactHero ? 42 : 46
+
+        let recordOrb = Button {
+            Task { await coordinator.startMeetingRecording(source: selectedAudioSource) }
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [WipaTheme.statusRecording, WipaTheme.meetingsInk],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: orbSize, height: orbSize)
+                    .shadow(color: WipaTheme.statusRecording.opacity(0.35), radius: 6, y: 2)
+
+                Image(systemName: "record.circle.fill")
+                    .font(.system(size: compactHero ? 20 : 22, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t("เริ่มอัดเสียงประชุมทันที (⌘⇧R)", "Start meeting recording immediately (⌘⇧R)"))
+
+        let controlsRow = HStack(spacing: 6) {
+            Menu {
+                ForEach(MeetingAudioSource.allCases) { src in
+                    Button {
+                        selectedAudioSource = src
+                    } label: {
+                        if selectedAudioSource == src {
+                            Label(src.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(src.displayName)
+                        }
+                    }
+                }
+            } label: {
+                Text(selectedAudioSource.shortName)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+            }
+            .menuStyle(.borderedButton)
+            .controlSize(.small)
+            .fixedSize()
+            .help(L10n.t("เลือกแหล่งเสียงสำหรับอัดประชุม", "Choose audio source for recording"))
+
+            Button {
+                importAudioFile()
+            } label: {
+                Label(L10n.t("นำเข้าเสียง", "Import"), systemImage: "square.and.arrow.down")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .fixedSize()
+            .help(L10n.t("นำเข้าไฟล์เสียง .m4a / .mp3 / .wav (⌘I)", "Import .m4a / .mp3 / .wav audio file (⌘I)"))
+
+            Spacer(minLength: 4)
+
+            Button {
+                showRecorderOptionsPopover.toggle()
+            } label: {
+                Label(L10n.t("ตัวเลือก", "Options"), systemImage: "slider.horizontal.3")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .fixedSize()
+            .help(L10n.t("ตัวเลือกการอัด (ชื่อเรื่อง, เทมเพลต, สไลด์อัตโนมัติ)", "Recording options (title, template, auto-slides)"))
+            .popover(isPresented: $showRecorderOptionsPopover, arrowEdge: .bottom) {
+                recorderOptionsPopoverContent
+            }
+        }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 12) {
+                recordOrb
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(L10n.t("พร้อมอัดประชุม", "Ready to Record"))
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(WipaTheme.textPrimary)
+                        if !postProcessRunner.activeProcessingMeetingIDs.isEmpty {
+                            WipaPillBadge(
+                                text: L10n.t("สรุป \(postProcessRunner.activeProcessingMeetingIDs.count)", "Processing \(postProcessRunner.activeProcessingMeetingIDs.count)"),
+                                icon: "sparkles",
+                                ink: WipaTheme.aiInk,
+                                tint: WipaTheme.aiSoft
+                            )
+                        }
+                        Spacer(minLength: 4)
+                        WipaPillBadge(
+                            text: "⌘⇧R",
+                            ink: WipaTheme.statusRecording,
+                            tint: WipaTheme.statusRecordingSoft
+                        )
+                    }
+
+                    Text(
+                        selectedAudioSource.shortName
+                        + (store.settings.autoCaptureSlidesEnabled ? L10n.t(" • เก็บสไลด์อัตโนมัติ", " • Auto-Slide") : "")
+                        + (store.settings.meetingLiveMode != .postOnly ? " • Live" : "")
+                        + " • \(L10n.t("\(meetingHistory.meetings.count) บันทึก", "\(meetingHistory.meetings.count) notes"))"
+                    )
+                    .font(.system(size: 11))
+                    .foregroundStyle(WipaTheme.textSecondary)
+                    .lineLimit(1)
+                }
+            }
+
+            controlsRow
+        }
+        .wipaCard(cornerRadius: 14, padding: compactHero ? 11 : 14, role: .reading)
+        .padding(.horizontal, compactHero ? 12 : 20)
+        .padding(.vertical, compactHero ? 10 : 12)
     }
 
 

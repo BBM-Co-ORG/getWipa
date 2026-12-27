@@ -10,6 +10,9 @@ cargo test --manifest-path "$CORE_DIR/Cargo.toml" -p wipa-core -p wipa-core-ffi 
 
 echo "==> [2/4] Building Native FFI library & Wasm Plugin CLI (release)..."
 cargo build --manifest-path "$CORE_DIR/Cargo.toml" -p wipa-core-ffi -p wipa-plugin-host --release
+if [ -d "$ROOT_DIR/macos/Sources/CWipaCore/include" ]; then
+  cp "$CORE_DIR/crates/wipa-core-ffi/include/wipa_core.h" "$ROOT_DIR/macos/Sources/CWipaCore/include/wipa_core.h"
+fi
 
 echo "==> [3/4] Building WebAssembly core module (wipa-core-wasm, wasm32-unknown-unknown)..."
 if rustup target list --installed | grep -q "^wasm32-unknown-unknown$"; then

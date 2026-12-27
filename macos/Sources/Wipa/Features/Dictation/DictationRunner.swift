@@ -70,7 +70,7 @@ final class DictationRunner: ObservableObject {
     }
 
     var isRecordingActive: Bool {
-        (ports.audioCapture.isRecording && AudioRecorderService.shared.activeMode == .dictation)
+        (ports.audioCapture.isRecording && ports.audioCapture.activeMode == .dictation)
             || (openThaiStream.isStreaming && isStreamingActive)
     }
 
@@ -230,14 +230,14 @@ final class DictationRunner: ObservableObject {
             _ = await openThaiStream.stopLiveStreaming()
             cancelled = true
         }
-        if ports.audioCapture.isRecording && AudioRecorderService.shared.activeMode == .dictation {
+        if ports.audioCapture.isRecording && ports.audioCapture.activeMode == .dictation {
             ports.audioCapture.cancelRecording()
             cancelled = true
         }
         releaseLease()
 
         if cancelled && !silent {
-            WipaSoundService.shared.playCancel()
+            ports.soundFeedback.playCancel()
             WipaLogger.shared.info("Dictation", "Cancelled active dictation recording via Esc / HUD")
             hud.showTransient(.completed(L10n.t("ยกเลิกการอัดเสียงแล้ว", "Recording cancelled")))
         }
@@ -249,12 +249,12 @@ final class DictationRunner: ObservableObject {
             task.cancel()
             activeProcessingTask = nil
             isBusy = false
-            WipaSoundService.shared.playCancel()
+            ports.soundFeedback.playCancel()
             WipaLogger.shared.info("Dictation", "Cancelled active dictation processing via Esc / HUD")
             hud.showTransient(.completed(L10n.t("ยกเลิกการประมวลผลแล้ว", "Processing cancelled")))
         } else if isBusy {
             isBusy = false
-            WipaSoundService.shared.playCancel()
+            ports.soundFeedback.playCancel()
             hud.showTransient(.completed(L10n.t("ยกเลิกการประมวลผลแล้ว", "Processing cancelled")))
         }
     }
@@ -276,7 +276,7 @@ final class DictationRunner: ObservableObject {
             let trimmedRaw = streamed.text.trimmingCharacters(in: .whitespacesAndNewlines)
 
             if duration < 0.5 || trimmedRaw.isEmpty {
-                WipaSoundService.shared.playCancel()
+                ports.soundFeedback.playCancel()
                 if duration < 0.5 {
                     WipaLogger.shared.info("Dictation", "Short-audio guard cancelled live dictation (duration=\(String(format: "%.2f", duration))s)")
                     hud.showTransient(.completed(L10n.t("กดสั้นเกินไป — ยกเลิกอัตโนมัติ", "Too short — ignored")))
@@ -331,7 +331,7 @@ final class DictationRunner: ObservableObject {
                        ? L10n.t("แทรกและส่ง Snippet แล้ว ↵", "Inserted & sent snippet ↵")
                        : L10n.t("แทรก Snippet \"\(snippet.triggerPhrase)\" แล้ว", "Inserted snippet \"\(snippet.triggerPhrase)\""))
                     : L10n.t("คัดลอก Snippet แล้ว", "Copied snippet")
-                WipaSoundService.shared.playSuccess()
+                ports.soundFeedback.playSuccess()
                 WipaLogger.shared.info("Snippet", "Instant snippet match '\(snippet.triggerPhrase)' (\(expanded.count) chars, autoSubmit=\(shouldAutoSubmit))")
                 WipaStore.shared.lastStatusBanner = msg
                 hud.showTransient(.completed(msg))
@@ -420,7 +420,7 @@ final class DictationRunner: ObservableObject {
                     } else {
                         statusMsg = pasted ? L10n.t("พิมพ์ข้อความลงแอปแล้ว", "Pasted into app") : L10n.t("คัดลอกข้อความลงคลิปบอร์ดแล้ว", "Copied to clipboard")
                     }
-                    WipaSoundService.shared.playSuccess()
+                    ports.soundFeedback.playSuccess()
                     WipaLogger.shared.info("Dictation", "Live \(commandMode ? "voice-edit" : "dictation") complete (\(finalPolished.count) chars, pasted=\(pasted))")
                     WipaStore.shared.lastStatusBanner = statusMsg
                     self.hud.showTransient(.completed(statusMsg))
@@ -465,7 +465,7 @@ final class DictationRunner: ObservableObject {
 
         if effectiveDuration < 0.5 {
             try? FileManager.default.removeItem(at: capture.url)
-            WipaSoundService.shared.playCancel()
+            ports.soundFeedback.playCancel()
             WipaLogger.shared.info("Dictation", "Short-audio guard cancelled file dictation (duration=\(String(format: "%.2f", effectiveDuration))s)")
             hud.showTransient(.completed(L10n.t("กดสั้นเกินไป — ยกเลิกอัตโนมัติ", "Too short — ignored")))
             return
@@ -578,7 +578,7 @@ final class DictationRunner: ObservableObject {
                 } else {
                     statusMsg = pasted ? L10n.t("พิมพ์ข้อความลงแอปแล้ว", "Pasted into app") : L10n.t("คัดลอกข้อความลงคลิปบอร์ดแล้ว", "Copied to clipboard")
                 }
-                WipaSoundService.shared.playSuccess()
+                ports.soundFeedback.playSuccess()
                 WipaLogger.shared.info("Dictation", "File \(commandMode ? "voice-edit" : "dictation") complete (\(finalPolished.count) chars, provider=\(providerUsed.shortName), pasted=\(pasted))")
                 WipaStore.shared.lastStatusBanner = statusMsg
                 self.hud.showTransient(.completed(statusMsg))
@@ -608,7 +608,7 @@ final class DictationRunner: ObservableObject {
     }
 
     private func armEscapeCancel() {
-        WipaSoundService.shared.playStart()
+        ports.soundFeedback.playStart()
         HotkeyAndPasteService.shared.startEscapeCancelMonitor { [weak self] in
             Task { @MainActor in
                 await self?.cancelRecording()

@@ -72,7 +72,7 @@ final class MeetingCaptureRunner: ObservableObject {
     }
 
     var isMeetingRecordingActive: Bool {
-        (ports.audioCapture.isRecording && AudioRecorderService.shared.activeMode == .meeting)
+        (ports.audioCapture.isRecording && ports.audioCapture.activeMode == .meeting)
             || systemCapture.isCapturingSystemAudio
     }
 
@@ -94,14 +94,14 @@ final class MeetingCaptureRunner: ObservableObject {
         if activeMeetingSource == .systemOnly {
             return systemCapture.waveformSamples
         }
-        return AudioRecorderService.shared.waveformSamples
+        return ports.audioCapture.waveformSamples
     }
 
     var activeMeetingHighlightCount: Int {
         if activeMeetingSource == .systemOnly {
             return systemCapture.highlightTimestamps.count
         }
-        return AudioRecorderService.shared.highlightTimestamps.count
+        return ports.audioCapture.highlightTimestamps.count
     }
 
     // MARK: - Start / Stop / Cancel
@@ -172,7 +172,7 @@ final class MeetingCaptureRunner: ObservableObject {
                 }
             }
 
-            FloatingMeetingBarController.shared.show(minimizeMainWindow: settingsStore.settings.autoMinimizeOnMeetingRecord)
+            ports.floatingBar.show(minimizeMainWindow: settingsStore.settings.autoMinimizeOnMeetingRecord)
             startSilenceGuardTimer()
             if settingsStore.settings.autoCaptureSlidesEnabled {
                 startAutoSlideCaptureIfAuthorized()
@@ -296,11 +296,11 @@ final class MeetingCaptureRunner: ObservableObject {
                 store: WipaStore.shared,
                 mode: mode,
                 windowID: systemCapture.selectedWindowID,
-                onBeforeInteractiveCapture: {
-                    FloatingMeetingBarController.shared.setTemporarilyHidden(true)
+                onBeforeInteractiveCapture: { [weak self] in
+                    self?.ports.floatingBar.setTemporarilyHidden(true)
                 },
-                onAfterInteractiveCapture: {
-                    FloatingMeetingBarController.shared.setTemporarilyHidden(false)
+                onAfterInteractiveCapture: { [weak self] in
+                    self?.ports.floatingBar.setTemporarilyHidden(false)
                 }
             )
             if let captured {
@@ -323,7 +323,7 @@ final class MeetingCaptureRunner: ObservableObject {
         guard !isFinishingMeetingRecording && isMeetingRecordingActive else {
             isConfirmingCancelMeeting = false
             releaseLease()
-            FloatingMeetingBarController.shared.hide(restoreMainWindow: true)
+            ports.floatingBar.hide(restoreMainWindow: true)
             return
         }
 
@@ -337,7 +337,7 @@ final class MeetingCaptureRunner: ObservableObject {
         }
         systemCapture.clearCapturedSlides()
 
-        if ports.audioCapture.isRecording && AudioRecorderService.shared.activeMode == .meeting {
+        if ports.audioCapture.isRecording && ports.audioCapture.activeMode == .meeting {
             ports.audioCapture.cancelRecording()
         }
         if systemCapture.isCapturingSystemAudio {
@@ -346,7 +346,7 @@ final class MeetingCaptureRunner: ObservableObject {
 
         releaseLease()
         isConfirmingCancelMeeting = false
-        FloatingMeetingBarController.shared.hide(restoreMainWindow: true)
+        ports.floatingBar.hide(restoreMainWindow: true)
         WipaStore.shared.selectedSection = .meetings
         WipaStore.shared.lastStatusBanner = L10n.t("ยกเลิกการอัดเสียงแล้ว (ไม่ได้บันทึก)", "Recording discarded")
         WipaLogger.shared.info("Meeting", "Cancelled and discarded meeting recording (discardedSlides=\(discardedSlides.count))")
@@ -372,7 +372,7 @@ final class MeetingCaptureRunner: ObservableObject {
         stopSilenceGuardTimer()
         systemCapture.cancelLiveOCRQueue()
         isConfirmingCancelMeeting = false
-        FloatingMeetingBarController.shared.hide(restoreMainWindow: true)
+        ports.floatingBar.hide(restoreMainWindow: true)
         WipaStore.shared.selectedSection = .meetings
 
         let liveSegments = await LiveMeetingTranscriptionService.shared.flushAndStop()
@@ -628,11 +628,11 @@ final class MeetingCaptureRunner: ObservableObject {
         let currentLevel: Float
         switch activeMeetingSource {
         case .micOnly:
-            currentLevel = AudioRecorderService.shared.rawAudioLevel
+            currentLevel = ports.audioCapture.rawAudioLevel
         case .systemOnly:
             currentLevel = systemCapture.rawAudioLevel
         case .micAndSystem:
-            currentLevel = max(AudioRecorderService.shared.rawAudioLevel, systemCapture.rawAudioLevel)
+            currentLevel = max(ports.audioCapture.rawAudioLevel, systemCapture.rawAudioLevel)
         }
 
         let suppressSilence = (activeMeetingSource == .systemOnly || activeMeetingSource == .micAndSystem)
@@ -661,7 +661,7 @@ final class MeetingCaptureRunner: ObservableObject {
                 : ""
             WipaLogger.shared.info("SilenceGuard", "Triggered by \(reason) — prompting user on Mini-Bar\(countdownNote)")
             if settingsStore.settings.enableSoundFeedback {
-                WipaSoundService.shared.playStart()
+                ports.soundFeedback.playStart()
             }
         case .autoStop:
             isAutoStoppingForSilence = true
@@ -689,7 +689,7 @@ final class MeetingCaptureRunner: ObservableObject {
                     unattendedStopNote: note
                 )
                 if self.settingsStore.settings.enableSoundFeedback {
-                    WipaSoundService.shared.playSuccess()
+                    ports.soundFeedback.playSuccess()
                 }
                 self.isAutoStoppingForSilence = false
             }
@@ -714,7 +714,7 @@ final class MeetingCaptureRunner: ObservableObject {
                     unattendedStopNote: note
                 )
                 if self.settingsStore.settings.enableSoundFeedback {
-                    WipaSoundService.shared.playSuccess()
+                    ports.soundFeedback.playSuccess()
                 }
                 self.isAutoStoppingForSilence = false
             }
