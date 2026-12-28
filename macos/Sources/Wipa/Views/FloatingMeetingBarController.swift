@@ -331,7 +331,7 @@ final class FloatingMeetingBarController: ObservableObject {
             return orientation == .vertical ? NSSize(width: verticalSideWidth, height: 124) : NSSize(width: 560, height: 78)
         }
         if showingGallery {
-            return orientation == .vertical ? NSSize(width: verticalSideWidth, height: 360) : NSSize(width: 656, height: 136)
+            return orientation == .vertical ? NSSize(width: verticalSideWidth, height: 424) : NSSize(width: 656, height: 194)
         }
         if showingPreview {
             return NSSize(width: 472, height: 108)

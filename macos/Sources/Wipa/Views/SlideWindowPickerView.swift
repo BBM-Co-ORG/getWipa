@@ -170,23 +170,25 @@ struct SlideCapturePopoverContent: View {
 
     @State private var isRefreshingWindows = false
     @State private var hoveredWindowID: UInt32? = nil
+    @State private var windowThumbnails: [UInt32: NSImage] = [:]
+    @State private var showAdvancedAutoSlide = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // 1. Auto Slide Section
-            autoSlideSection
+            // 1. Target Window & Quick Pick (primary action first)
+            targetWindowSection
 
             Divider()
                 .opacity(isDarkFloatingStyle ? 0.16 : 0.4)
 
-            // 2. Capture Mode Section
+            // 2. Capture Mode + Selective Framing + Multi-Monitor Display Section
             captureModeSection
 
             Divider()
                 .opacity(isDarkFloatingStyle ? 0.16 : 0.4)
 
-            // 3. Target Window Section (Direct list + Click-to-Pick — NO nested submenu)
-            targetWindowSection
+            // 3. Auto Slide Section (clean toggle + collapsible Advanced sensitivity/interval)
+            autoSlideSection
         }
         .padding(12)
         .frame(width: 348)
@@ -222,21 +224,40 @@ struct SlideCapturePopoverContent: View {
     // MARK: - Auto Slide Controls
 
     private var autoSlideSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                HStack(spacing: 6) {
-                    Image(systemName: settingsStore.settings.autoCaptureSlidesEnabled ? "sparkles" : "sparkles")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color(nsColor: NSColor(hex: 0xA78BFA)))
-                    Text(L10n.t("เก็บสไลด์อัตโนมัติ", "Auto-Capture Unique Slides"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(primaryText)
-                }
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: NSColor(hex: 0xA78BFA)))
+                Text(L10n.t("เก็บสไลด์อัตโนมัติ", "Auto-Capture Slides"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(primaryText)
+
                 Spacer()
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        showAdvancedAutoSlide.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("\(settingsStore.settings.autoSlideSensitivity.shortName) · \(String(format: "%.1f", settingsStore.settings.autoSlideIntervalSeconds))s")
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        Image(systemName: showAdvancedAutoSlide ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                    }
+                    .foregroundStyle(secondaryText)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(subtleFill))
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("ปรับความไวและรอบตรวจจับ", "Adjust sensitivity & interval"))
+
                 Button {
                     WipaCoordinator.shared.toggleAutoSlideCaptureDuringMeeting()
                 } label: {
-                    Text(settingsStore.settings.autoCaptureSlidesEnabled ? L10n.t("เปิดอยู่", "ON") : L10n.t("ปิดอยู่", "OFF"))
+                    Text(settingsStore.settings.autoCaptureSlidesEnabled ? L10n.t("เปิด", "ON") : L10n.t("ปิด", "OFF"))
                         .font(.system(size: 10.5, weight: .bold))
                         .foregroundStyle(settingsStore.settings.autoCaptureSlidesEnabled ? .white : secondaryText)
                         .padding(.horizontal, 10)
@@ -253,47 +274,48 @@ struct SlideCapturePopoverContent: View {
                 .buttonStyle(.plain)
             }
 
-            // Sensitivity & Interval inline pills (no submenus)
-            HStack(spacing: 8) {
-                HStack(spacing: 3) {
-                    ForEach(AutoSlideSensitivity.allCases) { sens in
-                        let selected = settingsStore.settings.autoSlideSensitivity == sens
-                        Button {
-                            settingsStore.settings.autoSlideSensitivity = sens
-                        } label: {
-                            Text(sens.shortName)
-                                .font(.system(size: 10, weight: selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? .white : secondaryText)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3.5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(selected ? Color(nsColor: NSColor(hex: 0x7C3AED)) : subtleFill)
-                                )
+            if showAdvancedAutoSlide {
+                HStack(spacing: 8) {
+                    HStack(spacing: 3) {
+                        ForEach(AutoSlideSensitivity.allCases) { sens in
+                            let selected = settingsStore.settings.autoSlideSensitivity == sens
+                            Button {
+                                settingsStore.settings.autoSlideSensitivity = sens
+                            } label: {
+                                Text(sens.shortName)
+                                    .font(.system(size: 10, weight: selected ? .semibold : .medium))
+                                    .foregroundStyle(selected ? .white : secondaryText)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3.5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(selected ? Color(nsColor: NSColor(hex: 0x7C3AED)) : subtleFill)
+                                    )
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
-                }
 
-                Spacer(minLength: 4)
+                    Spacer(minLength: 4)
 
-                HStack(spacing: 3) {
-                    ForEach([1.5, 2.0, 3.0], id: \.self) { sec in
-                        let selected = abs(settingsStore.settings.autoSlideIntervalSeconds - sec) < 0.05
-                        Button {
-                            settingsStore.settings.autoSlideIntervalSeconds = sec
-                        } label: {
-                            Text("\(String(format: "%.1f", sec))s")
-                                .font(.system(size: 10, weight: selected ? .semibold : .medium, design: .monospaced))
-                                .foregroundStyle(selected ? .white : secondaryText)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3.5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(selected ? Color(nsColor: NSColor(hex: 0x4F46E5)) : subtleFill)
-                                )
+                    HStack(spacing: 3) {
+                        ForEach([1.5, 2.0, 3.0], id: \.self) { sec in
+                            let selected = abs(settingsStore.settings.autoSlideIntervalSeconds - sec) < 0.05
+                            Button {
+                                settingsStore.settings.autoSlideIntervalSeconds = sec
+                            } label: {
+                                Text("\(String(format: "%.1f", sec))s")
+                                    .font(.system(size: 10, weight: selected ? .semibold : .medium, design: .monospaced))
+                                    .foregroundStyle(selected ? .white : secondaryText)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3.5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(selected ? Color(nsColor: NSColor(hex: 0x4F46E5)) : subtleFill)
+                                    )
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -340,6 +362,78 @@ struct SlideCapturePopoverContent: View {
                     title: L10n.t("ลากครอบ", "Crop"),
                     icon: "crop"
                 )
+            }
+
+            // Multi-monitor display picker when Full Screen mode is active with >1 display
+            if settingsStore.settings.slideCaptureMode == .fullScreen && systemCapture.availableDisplays.count > 1 {
+                HStack(spacing: 5) {
+                    ForEach(systemCapture.availableDisplays) { disp in
+                        let isSel = systemCapture.selectedDisplayID == disp.id
+                        Button {
+                            systemCapture.selectDisplay(disp.id)
+                        } label: {
+                            Text(disp.name)
+                                .font(.system(size: 10, weight: isSel ? .semibold : .medium))
+                                .lineLimit(1)
+                                .foregroundStyle(isSel ? .white : secondaryText)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(isSel ? Color(nsColor: NSColor(hex: 0x4F46E5)) : subtleFill)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            // Selective Framing row: Whole / No Browser Bar / Lock Slide Area
+            if settingsStore.settings.slideCaptureMode != .cropRegion {
+                HStack(spacing: 5) {
+                    Text(L10n.t("กรอบภาพ:", "Framing:"))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(secondaryText)
+
+                    ForEach(SlideWindowFraming.allCases) { framing in
+                        let isSelected = systemCapture.slideWindowFraming == framing
+                        Button {
+                            if framing == .lockedRegion {
+                                startLockSlideAreaPicker()
+                            } else {
+                                systemCapture.setSlideWindowFraming(framing)
+                            }
+                        } label: {
+                            HStack(spacing: 3.5) {
+                                Image(systemName: framing.icon)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text(framing.shortName)
+                                    .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(isSelected ? .white : primaryText.opacity(0.8))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(isSelected ? Color(nsColor: NSColor(hex: 0x0EA5E9, alpha: 0.85)) : subtleFill)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func startLockSlideAreaPicker() {
+        let mode = settingsStore.settings.slideCaptureMode
+        onDismiss()
+        Task {
+            guard let targetRect = await systemCapture.activeTargetQuartzFrame(mode: mode) else { return }
+            WindowRegionSelectorController.shared.beginSelectingRegion(anchorQuartzRect: targetRect) { normalized in
+                guard let normalized else { return }
+                systemCapture.setSlideWindowFraming(.lockedRegion, lockedRect: normalized)
             }
         }
     }
@@ -503,8 +597,36 @@ struct SlideCapturePopoverContent: View {
             onDismiss()
         } label: {
             HStack(spacing: 8) {
-                appIconView(pid: win.processID)
-                    .frame(width: 22, height: 22)
+                ZStack(alignment: .bottomTrailing) {
+                    if let thumb = windowThumbnails[win.id] {
+                        Image(nsImage: thumb)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 54, height: 32)
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7)
+                            )
+                    } else {
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(subtleFill)
+                            .frame(width: 54, height: 32)
+                            .overlay(
+                                appIconView(pid: win.processID)
+                                    .frame(width: 18, height: 18)
+                            )
+                    }
+
+                    if windowThumbnails[win.id] != nil {
+                        appIconView(pid: win.processID)
+                            .frame(width: 14, height: 14)
+                            .padding(1.5)
+                            .background(Circle().fill(Color.black.opacity(0.65)))
+                            .offset(x: 2, y: 2)
+                    }
+                }
+                .frame(width: 54, height: 32)
 
                 VStack(alignment: .leading, spacing: 1.5) {
                     HStack(spacing: 5) {
@@ -536,7 +658,7 @@ struct SlideCapturePopoverContent: View {
                 }
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.vertical, 5)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(
@@ -578,6 +700,9 @@ struct SlideCapturePopoverContent: View {
     private func refreshWindowsNow() async {
         isRefreshingWindows = true
         await systemCapture.refreshAvailableWindows()
+        let ids = systemCapture.availableWindows.map(\.id)
+        let thumbs = await systemCapture.captureWindowThumbnails(for: ids, maxCount: 10)
+        windowThumbnails = thumbs
         isRefreshingWindows = false
     }
 }
@@ -699,8 +824,11 @@ final class WindowClickPickerController {
             let appName = ownerName.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !appName.isEmpty, !ignoredApps.contains(appName) else { continue }
 
+            let layer = (dict[kCGWindowLayer as String] as? Int) ?? 0
+            guard layer == 0 else { continue }
+
             let alpha = (dict[kCGWindowAlpha as String] as? Double) ?? 1.0
-            guard alpha > 0.05 else { continue }
+            guard alpha >= 0.5 else { continue }
 
             guard let boundsDict = dict[kCGWindowBounds as String] as? NSDictionary,
                   let cgBounds = CGRect(dictionaryRepresentation: boundsDict),
@@ -967,5 +1095,248 @@ private final class KeyableOverlayPanel: NSPanel {
 
     override func cancelOperation(_ sender: Any?) {
         onEscape?()
+    }
+}
+
+// MARK: - Interactive "Lock Slide Area" Drag-on-Target Region Selector
+
+@MainActor
+final class WindowRegionSelectorController {
+    static let shared = WindowRegionSelectorController()
+
+    private var overlayWindows: [NSPanel] = []
+    private var keyDownMonitor: Any?
+    private var completion: ((NormalizedCropRect?) -> Void)?
+    private var anchorQuartzRect: CGRect = .zero
+    private var primaryScreenHeight: CGFloat = 900
+
+    private init() {}
+
+    func beginSelectingRegion(anchorQuartzRect: CGRect, completion: @escaping (NormalizedCropRect?) -> Void) {
+        cancel(notify: false)
+        self.anchorQuartzRect = anchorQuartzRect
+        self.completion = completion
+        self.primaryScreenHeight = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
+            ?? NSScreen.screens.first?.frame.height
+            ?? 900
+
+        let anchorCocoaRect = CGRect(
+            x: anchorQuartzRect.origin.x,
+            y: primaryScreenHeight - (anchorQuartzRect.origin.y + anchorQuartzRect.height),
+            width: anchorQuartzRect.width,
+            height: anchorQuartzRect.height
+        )
+
+        for screen in NSScreen.screens {
+            let view = RegionSelectorOverlayView(
+                frame: NSRect(origin: .zero, size: screen.frame.size),
+                screenFrame: screen.frame,
+                anchorCocoaRect: anchorCocoaRect,
+                onComplete: { [weak self] selectedCocoaRect in
+                    self?.finishSelection(cocoaRect: selectedCocoaRect)
+                },
+                onCancel: { [weak self] in
+                    self?.cancel(notify: true)
+                }
+            )
+            let panel = KeyableOverlayPanel(
+                contentRect: screen.frame,
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            panel.onEscape = { [weak self] in self?.cancel(notify: true) }
+            panel.contentView = view
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = false
+            panel.level = .screenSaver
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+            panel.ignoresMouseEvents = false
+            panel.orderFrontRegardless()
+            overlayWindows.append(panel)
+        }
+
+        if let first = overlayWindows.first {
+            first.makeKey()
+        }
+        NSCursor.crosshair.push()
+
+        keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53 {
+                self?.cancel(notify: true)
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func finishSelection(cocoaRect: CGRect) {
+        let handler = completion
+        let anchor = anchorQuartzRect
+        let pHeight = primaryScreenHeight
+        cleanup()
+
+        let quartzSelection = CGRect(
+            x: cocoaRect.origin.x,
+            y: pHeight - (cocoaRect.origin.y + cocoaRect.height),
+            width: cocoaRect.width,
+            height: cocoaRect.height
+        )
+        let normalized = NormalizedCropRect.fromScreenRect(quartzSelection, inside: anchor)
+        handler?(normalized)
+    }
+
+    private func cancel(notify: Bool) {
+        let handler = completion
+        cleanup()
+        if notify {
+            handler?(nil)
+        }
+    }
+
+    private func cleanup() {
+        completion = nil
+        if let m = keyDownMonitor {
+            NSEvent.removeMonitor(m)
+            keyDownMonitor = nil
+        }
+        if !overlayWindows.isEmpty {
+            NSCursor.pop()
+        }
+        for p in overlayWindows {
+            p.orderOut(nil)
+        }
+        overlayWindows.removeAll()
+    }
+}
+
+private final class RegionSelectorOverlayView: NSView {
+    let screenFrame: CGRect
+    let anchorCocoaRect: CGRect
+    let onComplete: (CGRect) -> Void
+    let onCancel: () -> Void
+
+    private var dragStart: CGPoint?
+    private var dragCurrent: CGPoint?
+
+    init(
+        frame: NSRect,
+        screenFrame: CGRect,
+        anchorCocoaRect: CGRect,
+        onComplete: @escaping (CGRect) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.screenFrame = screenFrame
+        self.anchorCocoaRect = anchorCocoaRect
+        self.onComplete = onComplete
+        self.onCancel = onCancel
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        dragStart = pt
+        dragCurrent = pt
+        needsDisplay = true
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        dragCurrent = convert(event.locationInWindow, from: nil)
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let start = dragStart else {
+            onCancel()
+            return
+        }
+        let end = convert(event.locationInWindow, from: nil)
+        let localRect = CGRect(
+            x: min(start.x, end.x),
+            y: min(start.y, end.y),
+            width: abs(end.x - start.x),
+            height: abs(end.y - start.y)
+        )
+        dragStart = nil
+        dragCurrent = nil
+        guard localRect.width >= 20, localRect.height >= 20 else {
+            onCancel()
+            return
+        }
+        let globalCocoaRect = CGRect(
+            x: screenFrame.origin.x + localRect.origin.x,
+            y: screenFrame.origin.y + localRect.origin.y,
+            width: localRect.width,
+            height: localRect.height
+        )
+        onComplete(globalCocoaRect)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        onCancel()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+
+        NSColor.black.withAlphaComponent(0.24).setFill()
+        bounds.fill()
+
+        // Outline the target window/display boundary so the user sees the allowed anchor area
+        let localAnchor = CGRect(
+            x: anchorCocoaRect.origin.x - screenFrame.origin.x,
+            y: anchorCocoaRect.origin.y - screenFrame.origin.y,
+            width: anchorCocoaRect.width,
+            height: anchorCocoaRect.height
+        )
+        if localAnchor.intersects(bounds) {
+            let anchorPath = NSBezierPath(roundedRect: localAnchor.intersection(bounds).insetBy(dx: 1.5, dy: 1.5), xRadius: 8, yRadius: 8)
+            anchorPath.setLineDash([6, 4], count: 2, phase: 0)
+            NSColor(hex: 0xA78BFA, alpha: 0.75).setStroke()
+            anchorPath.lineWidth = 2.0
+            anchorPath.stroke()
+        }
+
+        if let start = dragStart, let cur = dragCurrent {
+            let selRect = CGRect(
+                x: min(start.x, cur.x),
+                y: min(start.y, cur.y),
+                width: abs(cur.x - start.x),
+                height: abs(cur.y - start.y)
+            )
+            let selPath = NSBezierPath(roundedRect: selRect, xRadius: 6, yRadius: 6)
+            NSColor(hex: 0x0EA5E9, alpha: 0.18).setFill()
+            selPath.fill()
+            NSColor(hex: 0x38BDF8, alpha: 0.98).setStroke()
+            selPath.lineWidth = 2.5
+            selPath.stroke()
+        }
+
+        // Top instruction pill
+        let text = L10n.t("ลากครอบเฉพาะพื้นที่สไลด์ (ไม่เอาแถบเมนู/ผู้เข้าร่วม) • กด Esc ยกเลิก", "Drag around the slide area (excludes toolbars & audience panel) • Esc to cancel")
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+            .foregroundColor: NSColor.white
+        ]
+        let size = (text as NSString).size(withAttributes: attrs)
+        let pillRect = CGRect(
+            x: bounds.midX - (size.width + 32) / 2,
+            y: bounds.maxY - 72,
+            width: size.width + 32,
+            height: 36
+        )
+        let pillPath = NSBezierPath(roundedRect: pillRect, xRadius: 18, yRadius: 18)
+        NSColor(hex: 0x0F172A, alpha: 0.94).setFill()
+        pillPath.fill()
+        NSColor(hex: 0x38BDF8, alpha: 0.75).setStroke()
+        pillPath.lineWidth = 1.2
+        pillPath.stroke()
+        (text as NSString).draw(in: CGRect(x: pillRect.minX + 16, y: pillRect.minY + 9, width: size.width, height: 18), withAttributes: attrs)
     }
 }

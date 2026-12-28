@@ -3,7 +3,229 @@ import AppKit
 import ScreenCaptureKit
 import CoreGraphics
 
+enum TargetWindowVisibility: Equatable {
+    case visible
+    case occluded
+    case offScreen
+}
+
+enum LowResSampleOutcome {
+    case frame(CGImage)
+    case windowTemporarilyUnavailable
+    case windowClosedOrMissing
+}
+
 extension SystemMeetingCaptureService {
+    // MARK: - Window Visibility / Occlusion Detection
+
+    /// Pure geometry helper that classifies whether `targetWindowID` is visible, occluded by
+    /// opaque normal-layer windows in front of it, or off-screen (minimized / on another Space).
+    /// `windowEntries` must be ordered front-to-back as returned by `CGWindowListCopyWindowInfo`.
+    nonisolated static func evaluateWindowVisibility(
+        targetWindowID: CGWindowID,
+        windowEntries: [(windowID: CGWindowID, layer: Int, alpha: Double, ownerPID: pid_t, bounds: CGRect)],
+        ownPID: pid_t
+    ) -> TargetWindowVisibility {
+        guard let targetIndex = windowEntries.firstIndex(where: { $0.windowID == targetWindowID }) else {
+            return .offScreen
+        }
+        let targetRect = windowEntries[targetIndex].bounds
+        guard targetRect.width >= 1, targetRect.height >= 1 else {
+            return .offScreen
+        }
+
+        let frontRects: [CGRect] = windowEntries[..<targetIndex].compactMap { entry in
+            guard entry.ownerPID != ownPID else { return nil }
+            guard entry.layer == 0, entry.alpha >= 0.9 else { return nil }
+            guard entry.bounds.width >= 1, entry.bounds.height >= 1 else { return nil }
+            return entry.bounds
+        }
+
+        if frontRects.isEmpty {
+            return .visible
+        }
+
+        // Sample a 5x5 grid inside the inner content rect (inset 8% X, 12% Y) to detect
+        // occlusion by one maximized window or multiple tiled windows.
+        let innerRect = targetRect.insetBy(dx: targetRect.width * 0.08, dy: targetRect.height * 0.12)
+        guard innerRect.width >= 1, innerRect.height >= 1 else {
+            return .visible
+        }
+
+        let gridSteps = 5
+        var coveredPoints = 0
+        for row in 0..<gridSteps {
+            let fy = (Double(row) + 0.5) / Double(gridSteps)
+            let py = innerRect.minY + innerRect.height * fy
+            for col in 0..<gridSteps {
+                let fx = (Double(col) + 0.5) / Double(gridSteps)
+                let px = innerRect.minX + innerRect.width * fx
+                let pt = CGPoint(x: px, y: py)
+                if frontRects.contains(where: { $0.contains(pt) }) {
+                    coveredPoints += 1
+                }
+            }
+        }
+
+        // >= 88% of inner content area covered by opaque windows in front -> occluded
+        return coveredPoints >= 22 ? .occluded : .visible
+    }
+
+    func windowVisibilityState(for windowID: UInt32?) -> TargetWindowVisibility {
+        guard let windowID else { return .offScreen }
+        guard let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] else {
+            return .visible
+        }
+        let entries: [(windowID: CGWindowID, layer: Int, alpha: Double, ownerPID: pid_t, bounds: CGRect)] = rawList.compactMap { dict in
+            guard let num = dict[kCGWindowNumber] as? NSNumber else { return nil }
+            let layer = (dict[kCGWindowLayer] as? NSNumber)?.intValue ?? 0
+            let alpha = (dict[kCGWindowAlpha] as? NSNumber)?.doubleValue ?? 1.0
+            let pid = (dict[kCGWindowOwnerPID] as? NSNumber)?.int32Value ?? 0
+            var bounds = CGRect.zero
+            if let boundsDict = dict[kCGWindowBounds] as? NSDictionary {
+                bounds = CGRect(dictionaryRepresentation: boundsDict) ?? .zero
+            }
+            return (CGWindowID(num.uint32Value), layer, alpha, pid_t(pid), bounds)
+        }
+        return Self.evaluateWindowVisibility(
+            targetWindowID: CGWindowID(windowID),
+            windowEntries: entries,
+            ownPID: ProcessInfo.processInfo.processIdentifier
+        )
+    }
+
+    func selectedWindowVisibilityState() -> TargetWindowVisibility {
+        windowVisibilityState(for: selectedWindowID)
+    }
+
+    nonisolated static func isBrowserApp(appName: String, bundleID: String) -> Bool {
+        let browserBundlePrefixes = [
+            "com.google.Chrome", "com.apple.Safari", "company.thebrowser.Browser",
+            "com.microsoft.edgemac", "org.mozilla.firefox", "com.brave.Browser",
+            "com.operasoftware.Opera", "com.vivaldi.Vivaldi", "org.chromium.Chromium",
+            "com.kagi.kagimacOS", "company.thebrowser.dia"
+        ]
+        let browserAppNames: Set<String> = [
+            "Google Chrome", "Safari", "Arc", "Microsoft Edge", "Firefox",
+            "Brave Browser", "Opera", "Vivaldi", "Chromium", "Orion", "Dia"
+        ]
+        return browserAppNames.contains(appName)
+            || browserBundlePrefixes.contains(where: { bundleID.hasPrefix($0) })
+    }
+
+    /// Resolves the normalized crop rect for the active selective framing mode.
+    nonisolated static func effectiveCropRect(
+        framing: SlideWindowFraming,
+        lockedCropRect: NormalizedCropRect?,
+        isBrowser: Bool
+    ) -> NormalizedCropRect? {
+        switch framing {
+        case .fullWindow:
+            return nil
+        case .hideBrowserChrome:
+            // Trim top 12% browser tab/address/bookmarks chrome while keeping the full app viewport
+            return isBrowser ? NormalizedCropRect(x: 0.0, y: 0.12, width: 1.0, height: 0.88) : nil
+        case .lockedRegion:
+            return lockedCropRect?.clamped()
+        }
+    }
+
+    nonisolated static func applyCropIfNeeded(_ cgImage: CGImage, cropRect: NormalizedCropRect?) -> CGImage {
+        guard let cropRect else { return cgImage }
+        let pxRect = cropRect.pixelRect(in: cgImage.width, imageHeight: cgImage.height)
+        guard let cropped = cgImage.cropping(to: pxRect) else { return cgImage }
+        return cropped
+    }
+
+    /// Resolves the display backing scale factor for a Quartz top-left frame, preventing
+    /// Retina/non-Retina resolution drift when keyboard focus moves between monitors.
+    private func backingScaleFactor(for quartzFrame: CGRect) -> Double {
+        let screens = NSScreen.screens
+        guard let primaryHeight = screens.first(where: { $0.frame.origin == .zero })?.frame.height ?? screens.first?.frame.height else {
+            return Double(NSScreen.main?.backingScaleFactor ?? 2.0)
+        }
+        let cocoaCenter = CGPoint(
+            x: quartzFrame.midX,
+            y: primaryHeight - quartzFrame.midY
+        )
+        if let matched = screens.first(where: { $0.frame.contains(cocoaCenter) }) {
+            return Double(matched.backingScaleFactor)
+        }
+        return Double(NSScreen.main?.backingScaleFactor ?? 2.0)
+    }
+
+    /// Conservative, title-aware re-bind selector used ONLY when the user's selected window ID
+    /// no longer exists at all (e.g., closed/recreated). Prevents silently hijacking an unrelated
+    /// browser window (like Gmail/Docs) when the user switches Spaces or closes a meeting tab.
+    nonisolated static func selectSafeRebindCandidate(
+        previousAppName: String,
+        previousBundleID: String,
+        previousTitle: String,
+        candidates: [CapturableWindowOption]
+    ) -> CapturableWindowOption? {
+        guard !previousBundleID.isEmpty || !previousAppName.isEmpty else { return nil }
+        let sameApp = candidates.filter { opt in
+            let bundleMatch = !previousBundleID.isEmpty && opt.bundleIdentifier == previousBundleID
+            let nameMatch = !previousAppName.isEmpty && opt.appName == previousAppName
+            return bundleMatch || nameMatch
+        }
+        guard !sameApp.isEmpty else { return nil }
+
+        let isBrowser = isBrowserApp(appName: previousAppName, bundleID: previousBundleID)
+
+        let normalizedPrevTitle = previousTitle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        // 1. Exact title match (strongest signal across all apps, including multi-window browsers)
+        if !normalizedPrevTitle.isEmpty,
+           let exactTitle = sameApp.first(where: {
+               $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedPrevTitle
+           }) {
+            return exactTitle
+        }
+
+        // 2. Shared meaningful title token (e.g. "zoom", "meet", "teams", slide deck name)
+        if !normalizedPrevTitle.isEmpty {
+            let stopWords: Set<String> = [
+                "google", "chrome", "safari", "arc", "edge", "firefox", "brave", "window", "new", "tab", "the", "and", "for", "with"
+            ]
+            let prevTokens = Set(
+                normalizedPrevTitle
+                    .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                    .filter { $0.count >= 3 && !stopWords.contains($0) }
+            )
+            if !prevTokens.isEmpty {
+                let scored: [(opt: CapturableWindowOption, overlap: Int)] = sameApp.compactMap { opt in
+                    let candTokens = Set(
+                        opt.title.lowercased()
+                            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                            .filter { $0.count >= 3 && !stopWords.contains($0) }
+                    )
+                    let overlap = prevTokens.intersection(candTokens).count
+                    return overlap > 0 ? (opt, overlap) : nil
+                }
+                if let best = scored.max(by: { lhs, rhs in
+                    if lhs.overlap != rhs.overlap { return lhs.overlap < rhs.overlap }
+                    return (lhs.opt.width * lhs.opt.height) < (rhs.opt.width * rhs.opt.height)
+                }) {
+                    return best.opt
+                }
+            }
+        }
+
+        // 3. For browsers, NEVER guess an unrelated browser window when title does not match.
+        if isBrowser {
+            return nil
+        }
+
+        // 4. For dedicated single-purpose/meeting/presentation apps (Zoom, Teams, Keynote, PowerPoint),
+        //    if there is only one window of that app left (e.g., lobby -> meeting room transition), re-bind safely.
+        if sameApp.count == 1 {
+            return sameApp[0]
+        }
+
+        return nil
+    }
+
     // MARK: - Slide / Screen Snapshot Capture
 
     func refreshAvailableWindows() async {
@@ -13,21 +235,24 @@ extension SystemMeetingCaptureService {
             return
         }
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+            // Query with onScreenWindowsOnly: false so we can tell the difference between
+            // a selected window that is temporarily on another Space vs. genuinely closed.
+            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
             let ownPID = ProcessInfo.processInfo.processIdentifier
             let ignoredApps: Set<String> = [
                 "Window Server", "WindowManager", "Dock", "Control Center", "Notification Center",
                 "SystemUIServer", "Wallpaper", "Spotlight", "UniversalControl"
             ]
 
-            let rawOptions: [CapturableWindowOption] = content.windows.compactMap { win in
+            let allNormalWindows: [(win: SCWindow, option: CapturableWindowOption)] = content.windows.compactMap { win in
                 guard let app = win.owningApplication else { return nil }
                 guard app.processID != ownPID else { return nil }
+                guard win.windowLayer == 0 else { return nil }
                 let appName = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !appName.isEmpty, !ignoredApps.contains(appName) else { return nil }
-                guard win.isOnScreen, win.frame.width >= 200, win.frame.height >= 120 else { return nil }
+                guard win.frame.width >= 200, win.frame.height >= 120 else { return nil }
                 let title = (win.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                return CapturableWindowOption(
+                let option = CapturableWindowOption(
                     id: win.windowID,
                     appName: appName,
                     title: title,
@@ -36,7 +261,12 @@ extension SystemMeetingCaptureService {
                     width: Int(win.frame.width.rounded()),
                     height: Int(win.frame.height.rounded())
                 )
+                return (win, option)
             }
+
+            let rawOptions: [CapturableWindowOption] = allNormalWindows
+                .filter { $0.win.isOnScreen }
+                .map(\.option)
 
             let selectedID = selectedWindowID
             let prioritizedApps: Set<String> = [
@@ -71,25 +301,58 @@ extension SystemMeetingCaptureService {
 
             availableWindows = options
 
+            // Enumerate connected displays for multi-monitor Full Screen selection
+            let screens = NSScreen.screens
+            let displayOptions: [CapturableDisplayOption] = content.displays.enumerated().map { idx, disp in
+                let matchedScreen = screens.first { screen in
+                    guard let screenNum = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                        return false
+                    }
+                    return screenNum.uint32Value == disp.displayID
+                }
+                let isMain = disp.displayID == CGMainDisplayID()
+                let name = matchedScreen?.localizedName
+                    ?? (isMain ? L10n.t("หน้าจอหลัก", "Main Display") : L10n.t("หน้าจอ \(idx + 1)", "Display \(idx + 1)"))
+                return CapturableDisplayOption(
+                    id: disp.displayID,
+                    name: name,
+                    width: disp.width,
+                    height: disp.height,
+                    isMain: isMain
+                )
+            }
+            availableDisplays = displayOptions
+            if let selDisp = selectedDisplayID, !displayOptions.contains(where: { $0.id == selDisp }) {
+                selectedDisplayID = displayOptions.first(where: { $0.isMain })?.id ?? displayOptions.first?.id
+            } else if selectedDisplayID == nil {
+                selectedDisplayID = displayOptions.first(where: { $0.isMain })?.id ?? displayOptions.first?.id
+            }
+
             if let selectedID {
-                if let match = options.first(where: { $0.id == selectedID }) {
+                if let match = allNormalWindows.first(where: { $0.option.id == selectedID })?.option {
+                    // Preserve exact window even if it is currently on another Space or minimized
                     selectedWindowLabel = match.displayLabel
                     selectedWindowAppName = match.appName
                     selectedWindowBundleID = match.bundleIdentifier
-                } else if let sameApp = options.first(where: { opt in
-                    (!selectedWindowBundleID.isEmpty && opt.bundleIdentifier == selectedWindowBundleID)
-                        || (!selectedWindowAppName.isEmpty && opt.appName == selectedWindowAppName)
-                }) {
-                    selectedWindowID = sameApp.id
-                    selectedWindowLabel = sameApp.displayLabel
-                    selectedWindowAppName = sameApp.appName
-                    selectedWindowBundleID = sameApp.bundleIdentifier
-                    WipaLogger.shared.info("Slide", "Re-bound selected window to \(sameApp.displayLabel) (id=\(sameApp.id))")
+                    selectedWindowTitle = match.title
+                } else if let rebound = Self.selectSafeRebindCandidate(
+                    previousAppName: selectedWindowAppName,
+                    previousBundleID: selectedWindowBundleID,
+                    previousTitle: selectedWindowTitle,
+                    candidates: options
+                ) {
+                    selectedWindowID = rebound.id
+                    selectedWindowLabel = rebound.displayLabel
+                    selectedWindowAppName = rebound.appName
+                    selectedWindowBundleID = rebound.bundleIdentifier
+                    selectedWindowTitle = rebound.title
+                    WipaLogger.shared.info("Slide", "Safely re-bound closed window to \(rebound.displayLabel) (id=\(rebound.id))")
                 } else {
                     selectedWindowID = nil
                     selectedWindowLabel = ""
                     selectedWindowAppName = ""
                     selectedWindowBundleID = ""
+                    selectedWindowTitle = ""
                 }
             }
         } catch {
@@ -98,10 +361,57 @@ extension SystemMeetingCaptureService {
     }
 
     func selectWindow(_ option: CapturableWindowOption?) {
+        let changedWindow = selectedWindowID != option?.id
         selectedWindowID = option?.id
         selectedWindowLabel = option?.displayLabel ?? ""
         selectedWindowAppName = option?.appName ?? ""
         selectedWindowBundleID = option?.bundleIdentifier ?? ""
+        selectedWindowTitle = option?.title ?? ""
+        if changedWindow {
+            // Clear custom crop when switching to a different window so old bounds don't mis-crop
+            if slideWindowFraming == .lockedRegion {
+                slideWindowFraming = .fullWindow
+            }
+            lockedCropRect = nil
+            AutoSlideCaptureService.shared.notifyCaptureTargetChanged()
+        }
+    }
+
+    func selectDisplay(_ displayID: UInt32) {
+        if selectedDisplayID != displayID {
+            selectedDisplayID = displayID
+            if slideWindowFraming == .lockedRegion {
+                slideWindowFraming = .fullWindow
+            }
+            lockedCropRect = nil
+            AutoSlideCaptureService.shared.notifyCaptureTargetChanged()
+        }
+    }
+
+    func setSlideWindowFraming(_ framing: SlideWindowFraming, lockedRect: NormalizedCropRect? = nil) {
+        slideWindowFraming = framing
+        if let lockedRect {
+            lockedCropRect = lockedRect.clamped()
+        } else if framing != .lockedRegion {
+            lockedCropRect = nil
+        }
+        AutoSlideCaptureService.shared.notifyCaptureTargetChanged()
+    }
+
+    /// Returns the Quartz screen-space frame of the currently active capture target (selected window
+    /// or selected display) so the interactive "Lock Slide Area" selector can anchor normalized bounds.
+    func activeTargetQuartzFrame(mode: SlideCaptureMode) async -> CGRect? {
+        guard isScreenCaptureAuthorized else { return nil }
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) else {
+            return nil
+        }
+        if mode == .selectedWindow, let targetID = selectedWindowID,
+           let win = content.windows.first(where: { $0.windowID == targetID }) {
+            return win.frame
+        }
+        let targetDisplay = content.displays.first(where: { $0.displayID == selectedDisplayID })
+            ?? content.displays.first
+        return targetDisplay?.frame
     }
 
     func selectWindow(id: UInt32, appName: String, title: String, processID: pid_t = 0, bundleIdentifier: String = "", width: Int = 0, height: Int = 0) {
@@ -273,65 +583,148 @@ extension SystemMeetingCaptureService {
             )
         }
 
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        // Include off-screen windows in selectedWindow mode so switching Spaces does not silently
+        // hijack or lose the user's selected meeting window.
+        let content = try await SCShareableContent.excludingDesktopWindows(
+            false,
+            onScreenWindowsOnly: mode != .selectedWindow
+        )
         let ownPID = ProcessInfo.processInfo.processIdentifier
-        let scale = Double(NSScreen.main?.backingScaleFactor ?? 2.0)
 
         let filter: SCContentFilter
         let config = SCStreamConfiguration()
         config.showsCursor = false
         let captionSuffix: String
+        var capturedTargetWindowID: UInt32? = nil
 
         if mode == .selectedWindow {
             let targetID = windowID ?? selectedWindowID
+            guard let targetID else {
+                throw NSError(
+                    domain: "Wipa.ScreenCapture",
+                    code: 6,
+                    userInfo: [NSLocalizedDescriptionKey: L10n.t(
+                        "ยังไม่ได้เลือกหน้าต่างเป้าหมาย กรุณาเลือกหน้าต่างประชุมก่อนหรือสลับเป็นโหมดทั้งหน้าจอ",
+                        "No target window selected. Pick a meeting window first or switch to Full Screen mode."
+                    )]
+                )
+            }
+
             let matchedWindow: SCWindow? = {
-                if let targetID, let exact = content.windows.first(where: { $0.windowID == targetID }) {
+                if let exact = content.windows.first(where: { $0.windowID == targetID }) {
                     return exact
                 }
-                // Fallback to first sensible non-Wipa on-screen window
-                return content.windows.first(where: { win in
-                    guard let app = win.owningApplication, app.processID != ownPID else { return false }
-                    let name = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return !name.isEmpty
-                        && win.isOnScreen
-                        && win.frame.width >= 200
-                        && win.frame.height >= 120
-                        && !["Window Server", "WindowManager", "Dock", "Control Center", "Notification Center", "SystemUIServer", "Wallpaper", "Spotlight", "UniversalControl"].contains(name)
-                })
+                // Only attempt a safe, title-aware re-bind if the window was genuinely closed/recreated.
+                let onScreenCandidates: [CapturableWindowOption] = content.windows.compactMap { win in
+                    guard let app = win.owningApplication, app.processID != ownPID else { return nil }
+                    guard win.isOnScreen, win.windowLayer == 0, win.frame.width >= 300, win.frame.height >= 200 else { return nil }
+                    let appName = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !appName.isEmpty else { return nil }
+                    let title = (win.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    return CapturableWindowOption(
+                        id: win.windowID,
+                        appName: appName,
+                        title: title,
+                        processID: app.processID,
+                        bundleIdentifier: app.bundleIdentifier,
+                        width: Int(win.frame.width.rounded()),
+                        height: Int(win.frame.height.rounded())
+                    )
+                }
+                if let rebound = Self.selectSafeRebindCandidate(
+                    previousAppName: selectedWindowAppName,
+                    previousBundleID: selectedWindowBundleID,
+                    previousTitle: selectedWindowTitle,
+                    candidates: onScreenCandidates
+                ), let win = content.windows.first(where: { $0.windowID == rebound.id }) {
+                    selectedWindowID = rebound.id
+                    selectedWindowLabel = rebound.displayLabel
+                    selectedWindowAppName = rebound.appName
+                    selectedWindowBundleID = rebound.bundleIdentifier
+                    selectedWindowTitle = rebound.title
+                    WipaLogger.shared.info("Slide", "Safely re-bound closed window during manual capture to \(rebound.displayLabel) (id=\(rebound.id))")
+                    return win
+                }
+                return nil
             }()
 
             guard let targetWindow = matchedWindow else {
                 throw NSError(
                     domain: "Wipa.ScreenCapture",
                     code: 6,
-                    userInfo: [NSLocalizedDescriptionKey: "ไม่พบหน้าต่างเป้าหมายที่เปิดอยู่ กรุณาเลือกหน้าต่างใหม่หรือสลับเป็นโหมดทั้งหน้าจอ"]
+                    userInfo: [NSLocalizedDescriptionKey: L10n.t(
+                        "ไม่พบหน้าต่างที่เลือกไว้ (อาจถูกปิดแล้ว) กรุณาเลือกหน้าต่างใหม่หรือสลับเป็นโหมดทั้งหน้าจอ",
+                        "Selected window is no longer available (it may have been closed). Pick another window or switch to Full Screen mode."
+                    )]
                 )
             }
 
+            capturedTargetWindowID = targetWindow.windowID
+            let targetScale = backingScaleFactor(for: targetWindow.frame)
             filter = SCContentFilter(desktopIndependentWindow: targetWindow)
-            let rawW = max(320.0, Double(targetWindow.frame.width) * scale)
-            let rawH = max(200.0, Double(targetWindow.frame.height) * scale)
+            let rawW = max(320.0, Double(targetWindow.frame.width) * targetScale)
+            let rawH = max(200.0, Double(targetWindow.frame.height) * targetScale)
             let downscale = min(1.0, 2560.0 / max(rawW, rawH))
             config.width = Int(rawW * downscale)
             config.height = Int(rawH * downscale)
-            let appName = targetWindow.owningApplication?.applicationName ?? "หน้าต่าง"
+            let appName = targetWindow.owningApplication?.applicationName ?? L10n.t("หน้าต่าง", "Window")
             captionSuffix = appName
         } else {
-            guard let display = content.displays.first else {
-                throw NSError(domain: "Wipa.ScreenCapture", code: 4, userInfo: [NSLocalizedDescriptionKey: "ไม่พบหน้าจอสำหรับบันทึกภาพสไลด์"])
+            guard let display = content.displays.first(where: { $0.displayID == selectedDisplayID }) ?? content.displays.first else {
+                throw NSError(domain: "Wipa.ScreenCapture", code: 4, userInfo: [NSLocalizedDescriptionKey: L10n.t("ไม่พบหน้าจอสำหรับบันทึกภาพสไลด์", "No display found for slide capture")])
             }
+            let targetScale = backingScaleFactor(for: display.frame)
             // Exclude Wipa's own windows & floating bar so the screenshot captures slides cleanly
             let wipaApps = content.applications.filter { $0.processID == ownPID }
             filter = SCContentFilter(display: display, excludingApplications: wipaApps, exceptingWindows: [])
-            let rawW = Double(display.width) * scale
-            let rawH = Double(display.height) * scale
+            let rawW = Double(display.width) * targetScale
+            let rawH = Double(display.height) * targetScale
             let downscale = min(1.0, 2560.0 / max(rawW, rawH))
             config.width = Int(rawW * downscale)
             config.height = Int(rawH * downscale)
-            captionSuffix = "ทั้งหน้าจอ"
+            captionSuffix = availableDisplays.first(where: { $0.id == display.displayID })?.name ?? L10n.t("ทั้งหน้าจอ", "Full Screen")
         }
 
-        let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let rawCGImage: CGImage
+        do {
+            rawCGImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        } catch {
+            if mode == .selectedWindow, windowVisibilityState(for: capturedTargetWindowID) != .visible {
+                throw NSError(
+                    domain: "Wipa.ScreenCapture",
+                    code: 7,
+                    userInfo: [NSLocalizedDescriptionKey: L10n.t(
+                        "หน้าต่างที่เลือกถูกย่อหรืออยู่หน้าจออื่น กรุณาสลับกลับมาที่หน้าต่างประชุมแล้วลองเก็บภาพอีกครั้ง",
+                        "The selected window is minimized or on another Space. Bring it into view and try capturing again."
+                    )]
+                )
+            }
+            throw error
+        }
+
+        let isBrowser = mode == .selectedWindow
+            && Self.isBrowserApp(appName: selectedWindowAppName, bundleID: selectedWindowBundleID)
+        let activeCrop = Self.effectiveCropRect(
+            framing: slideWindowFraming,
+            lockedCropRect: lockedCropRect,
+            isBrowser: isBrowser
+        )
+        let cgImage = Self.applyCropIfNeeded(rawCGImage, cropRect: activeCrop)
+
+        // Guard against occluded browser/Zoom windows rendering a blank/black canvas on macOS
+        if mode == .selectedWindow,
+           windowVisibilityState(for: capturedTargetWindowID) != .visible,
+           SlideFrameFingerprint.from(cgImage: cgImage)?.isBlankOrBlackCanvas() == true {
+            WipaLogger.shared.warning("Slide", "Rejected blank manual capture of occluded/off-screen window (id=\(capturedTargetWindowID ?? 0))")
+            throw NSError(
+                domain: "Wipa.ScreenCapture",
+                code: 8,
+                userInfo: [NSLocalizedDescriptionKey: L10n.t(
+                    "หน้าต่างที่เลือกถูกบังหรืออยู่หน้าจออื่น ทำให้ระบบ macOS ส่งภาพว่างเปล่า — กรุณาสลับกลับมาที่หน้าต่างประชุมหรือเปิดให้เห็นบางส่วนแล้วกดเก็บภาพอีกครั้ง",
+                    "The selected window rendered blank because it is hidden behind another window or on another Space. Bring the meeting window into view and try again."
+                )]
+            )
+        }
         let rep = NSBitmapImageRep(cgImage: cgImage)
         guard let pngData = rep.representation(using: .png, properties: [:]) else {
             throw NSError(domain: "Wipa.ScreenCapture", code: 5, userInfo: [NSLocalizedDescriptionKey: "ไม่สามารถเข้ารหัสภาพสไลด์เป็น PNG ได้"])
@@ -354,27 +747,72 @@ extension SystemMeetingCaptureService {
 
     // MARK: - Auto Slide Capture Helpers (Low-Res Sample + Compact Full-Res Save)
 
-    /// Captures a lightweight low-resolution frame (~320x180) for slide change detection.
-    func captureLowResSampleCGImage(mode: SlideCaptureMode, windowID: UInt32?) async -> CGImage? {
-        guard isScreenCaptureAuthorized else { return nil }
+    /// Captures small preview thumbnails (~160x100) for open windows in the picker so users can
+    /// visually tell Chrome/Zoom/slide windows apart instead of relying on text labels alone.
+    func captureWindowThumbnails(for windowIDs: [UInt32], maxCount: Int = 10) async -> [UInt32: NSImage] {
+        guard isScreenCaptureAuthorized, !windowIDs.isEmpty else { return [:] }
+        let targetIDs = Array(windowIDs.prefix(maxCount))
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            guard let (filter, rawW, rawH, _) = resolveCaptureTarget(
+            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            let windowsByID = Dictionary(uniqueKeysWithValues: content.windows.map { ($0.windowID, $0) })
+            var results: [UInt32: NSImage] = [:]
+            for winID in targetIDs {
+                if Task.isCancelled { break }
+                guard let scWin = windowsByID[winID] else { continue }
+                let filter = SCContentFilter(desktopIndependentWindow: scWin)
+                let config = SCStreamConfiguration()
+                config.showsCursor = false
+                let rawW = max(160.0, Double(scWin.frame.width))
+                let rawH = max(100.0, Double(scWin.frame.height))
+                let scale = min(1.0, 192.0 / max(rawW, rawH))
+                config.width = max(64, Int(rawW * scale))
+                config.height = max(40, Int(rawH * scale))
+                if let cg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) {
+                    results[winID] = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+                }
+            }
+            return results
+        } catch {
+            return [:]
+        }
+    }
+
+    /// Captures a lightweight low-resolution frame (~320x180) for slide change detection,
+    /// distinguishing between a genuinely closed window and one that is temporarily minimized or on another Space.
+    func captureLowResSampleOutcome(mode: SlideCaptureMode, windowID: UInt32?) async -> LowResSampleOutcome {
+        guard isScreenCaptureAuthorized else { return .windowClosedOrMissing }
+        do {
+            // Include off-screen windows in selectedWindow mode so switching Spaces preserves
+            // the user's selected window ID instead of rebinding to another window of the same app.
+            let content = try await SCShareableContent.excludingDesktopWindows(
+                false,
+                onScreenWindowsOnly: mode != .selectedWindow
+            )
+            guard let target = resolveCaptureTarget(
                 content: content,
                 mode: mode,
                 windowID: windowID,
                 allowFallbackToFrontmostWindow: false
             ) else {
-                return nil
+                return .windowClosedOrMissing
             }
             let config = SCStreamConfiguration()
             config.showsCursor = false
-            let scale = min(1.0, 384.0 / max(rawW, rawH))
-            config.width = max(64, Int(rawW * scale))
-            config.height = max(36, Int(rawH * scale))
-            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            // Sample slightly higher when cropping so the cropped slide viewport retains crisp 320x180 detail
+            let maxDim = target.cropRect != nil ? 640.0 : 384.0
+            let scale = min(1.0, maxDim / max(target.rawW, target.rawH))
+            config.width = max(64, Int(target.rawW * scale))
+            config.height = max(36, Int(target.rawH * scale))
+            do {
+                let raw = try await SCScreenshotManager.captureImage(contentFilter: target.filter, configuration: config)
+                let finalImage = Self.applyCropIfNeeded(raw, cropRect: target.cropRect)
+                return .frame(finalImage)
+            } catch {
+                // Window still exists in SCShareableContent but macOS refused screenshot (e.g. minimized or off-Space)
+                return .windowTemporarilyUnavailable
+            }
         } catch {
-            return nil
+            return .windowTemporarilyUnavailable
         }
     }
 
@@ -391,8 +829,11 @@ extension SystemMeetingCaptureService {
         defer { isCapturingSlide = false }
 
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            guard let (filter, rawW, rawH, captionSuffix) = resolveCaptureTarget(
+            let content = try await SCShareableContent.excludingDesktopWindows(
+                false,
+                onScreenWindowsOnly: mode != .selectedWindow
+            )
+            guard let target = resolveCaptureTarget(
                 content: content,
                 mode: mode,
                 windowID: windowID,
@@ -403,11 +844,21 @@ extension SystemMeetingCaptureService {
 
             let config = SCStreamConfiguration()
             config.showsCursor = false
-            let downscale = min(1.0, 2560.0 / max(rawW, rawH))
-            config.width = max(320, Int(rawW * downscale))
-            config.height = max(200, Int(rawH * downscale))
+            let downscale = min(1.0, 2560.0 / max(target.rawW, target.rawH))
+            config.width = max(320, Int(target.rawW * downscale))
+            config.height = max(200, Int(target.rawH * downscale))
 
-            let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let rawCGImage = try await SCScreenshotManager.captureImage(contentFilter: target.filter, configuration: config)
+            let cgImage = Self.applyCropIfNeeded(rawCGImage, cropRect: target.cropRect)
+
+            // Guard against the window becoming occluded/blank between the low-res sample and full-res capture.
+            let isBlankFullRes = await Task.detached(priority: .utility) {
+                SlideFrameFingerprint.from(cgImage: cgImage)?.isBlankOrBlackCanvas() ?? true
+            }.value
+            if isBlankFullRes {
+                WipaLogger.shared.info("AutoSlide", "Discarded blank/occluded full-res auto slide capture at \(String(format: "%.1f", timestamp))s")
+                return nil
+            }
             let rep = NSBitmapImageRep(cgImage: cgImage)
             let fileName = "slide-auto-\(UUID().uuidString).jpg"
             let destURL = store.slideURL(for: fileName)
@@ -419,7 +870,7 @@ extension SystemMeetingCaptureService {
             let snapshot = MeetingSlideSnapshot(
                 timestamp: timestamp,
                 imageFileName: fileName,
-                caption: "\(L10n.t("อัตโนมัติ", "Auto")) \(formatTime(timestamp)) • \(captionSuffix)",
+                caption: "\(L10n.t("อัตโนมัติ", "Auto")) \(formatTime(timestamp)) • \(target.captionSuffix)",
                 isAutoCaptured: true,
                 perceptualHash: perceptualHash
             )
@@ -444,9 +895,8 @@ extension SystemMeetingCaptureService {
         mode: SlideCaptureMode,
         windowID: UInt32?,
         allowFallbackToFrontmostWindow: Bool = true
-    ) -> (filter: SCContentFilter, rawW: Double, rawH: Double, captionSuffix: String)? {
+    ) -> (filter: SCContentFilter, rawW: Double, rawH: Double, captionSuffix: String, cropRect: NormalizedCropRect?)? {
         let ownPID = ProcessInfo.processInfo.processIdentifier
-        let scale = Double(NSScreen.main?.backingScaleFactor ?? 2.0)
 
         if mode == .selectedWindow {
             let targetID = windowID ?? selectedWindowID
@@ -454,22 +904,37 @@ extension SystemMeetingCaptureService {
                 if let targetID, let exact = content.windows.first(where: { $0.windowID == targetID }) {
                     return exact
                 }
-                // If the selected app recreated its window (e.g. Zoom screen-share or Keynote/PowerPoint slideshow),
-                // seamlessly re-bind to the largest on-screen window of the same app.
+                // Only attempt a conservative, title-aware re-bind if the selected window no longer
+                // exists at all (e.g. Zoom lobby -> meeting window, or Keynote slideshow).
                 if !selectedWindowBundleID.isEmpty || !selectedWindowAppName.isEmpty {
-                    let sameAppCandidates = content.windows.filter { win in
-                        guard let app = win.owningApplication, app.processID != ownPID else { return false }
-                        guard win.isOnScreen, win.frame.width >= 300, win.frame.height >= 200 else { return false }
-                        let bundleMatches = !selectedWindowBundleID.isEmpty && app.bundleIdentifier == selectedWindowBundleID
-                        let nameMatches = !selectedWindowAppName.isEmpty && app.applicationName == selectedWindowAppName
-                        return bundleMatches || nameMatches
+                    let onScreenCandidates: [CapturableWindowOption] = content.windows.compactMap { win in
+                        guard let app = win.owningApplication, app.processID != ownPID else { return nil }
+                        guard win.isOnScreen, win.windowLayer == 0, win.frame.width >= 300, win.frame.height >= 200 else { return nil }
+                        let appName = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !appName.isEmpty else { return nil }
+                        let title = (win.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        return CapturableWindowOption(
+                            id: win.windowID,
+                            appName: appName,
+                            title: title,
+                            processID: app.processID,
+                            bundleIdentifier: app.bundleIdentifier,
+                            width: Int(win.frame.width.rounded()),
+                            height: Int(win.frame.height.rounded())
+                        )
                     }
-                    if let best = sameAppCandidates.max(by: { ($0.frame.width * $0.frame.height) < ($1.frame.width * $1.frame.height) }) {
-                        selectedWindowID = best.windowID
-                        let appName = best.owningApplication?.applicationName ?? selectedWindowAppName
-                        let title = (best.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                        selectedWindowLabel = title.isEmpty ? appName : "\(appName) — \(title)"
-                        WipaLogger.shared.info("Slide", "Auto-rebound missing window to same app: \(selectedWindowLabel) (id=\(best.windowID))")
+                    if let rebound = Self.selectSafeRebindCandidate(
+                        previousAppName: selectedWindowAppName,
+                        previousBundleID: selectedWindowBundleID,
+                        previousTitle: selectedWindowTitle,
+                        candidates: onScreenCandidates
+                    ), let best = content.windows.first(where: { $0.windowID == rebound.id }) {
+                        selectedWindowID = rebound.id
+                        selectedWindowLabel = rebound.displayLabel
+                        selectedWindowAppName = rebound.appName
+                        selectedWindowBundleID = rebound.bundleIdentifier
+                        selectedWindowTitle = rebound.title
+                        WipaLogger.shared.info("Slide", "Auto-rebound closed window to \(rebound.displayLabel) (id=\(rebound.id))")
                         return best
                     }
                 }
@@ -479,6 +944,7 @@ extension SystemMeetingCaptureService {
                     let name = app.applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
                     return !name.isEmpty
                         && win.isOnScreen
+                        && win.windowLayer == 0
                         && win.frame.width >= 200
                         && win.frame.height >= 120
                         && ![
@@ -491,18 +957,29 @@ extension SystemMeetingCaptureService {
             }()
 
             guard let targetWindow = matchedWindow else { return nil }
+            let targetScale = backingScaleFactor(for: targetWindow.frame)
             let filter = SCContentFilter(desktopIndependentWindow: targetWindow)
-            let rawW = max(320.0, Double(targetWindow.frame.width) * scale)
-            let rawH = max(200.0, Double(targetWindow.frame.height) * scale)
+            let rawW = max(320.0, Double(targetWindow.frame.width) * targetScale)
+            let rawH = max(200.0, Double(targetWindow.frame.height) * targetScale)
             let appName = targetWindow.owningApplication?.applicationName ?? L10n.t("หน้าต่าง", "Window")
-            return (filter, rawW, rawH, appName)
+            let bundleID = targetWindow.owningApplication?.bundleIdentifier ?? selectedWindowBundleID
+            let isBrowser = Self.isBrowserApp(appName: appName, bundleID: bundleID)
+            let crop = Self.effectiveCropRect(
+                framing: slideWindowFraming,
+                lockedCropRect: lockedCropRect,
+                isBrowser: isBrowser
+            )
+            return (filter, rawW, rawH, appName, crop)
         } else {
-            guard let display = content.displays.first else { return nil }
+            guard let display = content.displays.first(where: { $0.displayID == selectedDisplayID }) ?? content.displays.first else { return nil }
+            let targetScale = backingScaleFactor(for: display.frame)
             let wipaApps = content.applications.filter { $0.processID == ownPID }
             let filter = SCContentFilter(display: display, excludingApplications: wipaApps, exceptingWindows: [])
-            let rawW = Double(display.width) * scale
-            let rawH = Double(display.height) * scale
-            return (filter, rawW, rawH, L10n.t("ทั้งหน้าจอ", "Full Screen"))
+            let rawW = Double(display.width) * targetScale
+            let rawH = Double(display.height) * targetScale
+            let displayName = availableDisplays.first(where: { $0.id == display.displayID })?.name ?? L10n.t("ทั้งหน้าจอ", "Full Screen")
+            let crop = slideWindowFraming == .lockedRegion ? lockedCropRect?.clamped() : nil
+            return (filter, rawW, rawH, displayName, crop)
         }
     }
 

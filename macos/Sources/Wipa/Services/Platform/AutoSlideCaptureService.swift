@@ -144,6 +144,102 @@ struct SlideFrameFingerprint: Sendable {
         return stdDev < 4.0
     }
 
+    /// Returns true if the frame is effectively blank or an occluded black video canvas
+    /// (e.g. browser/Zoom window hidden behind another app where outer toolbars or tiny
+    /// corner overlays remain visible, while the inner slide/video canvas is solid black).
+    func isBlankOrBlackCanvas() -> Bool {
+        if isMostlyUniform() {
+            return true
+        }
+
+        let w = Self.width
+        let tw = Self.tileWidth
+        let th = Self.tileHeight
+        let tilePixels = Double(tw * th)
+
+        // Inspect core slide canvas (rows 2...7, cols 1...14 -> 84 tiles),
+        // excluding top browser/Zoom chrome and outer window borders.
+        let rowStart = 2
+        let rowEnd = Self.gridRows - 1 // exclusive -> rows 2..7
+        let colStart = 1
+        let colEnd = Self.gridCols - 1 // exclusive -> cols 1..14
+
+        struct CoreTileStats {
+            let mean: Double
+            let isFlat: Bool
+        }
+
+        var coreStats: [CoreTileStats] = []
+        coreStats.reserveCapacity((rowEnd - rowStart) * (colEnd - colStart))
+        var flatMeans: [Double] = []
+        flatMeans.reserveCapacity((rowEnd - rowStart) * (colEnd - colStart))
+
+        for row in rowStart..<rowEnd {
+            let yStart = row * th
+            for col in colStart..<colEnd {
+                let xStart = col * tw
+                var sum = 0
+                var minVal = 255
+                var maxVal = 0
+                for dy in 0..<th {
+                    let base = (yStart + dy) * w + xStart
+                    for dx in 0..<tw {
+                        let v = Int(pixels[base + dx])
+                        sum += v
+                        if v < minVal { minVal = v }
+                        if v > maxVal { maxVal = v }
+                    }
+                }
+                let mean = Double(sum) / tilePixels
+                var varSum = 0.0
+                for dy in 0..<th {
+                    let base = (yStart + dy) * w + xStart
+                    for dx in 0..<tw {
+                        let d = Double(pixels[base + dx]) - mean
+                        varSum += d * d
+                    }
+                }
+                let stdDev = sqrt(varSum / tilePixels)
+                let range = maxVal - minVal
+                let isFlat = stdDev < 5.0 || range < 18
+                coreStats.append(CoreTileStats(mean: mean, isFlat: isFlat))
+                if isFlat {
+                    flatMeans.append(mean)
+                }
+            }
+        }
+
+        guard !coreStats.isEmpty else { return true }
+        // Require at least 75% of the core canvas to be flat before treating as blank/occluded.
+        guard Double(flatMeans.count) / Double(coreStats.count) >= 0.75 else {
+            return false
+        }
+
+        flatMeans.sort()
+        let bgLuma = flatMeans[flatMeans.count / 2]
+
+        var activeCoreTiles = 0
+        for stat in coreStats {
+            if !stat.isFlat || abs(stat.mean - bgLuma) >= 16.0 {
+                activeCoreTiles += 1
+            }
+        }
+
+        // Completely empty inner canvas (black, white, or solid gray) with zero content tiles.
+        if activeCoreTiles == 0 {
+            return true
+        }
+
+        // Occluded dark/black video canvas (e.g., Chromium/Zoom WebRTC surface suspended when
+        // window is covered or moved to Picture-in-Picture) with up to 5 tiny overlay tiles
+        // (~6% of the 84-tile core area: floating reactions, mute badge, etc.).
+        if bgLuma <= 28.0 && activeCoreTiles <= 5 {
+            return true
+        }
+
+        return false
+    }
+
     /// Computes weighted changed-tile ratio between two fingerprints while ignoring dynamically masked tiles.
     static func computeChangedRatio(
         current: SlideFrameFingerprint,
@@ -183,6 +279,20 @@ struct SlideFrameFingerprint: Sendable {
         case .balanced: return 2.5
         case .sensitive: return 1.5
         }
+    }
+
+    /// Required consecutive settled ticks before committing a candidate slide.
+    /// Allows a clean, rock-steady major full-slide flip (`frameMotionRatio < 0.06`) to commit
+    /// after 1 settled tick so fast presenter transitions (< 4s) are not missed.
+    static func requiredStableTicks(
+        for sensitivity: AutoSlideSensitivity,
+        isMajorSlideFlip: Bool,
+        frameMotionRatio: Double
+    ) -> Int {
+        if isMajorSlideFlip && frameMotionRatio < 0.06 {
+            return 1
+        }
+        return sensitivity.stableTicksRequired
     }
 
     /// Returns true if a frame should be considered a revisit of `reference` under `sensitivity`.
@@ -235,6 +345,14 @@ struct SlideFrameFingerprint: Sendable {
     }
 }
 
+enum AutoSlideMonitorHealth: Equatable {
+    case idle
+    case watching
+    case hiddenOrBlank
+    case needsWindow
+    case paused
+}
+
 /// Automatically detects unique presentation slides during meeting recordings using:
 /// 1. Low-resolution ScreenCaptureKit sampling (1-5s interval)
 /// 2. 12x8 Grid/Tile-based diffing
@@ -251,6 +369,8 @@ final class AutoSlideCaptureService: ObservableObject {
     @Published var revisitedCount: Int = 0
     @Published var maskedTileCount: Int = 0
     @Published var lastStatusNote: String = ""
+    @Published var monitorHealth: AutoSlideMonitorHealth = .idle
+    @Published var livePreviewImage: NSImage? = nil
 
     private var loopTask: Task<Void, Never>?
     private var prevFrame: SlideFrameFingerprint?
@@ -264,6 +384,7 @@ final class AutoSlideCaptureService: ObservableObject {
     private var candidateStableTicks: Int = 0
     private var consecutivePendingChangeTicks: Int = 0
     private var ticksObserved: Int = 0
+    private var isSkippingBlankFrame: Bool = false
 
     private init() {}
 
@@ -282,6 +403,7 @@ final class AutoSlideCaptureService: ObservableObject {
         resetInternalState()
         isRunning = true
         isPaused = false
+        monitorHealth = .watching
         lastStatusNote = L10n.t("กำลังตรวจจับสไลด์อัตโนมัติ...", "Auto-detecting slides...")
         WipaLogger.shared.info("AutoSlide", "Started auto slide capture (interval=\(store.settings.autoSlideIntervalSeconds)s, sensitivity=\(store.settings.autoSlideSensitivity.rawValue))")
 
@@ -307,6 +429,11 @@ final class AutoSlideCaptureService: ObservableObject {
         isPaused = paused
         if paused {
             candidateStableTicks = 0
+            if isRunning {
+                monitorHealth = .paused
+            }
+        } else if isRunning {
+            monitorHealth = .watching
         }
     }
 
@@ -340,6 +467,18 @@ final class AutoSlideCaptureService: ObservableObject {
         }
     }
 
+    /// Resets transient motion-mask & frame-diff state when the user switches target window,
+    /// display, or selective crop framing mid-recording so stale masks never block the first slide.
+    func notifyCaptureTargetChanged() {
+        prevFrame = nil
+        tileMotionHistory = Array(repeating: 0, count: SlideFrameFingerprint.tileCount)
+        maskedTileCount = 0
+        candidateStableTicks = 0
+        consecutivePendingChangeTicks = 0
+        isSkippingBlankFrame = false
+        livePreviewImage = nil
+    }
+
     private func resetInternalState() {
         prevFrame = nil
         lastCommittedFrame = nil
@@ -350,10 +489,13 @@ final class AutoSlideCaptureService: ObservableObject {
         candidateStableTicks = 0
         consecutivePendingChangeTicks = 0
         ticksObserved = 0
+        isSkippingBlankFrame = false
         autoCapturedCount = 0
         revisitedCount = 0
         maskedTileCount = 0
         lastStatusNote = ""
+        monitorHealth = .idle
+        livePreviewImage = nil
     }
 
     private func evaluateTick(
@@ -373,31 +515,56 @@ final class AutoSlideCaptureService: ObservableObject {
         // When configured for Selected Window, wait until the user picks a target window
         // instead of falling back to an unrelated system popup (e.g. storeuid).
         if effectiveMode == .selectedWindow && systemCapture.selectedWindowID == nil {
+            monitorHealth = .needsWindow
+            livePreviewImage = nil
             lastStatusNote = L10n.t("รอเลือกหน้าต่างสำหรับเก็บสไลด์อัตโนมัติ...", "Waiting for window selection for Auto Slide...")
             return
         }
 
-        guard let sampleCG = await systemCapture.captureLowResSampleCGImage(
+        let sampleCG: CGImage
+        switch await systemCapture.captureLowResSampleOutcome(
             mode: effectiveMode,
             windowID: systemCapture.selectedWindowID
-        ) else {
+        ) {
+        case .frame(let img):
+            sampleCG = img
+        case .windowTemporarilyUnavailable:
+            candidateStableTicks = 0
+            consecutivePendingChangeTicks = 0
+            monitorHealth = .hiddenOrBlank
+            isSkippingBlankFrame = true
+            lastStatusNote = L10n.t(
+                "หน้าต่างถูกย่อหรืออยู่หน้าจออื่น — รอจนกว่าจะกลับมา",
+                "Window is minimized or on another Space — waiting"
+            )
+            return
+        case .windowClosedOrMissing:
             if effectiveMode == .selectedWindow {
+                monitorHealth = .needsWindow
+                livePreviewImage = nil
                 lastStatusNote = L10n.t(
-                    "ไม่พบหน้าต่างที่เลือกไว้ (อาจถูกย่อหรือปิด) — กรุณาเลือกหน้าต่างใหม่",
-                    "Selected window unavailable (minimized or closed) — pick another window"
+                    "ไม่พบหน้าต่างที่เลือกไว้ (อาจถูกปิด) — กรุณาเลือกหน้าต่างใหม่",
+                    "Selected window closed or unavailable — pick another window"
                 )
             }
             return
         }
+
+        // Reuse the already-captured low-res sample as the live monitor preview (zero extra GPU/SCKit calls)
+        livePreviewImage = NSImage(
+            cgImage: sampleCG,
+            size: NSSize(width: sampleCG.width, height: sampleCG.height)
+        )
 
         let prevSnapshot = prevFrame
         let lastCommittedSnapshot = lastCommittedFrame
         let prevHistory = tileMotionHistory
         let sensitivity = store.settings.autoSlideSensitivity
 
-        // Compute fingerprint, tile motion mask, and change ratio off MainActor
+        // Compute fingerprint, blank-frame check, tile motion mask, and change ratio off MainActor
         let analysis: (
             current: SlideFrameFingerprint,
+            isBlank: Bool,
             updatedHistory: [UInt8],
             activeMask: [Bool],
             maskedCount: Int,
@@ -405,6 +572,9 @@ final class AutoSlideCaptureService: ObservableObject {
             changedRatio: Double
         )? = await Task.detached(priority: .utility) {
             guard let current = SlideFrameFingerprint.from(cgImage: sampleCG) else { return nil }
+            if current.isBlankOrBlackCanvas() {
+                return (current, true, prevHistory, [Bool](repeating: false, count: SlideFrameFingerprint.tileCount), 0, 0.0, 0.0)
+            }
 
             var history = prevHistory
             var activeMask = [Bool](repeating: false, count: SlideFrameFingerprint.tileCount)
@@ -458,10 +628,33 @@ final class AutoSlideCaptureService: ObservableObject {
                 changedRatio = 0.0
             }
 
-            return (current, history, activeMask, maskedCount, frameMotionRatio, changedRatio)
+            return (current, false, history, activeMask, maskedCount, frameMotionRatio, changedRatio)
         }.value
 
         guard let analysis else { return }
+
+        if analysis.isBlank {
+            candidateStableTicks = 0
+            consecutivePendingChangeTicks = 0
+            monitorHealth = .hiddenOrBlank
+            let isWindowHidden = effectiveMode == .selectedWindow && systemCapture.selectedWindowVisibilityState() != .visible
+            if !isSkippingBlankFrame {
+                WipaLogger.shared.info("AutoSlide", "Skipping blank/occluded frame (windowHidden=\(isWindowHidden))")
+            }
+            isSkippingBlankFrame = true
+            lastStatusNote = isWindowHidden
+                ? L10n.t("หน้าต่างที่เลือกถูกบังหรืออยู่หน้าจออื่น — ข้ามภาพว่าง", "Selected window is hidden or on another Space — skipping blank frame")
+                : L10n.t("ข้ามหน้าจอว่าง/สีดำ...", "Skipping blank/black frame...")
+            return
+        }
+
+        monitorHealth = .watching
+        if isSkippingBlankFrame {
+            isSkippingBlankFrame = false
+            lastStatusNote = autoCapturedCount > 0
+                ? L10n.t("เก็บสไลด์อัตโนมัติแล้ว \(autoCapturedCount) หน้า", "Auto-captured \(autoCapturedCount) slides")
+                : L10n.t("กำลังตรวจจับสไลด์อัตโนมัติ...", "Auto-detecting slides...")
+        }
 
         let current = analysis.current
         let activeMask = analysis.activeMask
@@ -475,7 +668,7 @@ final class AutoSlideCaptureService: ObservableObject {
 
         // 1. First slide capture once frame is non-blank and reasonably settled
         if lastCommittedFrame == nil {
-            guard ticksObserved >= 2, frameMotionRatio < 0.12, !current.isMostlyUniform() else { return }
+            guard ticksObserved >= 2, frameMotionRatio < 0.12 else { return }
             await commitSlide(
                 fingerprint: current,
                 timestamp: timestamp,
@@ -509,7 +702,12 @@ final class AutoSlideCaptureService: ObservableObject {
         }
 
         candidateStableTicks += 1
-        guard candidateStableTicks >= sensitivity.stableTicksRequired else {
+        let neededStableTicks = SlideFrameFingerprint.requiredStableTicks(
+            for: sensitivity,
+            isMajorSlideFlip: isMajorSlideFlip,
+            frameMotionRatio: frameMotionRatio
+        )
+        guard candidateStableTicks >= neededStableTicks else {
             return
         }
 

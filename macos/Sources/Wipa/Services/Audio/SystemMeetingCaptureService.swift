@@ -22,10 +22,15 @@ final class SystemMeetingCaptureService: ObservableObject {
     @Published var capturedSlides: [MeetingSlideSnapshot] = []
     @Published var slideTimeline: [SlideTimelineEvent] = []
     @Published var availableWindows: [CapturableWindowOption] = []
+    @Published var availableDisplays: [CapturableDisplayOption] = []
+    @Published var selectedDisplayID: UInt32? = nil
     @Published var selectedWindowID: UInt32? = nil
     @Published var selectedWindowLabel: String = ""
+    @Published var slideWindowFraming: SlideWindowFraming = .fullWindow
+    @Published var lockedCropRect: NormalizedCropRect? = nil
     var selectedWindowAppName: String = ""
     var selectedWindowBundleID: String = ""
+    var selectedWindowTitle: String = ""
     @Published var latestSlidePreview: MeetingSlideSnapshot? = nil
     @Published var isCapturingSlide: Bool = false
     @Published var liveOCRPendingSlideIDs: Set<UUID> = []

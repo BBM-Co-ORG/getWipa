@@ -2,7 +2,7 @@
 
 # Wipa — Complete User Guide (English)
 
-**Wipa** (`v0.4.0-preview.8`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and a 19-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
+**Wipa** (`v0.4.0-preview.9`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and a 19-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
 
 ---
 
@@ -105,12 +105,13 @@ open build/Wipa.app
   - **`⤢ / ⤡`** Toggle show/hide main Wipa window
 - **Live Slide OCR & Rolling Block Digest Copilot:** While the meeting is in progress, Wipa runs local-first VAD live transcription with overlap deduplication and diarization alignment, extracts text from captured slides in real time, and generates rolling block digest summaries so you can catch up mid-call.
 
-### Automatic Unique Slide Capture, 3-Mode Capture & Pluggable Slide OCR
-- **Automatic Unique Slide Capture:** Automatically detects and captures unique slides during screen sharing with dynamic PiP/timer masking (`>= 4/8` moving tiles), off-main-thread perceptual-hash (`dHash`) revisit deduplication with drift protection, fast full-slide flip bypass, and time-synced replay. In **Selected Window** mode, auto-capture waits until you pick a target window (ignoring unrelated system popups), automatically re-binds to the same app's new window if Zoom/Keynote/PowerPoint recreates its presentation window, and labels captures in your active app language.
-- **Manual 3-Mode Capture (`⌥S`) & Floating Window Picker:** Press **`⌥S`** from any app (or click the arrow next to `Slide` on the Floating Mini-Bar to open the anchored **Slide Window Picker**):
-  1. **Full Screen (Hide Wipa)** — instant 1-click capture with Wipa's windows hidden automatically
-  2. **Selected Window** — target a specific app window (e.g., Chrome, Zoom, Keynote)
-  3. **Drag to Crop Region** — interactive crosshair selection (muted shutter sound, `Esc` to cancel)
+### Automatic Unique Slide Capture, Selective Framing, Live Monitor & Pluggable Slide OCR
+- **Automatic Unique Slide Capture & Occlusion/Blank-Frame Guard:** Automatically detects and captures unique slides during screen sharing with dynamic PiP/timer masking (`>= 4/8` moving tiles), off-main-thread perceptual-hash (`dHash`) revisit deduplication with drift protection, fast 1-tick commit on steady full-slide flips, and time-synced replay. When you switch away to another app or Space and macOS/Chromium renders a blank or black video canvas, Wipa cleanly skips blank frames instead of polluting your deck and preserves your exact selected window across Spaces without hijacking unrelated browser windows.
+- **Live Watching Monitor & Visual Window Picker (`⌥S`):** Open the Floating Slide Gallery to monitor a **live 16:9 preview** of what Wipa is watching alongside a 🟢/🟡/🔴 health badge (`Watching`, `Hidden (skipping blank)`, `Window lost — pick one`) and a 1-click **Change / Pick** button. The Slide Window Picker shows **live thumbnails** of open windows, multi-monitor **Display chips** in Full Screen mode, and **Selective Framing**:
+  1. **Whole Window / Full Screen** — full window or selected display (hiding Wipa automatically)
+  2. **No Chrome** — trims top browser tabs/bookmarks (~12%) so Zoom Web / Google Meet looks clean
+  3. **Slide Area (Lock Region)** — drag once over *just* the slide viewport (excluding Zoom menus and audience panels); anchored in window-relative coordinates so it follows window moves and resizes for both Auto Slide and manual captures
+  4. **One-Shot Drag to Crop (`Crop`)** — interactive crosshair capture (muted shutter sound, `Esc` to cancel)
 - Each capture pops a **Live Thumbnail Preview Toast** (and appears at the front of the newest-first **Live Slide Gallery** and main-window slide strip) with **Star / Starred** toggle (manual snaps are no longer auto-starred — mark only the slides you want highlighted), Open Full, and Delete buttons. Starred slides sync with meeting highlights and display a gold **Starred** badge in the post-meeting Slides tab.
 - Captured slides are automatically OCR'd (or re-processed anytime via **Slide OCR** in the Slides tab) using **OpenThai OCR / Typhoon OCR**, **Gemini Vision**, **Claude Vision**, or offline **Apple Vision On-Device**, feeding slide text and numbers into the meeting summary, search bar, and **Ask Wipa**.
 

@@ -1001,7 +1001,7 @@ struct FloatingMeetingBarView: View {
         let isVertical = barController.orientation == .vertical
 
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Image(systemName: "photo.stack.fill")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(Color(nsColor: NSColor(hex: 0xA78BFA)))
@@ -1009,30 +1009,25 @@ struct FloatingMeetingBarView: View {
                 Text(L10n.t("สไลด์ที่เก็บแล้ว (\(slides.count))", "Captured Slides (\(slides.count))"))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(Color(nsColor: NSColor(hex: 0xF8FAFC)))
-
-                if autoSlide.isRunning && !autoSlide.lastStatusNote.isEmpty {
-                    Text("• \(autoSlide.lastStatusNote)")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(Color(nsColor: NSColor(hex: 0x94A3B8)))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
+                    .lineLimit(1)
 
                 Spacer(minLength: 4)
 
                 Button {
                     Task { await WipaCoordinator.shared.captureMeetingSlide() }
                 } label: {
-                    HStack(spacing: 3) {
+                    HStack(spacing: 3.5) {
                         Image(systemName: "camera.fill")
                             .font(.system(size: 9.5, weight: .semibold))
-                        Text(L10n.t("เก็บตอนนี้", "Capture"))
+                        Text(L10n.t("เก็บภาพ", "Capture"))
                             .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 8.5)
                     .padding(.vertical, 3.5)
-                    .background(Color(nsColor: NSColor(hex: 0x7C3AED, alpha: 0.75)))
+                    .background(Color(nsColor: NSColor(hex: 0x7C3AED, alpha: 0.85)))
                     .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -1052,6 +1047,8 @@ struct FloatingMeetingBarView: View {
                 .buttonStyle(.plain)
                 .help(L10n.t("ซ่อนแกลเลอรีสไลด์", "Hide Slide Gallery"))
             }
+
+            liveCaptureMonitorStrip
 
             if slides.isEmpty {
                 HStack(spacing: 8) {
@@ -1089,7 +1086,7 @@ struct FloatingMeetingBarView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .frame(width: isVertical ? 310 : 656, height: isVertical ? 360 : 134)
+        .frame(width: isVertical ? 310 : 656, height: isVertical ? 424 : 194)
         .background(
             ZStack {
                 VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow)
@@ -1100,6 +1097,136 @@ struct FloatingMeetingBarView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.24), lineWidth: 1)
+        )
+    }
+
+    private var liveCaptureMonitorStrip: some View {
+        let mode = settingsStore.settings.slideCaptureMode
+        let isAutoOn = autoSlide.isRunning && settingsStore.settings.autoCaptureSlidesEnabled
+        let baseTargetName: String = {
+            switch mode {
+            case .selectedWindow:
+                return systemCapture.selectedWindowLabel.isEmpty
+                    ? L10n.t("ยังไม่ได้เลือกหน้าต่าง", "No window selected")
+                    : systemCapture.selectedWindowLabel
+            case .fullScreen:
+                if let disp = systemCapture.availableDisplays.first(where: { $0.id == systemCapture.selectedDisplayID }) {
+                    return disp.name
+                }
+                return L10n.t("ทั้งหน้าจอ (ซ่อน Wipa)", "Full Screen (Hide Wipa)")
+            case .cropRegion:
+                return systemCapture.selectedWindowLabel.isEmpty
+                    ? L10n.t("ลากครอบ (Auto: ทั้งหน้าจอ)", "Crop (Auto: Full Screen)")
+                    : systemCapture.selectedWindowLabel
+            }
+        }()
+        let targetName: String = {
+            switch systemCapture.slideWindowFraming {
+            case .fullWindow:
+                return baseTargetName
+            case .hideBrowserChrome:
+                return "\(baseTargetName) • \(SlideWindowFraming.hideBrowserChrome.shortName)"
+            case .lockedRegion:
+                return "\(baseTargetName) • \(SlideWindowFraming.lockedRegion.shortName)"
+            }
+        }()
+
+        let (dotColor, statusText): (Color, String) = {
+            if !isAutoOn {
+                return (Color(nsColor: NSColor(hex: 0x64748B)), L10n.t("Auto ปิดอยู่ (เก็บเอง)", "Auto OFF (Manual)"))
+            }
+            switch autoSlide.monitorHealth {
+            case .watching:
+                return (Color(nsColor: NSColor(hex: 0x34D399)), L10n.t("กำลังจับตาดู", "Watching"))
+            case .hiddenOrBlank:
+                return (Color(nsColor: NSColor(hex: 0xFBBF24)), L10n.t("หน้าต่างถูกบัง (ข้ามภาพว่าง)", "Hidden (skipping blank)"))
+            case .needsWindow:
+                return (Color(nsColor: NSColor(hex: 0xFB7185)), L10n.t("ไม่พบหน้าต่าง — เลือกใหม่", "Window lost — pick one"))
+            case .paused:
+                return (Color(nsColor: NSColor(hex: 0x94A3B8)), L10n.t("พักชั่วคราว", "Paused"))
+            case .idle:
+                return (Color(nsColor: NSColor(hex: 0x64748B)), L10n.t("พร้อมทำงาน", "Ready"))
+            }
+        }()
+
+        return HStack(spacing: 8) {
+            ZStack {
+                if let preview = autoSlide.livePreviewImage {
+                    Image(nsImage: preview)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 60, height: 34)
+                        .clipped()
+                        .opacity(autoSlide.monitorHealth == .hiddenOrBlank ? 0.35 : 1.0)
+                } else {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color.white.opacity(0.06))
+                        .frame(width: 60, height: 34)
+                    Image(systemName: autoSlide.monitorHealth == .needsWindow ? "macwindow.badge.plus" : mode.icon)
+                        .font(.system(size: 13))
+                        .foregroundStyle(autoSlide.monitorHealth == .needsWindow ? Color(nsColor: NSColor(hex: 0xFB7185)) : Color(nsColor: NSColor(hex: 0x94A3B8)))
+                }
+
+                if autoSlide.monitorHealth == .hiddenOrBlank {
+                    Image(systemName: "eye.slash.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(nsColor: NSColor(hex: 0xFBBF24)))
+                }
+            }
+            .frame(width: 60, height: 34)
+            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(dotColor.opacity(0.65), lineWidth: 1)
+            )
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4.5) {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 6, height: 6)
+                    Text(statusText)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(dotColor)
+                        .lineLimit(1)
+                }
+
+                Text(targetName)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Color(nsColor: NSColor(hex: 0xE2E8F0)))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                SlidePickerPanelController.shared.toggle(relativeTo: barController.currentPanel)
+            } label: {
+                Text(autoSlide.monitorHealth == .needsWindow ? L10n.t("เลือก", "Pick") : L10n.t("เปลี่ยน", "Change"))
+                    .font(.system(size: 10, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(Color(nsColor: NSColor(hex: 0xE2E8F0)))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(autoSlide.monitorHealth == .needsWindow ? Color(nsColor: NSColor(hex: 0xFB7185, alpha: 0.35)) : Color.white.opacity(0.10))
+                    )
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("เปลี่ยนหน้าต่างเป้าหมายหรือตั้งค่า Auto Slide", "Change target window or Auto Slide settings"))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.white.opacity(0.055))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(dotColor.opacity(0.28), lineWidth: 0.8)
         )
     }
 

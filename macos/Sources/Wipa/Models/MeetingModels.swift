@@ -123,6 +123,84 @@ enum AutoSlideSensitivity: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+struct CapturableDisplayOption: Identifiable, Equatable {
+    let id: UInt32
+    let name: String
+    let width: Int
+    let height: Int
+    let isMain: Bool
+
+    var displayLabel: String {
+        "\(name) (\(width)×\(height))"
+    }
+}
+
+enum SlideWindowFraming: String, Codable, CaseIterable, Identifiable {
+    case fullWindow = "full_window"
+    case hideBrowserChrome = "hide_browser_chrome"
+    case lockedRegion = "locked_region"
+
+    var id: String { rawValue }
+
+    var shortName: String {
+        switch self {
+        case .fullWindow: return L10n.t("ทั้งหน้าต่าง", "Whole")
+        case .hideBrowserChrome: return L10n.t("ตัดแถบเบราว์เซอร์", "No Chrome")
+        case .lockedRegion: return L10n.t("พื้นที่สไลด์", "Slide Area")
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .fullWindow: return "macwindow"
+        case .hideBrowserChrome: return "rectangle.topthird.inset.filled"
+        case .lockedRegion: return "viewfinder"
+        }
+    }
+}
+
+/// Window- or display-relative normalized crop rectangle in top-left origin `[0, 1]` coordinates.
+/// Automatically tracks window moves and resizes when anchored to a target window.
+struct NormalizedCropRect: Codable, Equatable, Sendable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+
+    func clamped() -> NormalizedCropRect {
+        let cx = max(0.0, min(0.95, x))
+        let cy = max(0.0, min(0.95, y))
+        let cw = max(0.05, min(1.0 - cx, width))
+        let ch = max(0.05, min(1.0 - cy, height))
+        return NormalizedCropRect(x: cx, y: cy, width: cw, height: ch)
+    }
+
+    func pixelRect(in imageWidth: Int, imageHeight: Int) -> CGRect {
+        let c = clamped()
+        let w = Double(max(1, imageWidth))
+        let h = Double(max(1, imageHeight))
+        let px = (c.x * w).rounded(.down)
+        let py = (c.y * h).rounded(.down)
+        let pw = max(16.0, min(w - px, (c.width * w).rounded()))
+        let ph = max(16.0, min(h - py, (c.height * h).rounded()))
+        return CGRect(x: px, y: py, width: pw, height: ph)
+    }
+
+    /// Converts a screen-space selection rect (Quartz top-left coordinates) inside `containerRect`
+    /// into normalized `[0, 1]` coordinates. Returns nil if the intersection is too small (<5%).
+    static func fromScreenRect(_ selectionRect: CGRect, inside containerRect: CGRect) -> NormalizedCropRect? {
+        guard containerRect.width >= 20, containerRect.height >= 20 else { return nil }
+        let clipped = selectionRect.intersection(containerRect)
+        guard !clipped.isNull, clipped.width >= 20, clipped.height >= 20 else { return nil }
+        let nx = Double((clipped.minX - containerRect.minX) / containerRect.width)
+        let ny = Double((clipped.minY - containerRect.minY) / containerRect.height)
+        let nw = Double(clipped.width / containerRect.width)
+        let nh = Double(clipped.height / containerRect.height)
+        guard nw >= 0.05, nh >= 0.05 else { return nil }
+        return NormalizedCropRect(x: nx, y: ny, width: nw, height: nh).clamped()
+    }
+}
+
 struct CapturableWindowOption: Identifiable, Equatable {
     let id: UInt32
     let appName: String

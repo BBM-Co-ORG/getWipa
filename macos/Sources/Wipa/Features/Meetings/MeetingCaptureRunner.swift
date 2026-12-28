@@ -315,7 +315,7 @@ final class MeetingCaptureRunner: ObservableObject {
         } catch {
             WipaLogger.shared.error("Slide", "Slide capture failed: \(error.localizedDescription)")
             errorMessage = error.localizedDescription
-            hud.showTransient(.error(L10n.t("เก็บสไลด์ไม่สำเร็จ — ตรวจสิทธิ์หน้าจอ", "Slide capture failed — check Screen permission")))
+            hud.showTransient(.error(error.localizedDescription))
         }
     }
 

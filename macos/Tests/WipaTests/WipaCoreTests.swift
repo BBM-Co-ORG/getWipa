@@ -1209,6 +1209,250 @@ final class WipaCoreTests: XCTestCase {
         XCTAssertEqual(revisit?.slideID, idA)
     }
 
+    func testAutoSlideBlankOrBlackCanvasDetectsOccludedBrowserVideoWithChrome() {
+        let w = SlideFrameFingerprint.width
+        let h = SlideFrameFingerprint.height
+        let count = w * h
+
+        // 1. Pure solid black frame -> blank
+        let pureBlack = SlideFrameFingerprint(pixels: [UInt8](repeating: 8, count: count), dHash: 0)
+        XCTAssertTrue(pureBlack.isBlankOrBlackCanvas())
+
+        // 2. Occluded Zoom/browser window: bright top toolbar + 2 tiny bottom-right reaction icons,
+        //    while the inner video/slide canvas is solid black (exact Slide #73 scenario).
+        var occludedZoom = [UInt8](repeating: 10, count: count)
+        // Bright top chrome bar (y: 0..<24)
+        for y in 0..<24 {
+            for x in 0..<w {
+                occludedZoom[y * w + x] = (x % 6 == 0) ? 235 : 42
+            }
+        }
+        // Two tiny bright reaction icons in bottom-right corner (inside 1-2 tiles)
+        for y in 146..<154 {
+            for x in 272..<280 {
+                occludedZoom[y * w + x] = 190
+            }
+        }
+        let occludedFP = SlideFrameFingerprint(pixels: occludedZoom, dHash: 0)
+        XCTAssertFalse(occludedFP.isMostlyUniform(), "Top chrome should make full-frame stdDev non-uniform")
+        XCTAssertTrue(occludedFP.isBlankOrBlackCanvas(), "Occluded black video canvas with chrome must be detected as blank")
+
+        // 3. Legitimate dark-mode title slide (white centered heading across 6+ core tiles) -> NOT blank
+        var darkTitleSlide = [UInt8](repeating: 12, count: count)
+        for y in 74..<96 {
+            for x in 80..<240 {
+                darkTitleSlide[y * w + x] = ((x + y) % 3 == 0) ? 245 : 12
+            }
+        }
+        let darkTitleFP = SlideFrameFingerprint(pixels: darkTitleSlide, dHash: 0)
+        XCTAssertFalse(darkTitleFP.isBlankOrBlackCanvas(), "Dark-mode slide with centered title must NOT be treated as blank")
+
+        // 4. Legitimate minimalist light slide (white background + small dark heading) -> NOT blank
+        var lightMinimalSlide = [UInt8](repeating: 248, count: count)
+        for y in 82..<92 {
+            for x in 110..<210 {
+                lightMinimalSlide[y * w + x] = (x % 2 == 0) ? 25 : 248
+            }
+        }
+        let lightMinimalFP = SlideFrameFingerprint(pixels: lightMinimalSlide, dHash: 0)
+        XCTAssertFalse(lightMinimalFP.isBlankOrBlackCanvas(), "Minimalist light slide must NOT be treated as blank")
+    }
+
+    func testWindowVisibilityEvaluationDetectsOccludedAndOffScreenWindows() {
+        let ownPID: pid_t = 100
+        let zoomID: CGWindowID = 500
+        let zoomRect = CGRect(x: 100, y: 100, width: 1000, height: 700)
+
+        // 1. Not in on-screen window list -> offScreen (another Space or minimized)
+        XCTAssertEqual(
+            SystemMeetingCaptureService.evaluateWindowVisibility(
+                targetWindowID: zoomID,
+                windowEntries: [
+                    (windowID: 600, layer: 0, alpha: 1.0, ownerPID: 200, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900))
+                ],
+                ownPID: ownPID
+            ),
+            .offScreen
+        )
+
+        // 2. Covered only by Wipa's own floating panel -> visible
+        XCTAssertEqual(
+            SystemMeetingCaptureService.evaluateWindowVisibility(
+                targetWindowID: zoomID,
+                windowEntries: [
+                    (windowID: 101, layer: 0, alpha: 1.0, ownerPID: ownPID, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900)),
+                    (windowID: zoomID, layer: 0, alpha: 1.0, ownerPID: 300, bounds: zoomRect)
+                ],
+                ownPID: ownPID
+            ),
+            .visible
+        )
+
+        // 3. Covered by maximized app window in front -> occluded
+        XCTAssertEqual(
+            SystemMeetingCaptureService.evaluateWindowVisibility(
+                targetWindowID: zoomID,
+                windowEntries: [
+                    (windowID: 600, layer: 0, alpha: 1.0, ownerPID: 200, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900)),
+                    (windowID: zoomID, layer: 0, alpha: 1.0, ownerPID: 300, bounds: zoomRect)
+                ],
+                ownPID: ownPID
+            ),
+            .occluded
+        )
+
+        // 4. Covered by two side-by-side app windows in front -> occluded
+        XCTAssertEqual(
+            SystemMeetingCaptureService.evaluateWindowVisibility(
+                targetWindowID: zoomID,
+                windowEntries: [
+                    (windowID: 601, layer: 0, alpha: 1.0, ownerPID: 201, bounds: CGRect(x: 0, y: 0, width: 600, height: 900)),
+                    (windowID: 602, layer: 0, alpha: 1.0, ownerPID: 202, bounds: CGRect(x: 600, y: 0, width: 840, height: 900)),
+                    (windowID: zoomID, layer: 0, alpha: 1.0, ownerPID: 300, bounds: zoomRect)
+                ],
+                ownPID: ownPID
+            ),
+            .occluded
+        )
+
+        // 5. Front window is on a different monitor (non-overlapping) -> visible
+        XCTAssertEqual(
+            SystemMeetingCaptureService.evaluateWindowVisibility(
+                targetWindowID: zoomID,
+                windowEntries: [
+                    (windowID: 600, layer: 0, alpha: 1.0, ownerPID: 200, bounds: CGRect(x: 1500, y: 0, width: 1440, height: 900)),
+                    (windowID: zoomID, layer: 0, alpha: 1.0, ownerPID: 300, bounds: zoomRect)
+                ],
+                ownPID: ownPID
+            ),
+            .visible
+        )
+    }
+
+    func testSafeWindowRebindNeverHijacksUnrelatedBrowserWindow() {
+        let githubWindow = CapturableWindowOption(
+            id: 101,
+            appName: "Google Chrome",
+            title: "Pull Requests — GitHub",
+            processID: 200,
+            bundleIdentifier: "com.google.Chrome",
+            width: 1440,
+            height: 900
+        )
+        let zoomWebWindow = CapturableWindowOption(
+            id: 102,
+            appName: "Google Chrome",
+            title: "Zoom Meeting — app.zoom.us",
+            processID: 200,
+            bundleIdentifier: "com.google.Chrome",
+            width: 960,
+            height: 640
+        )
+        let nativeZoomMeeting = CapturableWindowOption(
+            id: 201,
+            appName: "zoom.us",
+            title: "Zoom Meeting",
+            processID: 300,
+            bundleIdentifier: "us.zoom.xos",
+            width: 1280,
+            height: 800
+        )
+
+        // 1. Browser meeting window closed and only unrelated GitHub window remains -> MUST return nil (no hijack)
+        XCTAssertNil(
+            SystemMeetingCaptureService.selectSafeRebindCandidate(
+                previousAppName: "Google Chrome",
+                previousBundleID: "com.google.Chrome",
+                previousTitle: "Zoom Meeting — app.zoom.us",
+                candidates: [githubWindow]
+            )
+        )
+
+        // 2. Browser recreated Zoom window alongside a LARGER GitHub window -> MUST match Zoom by title, not size
+        let reboundBrowser = SystemMeetingCaptureService.selectSafeRebindCandidate(
+            previousAppName: "Google Chrome",
+            previousBundleID: "com.google.Chrome",
+            previousTitle: "Q4 Planning — app.zoom.us",
+            candidates: [githubWindow, zoomWebWindow]
+        )
+        XCTAssertEqual(reboundBrowser?.id, zoomWebWindow.id)
+
+        // 3. Dedicated native meeting app recreated its single window (e.g. lobby -> meeting) -> safely re-binds
+        let reboundNative = SystemMeetingCaptureService.selectSafeRebindCandidate(
+            previousAppName: "zoom.us",
+            previousBundleID: "us.zoom.xos",
+            previousTitle: "Zoom Workplace",
+            candidates: [nativeZoomMeeting]
+        )
+        XCTAssertEqual(reboundNative?.id, nativeZoomMeeting.id)
+    }
+
+    func testSelectiveFramingAndNormalizedCropRectMath() {
+        // 1. Convert dragged screen selection inside a Zoom window into window-relative [0,1] coords
+        let zoomWindowRect = CGRect(x: 100, y: 50, width: 1000, height: 800)
+        let draggedSlideArea = CGRect(x: 200, y: 150, width: 700, height: 500)
+        let norm = NormalizedCropRect.fromScreenRect(draggedSlideArea, inside: zoomWindowRect)
+        XCTAssertNotNil(norm)
+        XCTAssertEqual(norm!.x, 0.10, accuracy: 0.001)
+        XCTAssertEqual(norm!.y, 0.125, accuracy: 0.001)
+        XCTAssertEqual(norm!.width, 0.70, accuracy: 0.001)
+        XCTAssertEqual(norm!.height, 0.625, accuracy: 0.001)
+
+        // When window is resized to 2000x1600 pixels, the normalized rect tracks proportionally
+        let px = norm!.pixelRect(in: 2000, imageHeight: 1600)
+        XCTAssertEqual(px.origin.x, 200, accuracy: 1.0)
+        XCTAssertEqual(px.origin.y, 200, accuracy: 1.0)
+        XCTAssertEqual(px.size.width, 1400, accuracy: 1.0)
+        XCTAssertEqual(px.size.height, 1000, accuracy: 1.0)
+
+        // 2. hideBrowserChrome trims top 12% only for browsers, not native apps
+        let chromeCrop = SystemMeetingCaptureService.effectiveCropRect(
+            framing: .hideBrowserChrome,
+            lockedCropRect: nil,
+            isBrowser: true
+        )
+        XCTAssertEqual(chromeCrop?.y, 0.12)
+        XCTAssertEqual(chromeCrop?.height, 0.88)
+
+        XCTAssertNil(
+            SystemMeetingCaptureService.effectiveCropRect(
+                framing: .hideBrowserChrome,
+                lockedCropRect: nil,
+                isBrowser: false
+            )
+        )
+
+        // 3. lockedRegion returns the user's clamped custom viewport
+        let locked = SystemMeetingCaptureService.effectiveCropRect(
+            framing: .lockedRegion,
+            lockedCropRect: norm,
+            isBrowser: false
+        )
+        XCTAssertEqual(locked, norm)
+    }
+
+    func testFastMajorSlideFlipCommitsInOneSettledTickWithoutCatchingMidAnimation() {
+        // Rock-steady major slide flip on Balanced/Conservative commits in 1 tick so fast slides aren't missed
+        XCTAssertEqual(
+            SlideFrameFingerprint.requiredStableTicks(for: .balanced, isMajorSlideFlip: true, frameMotionRatio: 0.02),
+            1
+        )
+        XCTAssertEqual(
+            SlideFrameFingerprint.requiredStableTicks(for: .conservative, isMajorSlideFlip: true, frameMotionRatio: 0.03),
+            1
+        )
+        // Still animating (frameMotionRatio >= 0.06) -> keeps full stability wait
+        XCTAssertEqual(
+            SlideFrameFingerprint.requiredStableTicks(for: .balanced, isMajorSlideFlip: true, frameMotionRatio: 0.09),
+            AutoSlideSensitivity.balanced.stableTicksRequired
+        )
+        // Minor change -> keeps full stability wait
+        XCTAssertEqual(
+            SlideFrameFingerprint.requiredStableTicks(for: .balanced, isMajorSlideFlip: false, frameMotionRatio: 0.01),
+            AutoSlideSensitivity.balanced.stableTicksRequired
+        )
+    }
+
     func testMeetingSlideSnapshotIsStarredDefaultsFalseAndRoundTrips() throws {
         // Legacy JSON without isStarred decodes safely as false
         let legacyJSON = #"{"timestamp": 12.5, "imageFileName": "slide-1.png"}"#.data(using: .utf8)!

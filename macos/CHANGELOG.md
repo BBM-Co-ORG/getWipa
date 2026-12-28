@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+## [0.4.0-preview.9] - 2026-12-28
+
+### Added
+- **Selective Slide Framing (`Whole` / `No Chrome` / `Slide Area`):** Added window-anchored selective framing for both Auto Slide and manual/highlight captures — trim browser tabs/bookmarks automatically (**No Chrome**) or drag-lock a normalized **Slide Area** viewport that tracks window moves and resizes while excluding Zoom toolbars, Chrome chrome, and audience panels from both saved slides and change detection.
+- **Live Slide Monitor Strip & Visual Window Picker Thumbnails:** Added a live watching strip at the top of the Floating Slide Gallery showing a real-time mini-preview of the locked target, 🟢/🟡/🔴 live health status (`Watching`, `Hidden (skipping blank)`, `Window lost — pick one`), active framing badge, and 1-click **Change / Pick** button. Upgraded the Slide Window Picker with live thumbnails of open windows, multi-monitor Display chips in Full Screen mode, and a collapsible Advanced row for sensitivity/interval.
+
+### Improved
+- **Faster Major Slide-Flip Capture & Clean Target Switching:** Rock-steady full-slide flips (`changedRatio >= 0.35`, `frameMotionRatio < 0.06`) now commit after 1 settled tick (~2s instead of 4–6s) so fast presenter transitions aren't missed; switching target windows, displays, or framing immediately resets stale motion masks; and display `backingScaleFactor` now resolves per target screen across multi-monitor setups.
+
+### Fixed
+- **Blank/Black Capture Guard When Switching Away:** Added `SlideFrameFingerprint.isBlankOrBlackCanvas()` across every auto-capture tick (and full-res save) plus `CGWindowListCopyWindowInfo` occlusion detection so occluded or Picture-in-Picture browser/Zoom windows rendering a black inner canvas are skipped cleanly instead of polluting the slide deck.
+- **Wrong-Window Selection & Space-Switch Hijacking:** Restricted window enumeration and click-to-pick to normal app windows (`windowLayer == 0`), preserved exact `selectedWindowID` across macOS Spaces (`onScreenWindowsOnly: false`), replaced aggressive largest-window browser re-binding with conservative title-aware `selectSafeRebindCandidate`, removed random frontmost-window fallback in manual capture, and surfaced exact capture error messages in the HUD.
+
 ## [0.4.0-preview.8] - 2026-12-27
 
 ### Added
