@@ -26,6 +26,7 @@ final class LiveTranslationService: ObservableObject {
     @Published private(set) var latestOriginal: String = ""
     @Published private(set) var latestTranslated: String = ""
     @Published private(set) var liveDisplayEntry: LiveSubtitleEntry? = nil
+    @Published private(set) var currentSpeakerIndex: Int? = nil
     @Published private(set) var isUsingAppleStreaming: Bool = false
     @Published private(set) var isTranslatingLatest: Bool = false
     @Published private(set) var isSlowAIWarningVisible: Bool = false
@@ -51,7 +52,18 @@ final class LiveTranslationService: ObservableObject {
     private var pendingTasks: [UUID: Task<Void, Never>] = [:]
     private var partialTranslateTask: Task<Void, Never>? = nil
     private var lastPartialTranslatedText: String = ""
+    private var lastPartialTranslatedOutput: String = ""
     private var lastPartialTranslateAt: Date = .distantPast
+    /// Cached Apple `TranslationSession` (type-erased for macOS 14 deployment compatibility)
+    /// so we reuse one warm XPC session per language pair instead of spawning a new session every 280ms.
+    private var cachedAppleSessionPair: String = ""
+    private var cachedAppleSessionBox: Any? = nil
+    private var cachedInstalledPairs: Set<String> = []
+    /// Serializes concurrent `TranslationSession.translate` calls so partial + settled tasks
+    /// never overlap on the same XPC session (which triggers Apple's "Unable to Translate" error).
+    private var isAppleTranslateInFlight: Bool = false
+    /// Online TitaNet speaker centroids (192-dim L2-normalized vectors, up to 6 speakers per session).
+    private var liveSpeakerCentroids: [[Float]] = []
 
     private init() {
         Task { await refreshAppleAvailability() }
@@ -94,21 +106,20 @@ final class LiveTranslationService: ObservableObject {
         activeLease = lease
         lastError = nil
         entries = []
+        liveSpeakerCentroids = []
+        currentSpeakerIndex = nil
         latestOriginal = ""
         latestTranslated = ""
         isTranslatingLatest = false
         isPaused = false
         startedAt = Date()
 
-        let tempURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("wipa-live-subtitle-\(UUID().uuidString).m4a")
-        tempAudioURL = tempURL
-
+        // Stream-only system audio capture (zero disk writes, never hits Disk Full on long movies)
+        tempAudioURL = nil
         do {
-            try await SystemMeetingCaptureService.shared.startSystemAudioCapture(to: tempURL)
+            try await SystemMeetingCaptureService.shared.startSystemAudioStreamOnly()
         } catch {
             releaseLease()
-            cleanupTempAudio()
             lastError = error.localizedDescription
             statusNote = error.localizedDescription
             WipaCoordinator.shared.showHUDTransient(.error(error.localizedDescription))
@@ -149,8 +160,8 @@ final class LiveTranslationService: ObservableObject {
             LiveStreamingSpeechService.shared.onPartialUpdate = { [weak self] text, capturedAt, asrAt in
                 self?.handleStreamingPartial(text: text, audioCapturedAt: capturedAt, asrAt: asrAt)
             }
-            LiveStreamingSpeechService.shared.onClauseSettled = { [weak self] segment, timing in
-                self?.handleIncomingSegment(segment, timing: timing)
+            LiveStreamingSpeechService.shared.onClauseSettled = { [weak self] segment, timing, audioSamples in
+                self?.handleIncomingSegment(segment, timing: timing, audioSamples: audioSamples)
             }
             let started = await LiveStreamingSpeechService.shared.start(
                 sourceLanguage: settings.liveTranslateSourceLanguage,
@@ -165,8 +176,9 @@ final class LiveTranslationService: ObservableObject {
 
         isUsingAppleStreaming = false
         LiveMeetingTranscriptionService.shared.onSegmentSettled = nil
-        LiveMeetingTranscriptionService.shared.onSegmentSettledWithTiming = { [weak self] segment, timing in
-            self?.handleIncomingSegment(segment, timing: timing)
+        LiveMeetingTranscriptionService.shared.onSegmentSettledWithTiming = nil
+        LiveMeetingTranscriptionService.shared.onSegmentSettledWithAudio = { [weak self] segment, timing, audioSamples in
+            self?.handleIncomingSegment(segment, timing: timing, audioSamples: audioSamples)
         }
         LiveMeetingTranscriptionService.shared.start(
             source: .systemOnly,
@@ -202,6 +214,7 @@ final class LiveTranslationService: ObservableObject {
         LiveStreamingSpeechService.shared.stop()
         LiveMeetingTranscriptionService.shared.onSegmentSettled = nil
         LiveMeetingTranscriptionService.shared.onSegmentSettledWithTiming = nil
+        LiveMeetingTranscriptionService.shared.onSegmentSettledWithAudio = nil
         LiveMeetingTranscriptionService.shared.cancel()
         await SystemMeetingCaptureService.shared.stopSystemAudioCaptureAndDiscard()
         cleanupTempAudio()
@@ -211,6 +224,10 @@ final class LiveTranslationService: ObservableObject {
         isPaused = false
         isTranslatingLatest = false
         liveDisplayEntry = nil
+        liveSpeakerCentroids = []
+        currentSpeakerIndex = nil
+        lastPartialTranslatedText = ""
+        lastPartialTranslatedOutput = ""
         startedAt = nil
         statusNote = ""
         LiveSubtitleOverlayController.shared.hide()
@@ -219,6 +236,8 @@ final class LiveTranslationService: ObservableObject {
 
     func clearHistory() {
         entries.removeAll()
+        liveSpeakerCentroids.removeAll()
+        currentSpeakerIndex = nil
         latestOriginal = ""
         latestTranslated = ""
         liveDisplayEntry = nil
@@ -283,6 +302,8 @@ final class LiveTranslationService: ObservableObject {
             activeMeetingOnSegmentSettled = onExternalSegmentSettled
         }
         entries = []
+        liveSpeakerCentroids = []
+        currentSpeakerIndex = nil
         latestOriginal = ""
         latestTranslated = ""
         liveDisplayEntry = nil
@@ -312,13 +333,13 @@ final class LiveTranslationService: ObservableObject {
         LiveStreamingSpeechService.shared.onPartialUpdate = { [weak self] text, capturedAt, asrAt in
             self?.handleStreamingPartial(text: text, audioCapturedAt: capturedAt, asrAt: asrAt)
         }
-        LiveStreamingSpeechService.shared.onClauseSettled = { [weak self] rawSegment, timing in
+        LiveStreamingSpeechService.shared.onClauseSettled = { [weak self] rawSegment, timing, audioSamples in
             guard let self else { return }
             var seg = rawSegment
             seg.speaker = L10n.t("คู่สนทนา", "Participant")
             LiveMeetingTranscriptionService.shared.appendExternalSegment(seg)
             self.activeMeetingOnSegmentSettled?(seg)
-            self.handleIncomingSegment(seg, timing: timing)
+            self.handleIncomingSegment(seg, timing: timing, audioSamples: audioSamples)
         }
         let started = await LiveStreamingSpeechService.shared.start(
             sourceLanguage: settings.liveTranslateSourceLanguage,
@@ -355,10 +376,16 @@ final class LiveTranslationService: ObservableObject {
         isPaused = false
         isTranslatingLatest = false
         liveDisplayEntry = nil
+        liveSpeakerCentroids = []
+        currentSpeakerIndex = nil
+        lastPartialTranslatedText = ""
+        lastPartialTranslatedOutput = ""
     }
 
     func handleLanguageConfigChanged() {
         let settings = SettingsStore.shared.settings
+        lastPartialTranslatedText = ""
+        lastPartialTranslatedOutput = ""
         if settings.liveTranslationBackend == .appleOnDevice {
             isSlowAIWarningVisible = false
         }
@@ -461,6 +488,7 @@ final class LiveTranslationService: ObservableObject {
                 let doneAt = Date()
                 let trimmed = translated.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
+                    self.lastPartialTranslatedOutput = trimmed
                     self.latestTranslated = trimmed
                     self.isTranslatingLatest = false
                     self.liveDisplayEntry = LiveSubtitleEntry(
@@ -484,7 +512,7 @@ final class LiveTranslationService: ObservableObject {
 
     // MARK: - Segment Ingestion & Translation
 
-    func handleIncomingSegment(_ segment: TranscriptSegment, timing: LiveSegmentTiming? = nil) {
+    func handleIncomingSegment(_ segment: TranscriptSegment, timing: LiveSegmentTiming? = nil, audioSamples: [Float]? = nil) {
         guard mode != .idle else { return }
         let settings = SettingsStore.shared.settings
         if mode == .liveMeeting && !settings.enableLiveMeetingTranslation {
@@ -494,17 +522,31 @@ final class LiveTranslationService: ObservableObject {
         let original = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !original.isEmpty else { return }
 
+        // If the streaming partial ALREADY translated this exact clause milliseconds ago, reuse it immediately (0ms!)
+        let cachedPartialHit = (settings.liveTranslationBackend == .appleOnDevice
+            && !lastPartialTranslatedOutput.isEmpty
+            && lastPartialTranslatedText == original)
+
         let now = Date()
+        let inheritedSpeakerIdx = settings.enableLiveSpeakerDetection ? currentSpeakerIndex : nil
+        let initialSpeaker: String = {
+            if let idx = inheritedSpeakerIdx {
+                return L10n.t("ผู้พูด \(idx + 1)", "Speaker \(idx + 1)")
+            }
+            return segment.speaker
+        }()
         let entry = LiveSubtitleEntry(
             segmentID: segment.id,
             timestamp: segment.timestamp,
-            speaker: segment.speaker,
+            speaker: initialSpeaker,
+            speakerIndex: inheritedSpeakerIdx,
             originalText: original,
-            translatedText: nil,
-            isTranslating: true,
+            translatedText: cachedPartialHit ? lastPartialTranslatedOutput : nil,
+            isTranslating: !cachedPartialHit,
+            backendLabel: cachedPartialHit ? L10n.t("Apple ออฟไลน์", "Apple Offline") : nil,
             audioCapturedAt: timing?.audioCapturedAt ?? now,
             asrCompletedAt: timing?.asrCompletedAt ?? now,
-            translationCompletedAt: nil,
+            translationCompletedAt: cachedPartialHit ? now : nil,
             audioDurationMs: timing?.audioDurationMs
         )
         entries.append(entry)
@@ -512,6 +554,23 @@ final class LiveTranslationService: ObservableObject {
             entries.removeFirst(entries.count - 120)
         }
         latestOriginal = original
+
+        // Non-blocking TitaNet neural speaker-change detection (~20-40ms on localhost)
+        if settings.enableLiveSpeakerDetection, let samples = audioSamples, samples.count >= 12_800 {
+            let capturedEntryID = entry.id
+            let baseURL = settings.openThaiASRBaseURL
+            Task { [weak self] in
+                await self?.identifyLiveSpeaker(for: capturedEntryID, samples: samples, baseURL: baseURL)
+            }
+        }
+
+        if cachedPartialHit {
+            latestTranslated = lastPartialTranslatedOutput
+            isTranslatingLatest = false
+            liveDisplayEntry = entry
+            LiveMeetingTranscriptionService.shared.updateSegmentTranslation(id: segment.id, translatedText: lastPartialTranslatedOutput)
+            return
+        }
         // Keep previous translation visible (dimmed) until the new translation arrives so it never flickers blank
         isTranslatingLatest = true
         lastError = nil
@@ -607,9 +666,20 @@ final class LiveTranslationService: ObservableObject {
             ) {
                 return (appleResult, L10n.t("Apple ออฟไลน์", "Apple Offline"))
             }
-            // Graceful fallback to Wipa AI if Apple pack is not installed or pair is unsupported
+            // Retry once with a fresh Apple session before considering fallback
+            if let retryResult = await tryAppleOnDeviceTranslate(
+                text: text,
+                source: source,
+                target: target,
+                meetingID: meetingID
+            ) {
+                return (retryResult, L10n.t("Apple ออฟไลน์", "Apple Offline"))
+            }
+            // Only fall back to fast HTTP/Local AI providers — NEVER silently fall back to slow 10s CLI providers
             let aiSettings = settings.settings(for: .quickText)
-            if AIService.shared.effectiveProvider(settings: aiSettings) != .onDevice {
+            let effective = AIService.shared.effectiveProvider(settings: aiSettings)
+            let isSlowCLI = (effective == .agyCLI || effective == .claudeCLI || effective == .codexCLI || effective == .thClawsCLI)
+            if effective != .onDevice && !isSlowCLI {
                 let aiText = try await AIService.shared.translateLiveSubtitleLine(
                     text,
                     sourceLanguage: source,
@@ -624,8 +694,8 @@ final class LiveTranslationService: ObservableObject {
                 domain: "Wipa.LiveTranslate",
                 code: 2,
                 userInfo: [NSLocalizedDescriptionKey: L10n.t(
-                    "แพ็กภาษา Apple ออฟไลน์ยังไม่พร้อม — กดดาวน์โหลดแพ็กภาษา หรือสลับเป็น Wipa AI",
-                    "Apple offline language pack not ready — click Download Pack or switch to Wipa AI."
+                    "Apple ออฟไลน์แปลไม่สำเร็จชั่วคราว — กำลังรอท่อนถัดไป (หรือสลับเป็น Wipa AI)",
+                    "Apple offline translation temporarily unavailable — waiting for next turn."
                 )]
             )
         }
@@ -706,22 +776,45 @@ final class LiveTranslationService: ObservableObject {
             return text
         }
 
-        let availability = LanguageAvailability()
-        let status = await availability.status(from: srcLang, to: tgtLang)
-        guard status == .installed else {
-            if status == .supported {
-                appleAvailability = .downloadRequired
-            } else {
-                appleAvailability = .unsupported
+        let pairKey = "\(resolvedSourceID)->\(target.appleLocaleIdentifier)"
+        if !cachedInstalledPairs.contains(pairKey) {
+            let availability = LanguageAvailability()
+            let status = await availability.status(from: srcLang, to: tgtLang)
+            guard status == .installed else {
+                if status == .supported {
+                    appleAvailability = .downloadRequired
+                } else {
+                    appleAvailability = .unsupported
+                }
+                return nil
             }
-            return nil
+            cachedInstalledPairs.insert(pairKey)
         }
+
+        // Wait briefly if another Apple Translation call is already in flight on this session
+        var waitedMs = 0
+        while isAppleTranslateInFlight && waitedMs < 600 {
+            try? await Task.sleep(nanoseconds: 30_000_000)
+            if Task.isCancelled { return nil }
+            waitedMs += 30
+        }
+        guard !isAppleTranslateInFlight else { return nil }
+        isAppleTranslateInFlight = true
+        defer { isAppleTranslateInFlight = false }
 
         let started = Date()
         do {
             let translatedText: String
             if #available(macOS 26.0, *) {
-                let session = TranslationSession(installedSource: srcLang, target: tgtLang)
+                let session: TranslationSession
+                if cachedAppleSessionPair == pairKey, let existing = cachedAppleSessionBox as? TranslationSession {
+                    session = existing
+                } else {
+                    let fresh = TranslationSession(installedSource: srcLang, target: tgtLang)
+                    cachedAppleSessionPair = pairKey
+                    cachedAppleSessionBox = fresh
+                    session = fresh
+                }
                 let response = try await session.translate(text)
                 translatedText = response.targetText
             } else if let bridge = appleSessionTranslateBridge {
@@ -743,7 +836,14 @@ final class LiveTranslationService: ObservableObject {
             )
             appleAvailability = .installed
             return translatedText
+        } catch is CancellationError {
+            return nil
         } catch {
+            // Invalidate cached session so the next line opens a fresh connection
+            if cachedAppleSessionPair == pairKey {
+                cachedAppleSessionPair = ""
+                cachedAppleSessionBox = nil
+            }
             WipaLogger.shared.warning("LiveTranslate", "Apple On-Device translate failed: \(error.localizedDescription)")
             return nil
         }
@@ -772,6 +872,66 @@ final class LiveTranslationService: ObservableObject {
     }
 
     // MARK: - Cleanup
+
+    private func identifyLiveSpeaker(for entryID: UUID, samples: [Float], baseURL: String) async {
+        guard let rawVec = await OpenThaiStreamingService.shared.extractSpeakerEmbedding(pcm16k: samples, baseURL: baseURL),
+              !rawVec.isEmpty else { return }
+        let vec = Self.l2Normalize(rawVec)
+        let threshold: Float = 0.42
+
+        var bestIdx: Int? = nil
+        var bestSim: Float = -1.0
+        for (i, centroid) in liveSpeakerCentroids.enumerated() where centroid.count == vec.count {
+            let sim = Self.cosineSimilarity(vec, centroid)
+            if sim > bestSim {
+                bestSim = sim
+                bestIdx = i
+            }
+        }
+
+        let assignedIdx: Int
+        if let idx = bestIdx, bestSim >= threshold {
+            assignedIdx = idx
+            // Gently adapt centroid toward this speaker's voice
+            var updated = [Float](repeating: 0, count: vec.count)
+            for j in 0..<vec.count {
+                updated[j] = liveSpeakerCentroids[idx][j] * 0.85 + vec[j] * 0.15
+            }
+            liveSpeakerCentroids[idx] = Self.l2Normalize(updated)
+        } else if liveSpeakerCentroids.count < 6 {
+            assignedIdx = liveSpeakerCentroids.count
+            liveSpeakerCentroids.append(vec)
+        } else {
+            assignedIdx = bestIdx ?? 0
+        }
+
+        currentSpeakerIndex = assignedIdx
+        let label = L10n.t("ผู้พูด \(assignedIdx + 1)", "Speaker \(assignedIdx + 1)")
+        if let idx = entries.firstIndex(where: { $0.id == entryID }) {
+            entries[idx].speaker = label
+            entries[idx].speakerIndex = assignedIdx
+            if liveDisplayEntry?.id == entryID {
+                liveDisplayEntry?.speaker = label
+                liveDisplayEntry?.speakerIndex = assignedIdx
+            }
+        }
+    }
+
+    private nonisolated static func l2Normalize(_ v: [Float]) -> [Float] {
+        var normSq: Float = 0
+        for x in v { normSq += x * x }
+        let norm = sqrt(normSq)
+        guard norm > 1e-6 else { return v }
+        return v.map { $0 / norm }
+    }
+
+    private nonisolated static func cosineSimilarity(_ a: [Float], _ b: [Float]) -> Float {
+        var dot: Float = 0
+        for i in 0..<min(a.count, b.count) {
+            dot += a[i] * b[i]
+        }
+        return dot
+    }
 
     private func cancelAllTranslationTasks() {
         for (_, task) in pendingTasks {

@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import numpy as np
-from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
 try:
@@ -1402,6 +1402,25 @@ async def _handle_ws(ws: WebSocket):
             await ws.close(code=1011)
         except Exception:
             pass
+
+
+@app.post("/v1/speaker_embedding", dependencies=[Depends(_require_http_auth)])
+async def extract_speaker_embedding_raw(request: Request):
+    """Fast (~20-40ms) 192-dim TitaNet speaker embedding extraction from raw 16kHz mono Float32 PCM bytes
+    for real-time speaker-change detection in Live Video & Meeting Subtitles."""
+    raw = await request.body()
+    if not raw or len(raw) < 4 * 8000:  # require at least 0.5s of audio
+        return JSONResponse({"embedding": None})
+    trim_len = (len(raw) // 4) * 4
+    samples = np.frombuffer(raw[:trim_len], dtype=np.float32).copy()
+    try:
+        vec = await asyncio.to_thread(_extract_embedding_from_samples, samples)
+        if vec is None:
+            return JSONResponse({"embedding": None})
+        return JSONResponse({"embedding": [round(float(x), 5) for x in vec.tolist()]})
+    except Exception as exc:
+        logger.debug("Live speaker embedding skipped: %s", exc)
+        return JSONResponse({"embedding": None})
 
 
 @app.websocket("/v1/live")

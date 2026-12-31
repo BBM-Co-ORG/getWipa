@@ -480,6 +480,8 @@ struct AppSettings: Codable, Equatable {
     var liveSubtitleFontSize: Double = 16.0
     var liveSubtitleOpacity: Double = 0.88
     var showLiveSubtitleTiming: Bool = true
+    var liveSubtitlePauseSeconds: Double = 1.6
+    var enableLiveSpeakerDetection: Bool = true
     var usageCurrency: String = "THB"
     var customUsdToThb: Double = 0.0
 
@@ -502,7 +504,7 @@ struct AppSettings: Codable, Equatable {
         case enableAutoMeetingDetection, enableSilenceGuard, silenceGuardMinutes, silenceGuardAutoStop, maxRecordingHours, skipAutoSummarizeOnUnattendedStop, ignoredMeetingApps
         case mcpServerEnabled, mcpServerPort
         case monthlyBudgetUSD, enforceMonthlyBudgetCap, fallbackToLocalOnBudgetCap, enableLiveMeetingDigest, usageCurrency, customUsdToThb
-        case liveTranslationBackend, liveSubtitleASREngine, liveTranslateSourceLanguage, liveTranslateTargetLanguage, enableLiveMeetingTranslation, liveSubtitleFontSize, liveSubtitleOpacity, showLiveSubtitleTiming
+        case liveTranslationBackend, liveSubtitleASREngine, liveTranslateSourceLanguage, liveTranslateTargetLanguage, enableLiveMeetingTranslation, liveSubtitleFontSize, liveSubtitleOpacity, showLiveSubtitleTiming, liveSubtitlePauseSeconds, enableLiveSpeakerDetection
     }
 
     init() {}
@@ -611,6 +613,9 @@ struct AppSettings: Codable, Equatable {
         let rawSubOpacity = try c.decodeIfPresent(Double.self, forKey: .liveSubtitleOpacity) ?? 0.88
         liveSubtitleOpacity = max(0.45, min(1.0, rawSubOpacity))
         showLiveSubtitleTiming = try c.decodeIfPresent(Bool.self, forKey: .showLiveSubtitleTiming) ?? true
+        let rawPause = try c.decodeIfPresent(Double.self, forKey: .liveSubtitlePauseSeconds) ?? 1.6
+        liveSubtitlePauseSeconds = max(0.5, min(3.5, rawPause))
+        enableLiveSpeakerDetection = try c.decodeIfPresent(Bool.self, forKey: .enableLiveSpeakerDetection) ?? true
         let rawCurrency = try c.decodeIfPresent(String.self, forKey: .usageCurrency) ?? "THB"
         usageCurrency = (rawCurrency == "USD" || rawCurrency == "THB") ? rawCurrency : "THB"
         let rawRate = try c.decodeIfPresent(Double.self, forKey: .customUsdToThb) ?? 0.0

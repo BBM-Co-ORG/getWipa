@@ -16,9 +16,9 @@ final class LiveSubtitleOverlayController: ObservableObject {
     private var panel: NSPanel?
     private var hasUserMovedPanel: Bool = false
     private var moveObserver: NSObjectProtocol?
-    private let defaultWidth: CGFloat = 780
-    private let collapsedHeight: CGFloat = 166
-    private let expandedHeight: CGFloat = 370
+    private let defaultWidth: CGFloat = 800
+    private let collapsedHeight: CGFloat = 224
+    private let expandedHeight: CGFloat = 420
 
     private init() {}
 

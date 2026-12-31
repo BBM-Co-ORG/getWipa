@@ -2,7 +2,7 @@
 
 # Wipa — Complete User Guide (English)
 
-**Wipa** (`v0.4.0-preview.10`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and a 19-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
+**Wipa** (`v0.4.0-preview.11`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and a 19-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
 
 ---
 
@@ -157,11 +157,12 @@ Click the **Wipa icon in the macOS Menu Bar** to open the **Wipa Toolbox** — 2
 | **System** | **Mute Microphone**, **Keep Awake** (prevent display sleep) |
 
 ### Live Video Subtitles (Standalone Real-Time Dual-Language Bar)
-Launch **Live Video Subtitles** from the Toolbox to listen to any playing video (YouTube, Netflix, courses, webinars) without saving a full audio recording:
-- **Draggable Always-on-Top Bar:** Grab the 6-dot grip or any background area to move the translucent subtitle bar anywhere over your video; displays **Original** on top and **Target** translation underneath.
-- **Fast Real-Time Streaming (~1s) vs. Auto Mixed-Language:**
+Launch **Live Video Subtitles** from the Toolbox to listen to any playing video (YouTube, Netflix, VLC movies, courses, webinars) with **0 MB disk writes** (stream-only capture):
+- **Draggable Always-on-Top Rolling Bar:** Grab the 6-dot grip or any background area to move the translucent subtitle bar anywhere over your video; displays **2–3 rolling bilingual turns** (previous 1–2 turns dimmed above + active turn bright below) with full text wrap and auto-scroll.
+- **Configurable Pause Split (`⏱ 1.6s ▾`) & Live Speaker-Change Badges (`S1 / S2`):** Adjust the silence duration (`0.6s – 3.0s`) right on the bar to avoid mid-sentence cuts during dramatic movie pauses, and toggle real-time **TitaNet speaker-change detection** (`person.2.fill`) to color-code turns when voices change.
+- **Fast Real-Time Streaming (~1s) vs. Local Whisper:**
   - Pick an explicit source language (`EN`, `KO`, `JA`, `ZH`, `TH`, `VI`, `ES`, `FR`, `DE`) to use **Apple Speech Streaming (~1s)** with instant language switching and **Apple On-Device Translation (~0.15s, free offline on macOS 15+)** (includes a 1-click **Download Pack** button when a language pack is not yet installed).
-  - Pick **`Auto`** (or switch ASR to **Local Whisper**) for videos that switch between multiple languages mid-clip, or switch translator to **Wipa AI** for context-aware technical jargon.
+  - Pick **`Auto`** or switch ASR to **Local Whisper** for mixed-language clips or movies with heavy background music/soundtracks, and switch translator to **Wipa AI** for context-aware technical jargon.
 - **3-Stage Timing Telemetry (`clock` toggle), History & Save:** Toggle the clock icon to inspect per-line latency (`Audio → ASR → Trans • Total`), open the expandable bilingual history drawer to copy all lines, or click **Save** to store the bilingual transcript as a Wipa Library note.
 
 ---

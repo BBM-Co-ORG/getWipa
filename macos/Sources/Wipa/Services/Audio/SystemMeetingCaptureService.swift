@@ -91,6 +91,16 @@ final class SystemMeetingCaptureService: ObservableObject {
     // MARK: - System Audio Capture (Bot-Free via ScreenCaptureKit)
 
     func startSystemAudioCapture(to outputURL: URL) async throws {
+        try await startSystemAudioCaptureInternal(to: outputURL)
+    }
+
+    /// Starts ScreenCaptureKit system audio streaming without writing an `.m4a` file to disk
+    /// (used by standalone Live Video Subtitles so long movies use 0 MB disk and never hit Disk Full).
+    func startSystemAudioStreamOnly() async throws {
+        try await startSystemAudioCaptureInternal(to: nil)
+    }
+
+    private func startSystemAudioCaptureInternal(to outputURL: URL?) async throws {
         refreshPermissionStatus()
         guard isScreenCaptureAuthorized else {
             needsScreenCapturePermissionRecovery = true

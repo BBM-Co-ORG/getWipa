@@ -302,6 +302,51 @@ struct LiveSubtitleOverlayView: View {
             .background(Color.white.opacity(0.08))
             .clipShape(Capsule())
 
+            // Pause / Silence split duration picker (configurable 0.6s .. 3.0s)
+            Menu {
+                ForEach([0.6, 0.9, 1.2, 1.6, 2.2, 3.0], id: \.self) { sec in
+                    Button {
+                        settingsStore.settings.liveSubtitlePauseSeconds = sec
+                    } label: {
+                        HStack {
+                            Text(String(format: L10n.t("เงียบ %.1f วิ แล้วขึ้นท่อนใหม่", "Split after %.1fs pause"), sec))
+                            if abs(settings.liveSubtitlePauseSeconds - sec) < 0.05 {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "timer")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(String(format: "%.1fs", settings.liveSubtitlePauseSeconds))
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                }
+                .foregroundStyle(Color.white.opacity(0.84))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(Color.white.opacity(0.09))
+                .clipShape(Capsule())
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help(L10n.t("ปรับความยาวช่วงเงียบก่อนตัดขึ้นท่อนใหม่ (ค่ามากขึ้น = ไม่ตัดกลางประโยค)", "Adjust pause duration before splitting a new subtitle turn"))
+
+            // Speaker-change detection toggle (TitaNet on localhost)
+            Button {
+                settingsStore.settings.enableLiveSpeakerDetection.toggle()
+            } label: {
+                Image(systemName: settings.enableLiveSpeakerDetection ? "person.2.fill" : "person.2")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(settings.enableLiveSpeakerDetection ? Color(nsColor: NSColor(hex: 0xF472B6)) : Color.white.opacity(0.68))
+                    .padding(5)
+                    .background(settings.enableLiveSpeakerDetection ? Color(nsColor: NSColor(hex: 0xEC4899)).opacity(0.20) : Color.white.opacity(0.08))
+                    .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("เปิด/ปิดการตรวจจับเปลี่ยนคนพูดด้วย TitaNet", "Toggle real-time speaker-change detection (TitaNet)"))
+
             // Timing telemetry toggle (show 3-stage timestamps: Audio -> ASR -> Translate)
             Button {
                 settingsStore.settings.showLiveSubtitleTiming.toggle()
@@ -376,11 +421,11 @@ struct LiveSubtitleOverlayView: View {
         }
     }
 
-    // MARK: - Live Dual-Language Subtitle Display
+    // MARK: - Live Dual-Language Subtitle Display (Rolling 2-3 Turns + Wrap & Auto-Scroll)
 
     private var subtitleBody: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if liveTranslate.latestOriginal.isEmpty {
+            if liveTranslate.latestOriginal.isEmpty && liveTranslate.entries.isEmpty {
                 HStack(spacing: 8) {
                     ProgressView()
                         .controlSize(.small)
@@ -395,69 +440,55 @@ struct LiveSubtitleOverlayView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             } else {
-                // Original Language Line
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(settings.liveTranslateSourceLanguage.shortCode)
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.6))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Color.white.opacity(0.1))
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                // Show up to 2 previous settled turns (dimmed) + current active turn (bright) inside a wrapping auto-scrolling ScrollView
+                let hasUnsavedActivePartial: Bool = {
+                    guard !liveTranslate.latestOriginal.isEmpty else { return false }
+                    return liveTranslate.entries.last?.originalText != liveTranslate.latestOriginal
+                }()
+                let settledTailCount = hasUnsavedActivePartial ? 2 : 3
+                let recentSettled = Array(liveTranslate.entries.suffix(settledTailCount))
+                let scrollTrigger = "\(liveTranslate.entries.count)-\(liveTranslate.latestOriginal.count)-\(liveTranslate.latestTranslated.count)"
 
-                    Text(liveTranslate.latestOriginal)
-                        .font(.system(size: max(12, settings.liveSubtitleFontSize - 2), weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.82))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                // Target Language Line
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(settings.liveTranslateTargetLanguage.shortCode)
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Color(nsColor: NSColor(hex: 0x38BDF8)))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Color(nsColor: NSColor(hex: 0x0EA5E9)).opacity(0.22))
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
-
-                    if !liveTranslate.latestTranslated.isEmpty {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(liveTranslate.latestTranslated)
-                                .font(.system(size: settings.liveSubtitleFontSize + 1, weight: .semibold))
-                                .foregroundStyle(Color(nsColor: NSColor(hex: 0xF8FAFC)).opacity(liveTranslate.isTranslatingLatest ? 0.65 : 1.0))
-                                .lineSpacing(2)
-                                .lineLimit(3)
-                                .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            if liveTranslate.isTranslatingLatest {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .scaleEffect(0.65)
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: true) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(Array(recentSettled.enumerated()), id: \.element.id) { idx, entry in
+                                let isCurrentLatest = !hasUnsavedActivePartial && idx == recentSettled.count - 1
+                                subtitleTurnRow(
+                                    original: entry.originalText,
+                                    translated: entry.translatedText,
+                                    isTranslating: entry.isTranslating,
+                                    speakerIndex: entry.speakerIndex,
+                                    speakerLabel: entry.speaker,
+                                    isCurrent: isCurrentLatest
+                                )
                             }
-                        }
-                    } else if liveTranslate.isTranslatingLatest {
-                        HStack(spacing: 6) {
-                            ProgressView()
-                                .controlSize(.small)
-                                .scaleEffect(0.72)
-                            Text(L10n.t("กำลังแปล...", "Translating..."))
-                                .font(.system(size: settings.liveSubtitleFontSize - 1, weight: .medium))
-                                .foregroundStyle(Color(nsColor: NSColor(hex: 0x7DD3FC)).opacity(0.85))
+
+                            if hasUnsavedActivePartial {
+                                subtitleTurnRow(
+                                    original: liveTranslate.latestOriginal,
+                                    translated: liveTranslate.latestTranslated.isEmpty ? nil : liveTranslate.latestTranslated,
+                                    isTranslating: liveTranslate.isTranslatingLatest,
+                                    speakerIndex: liveTranslate.currentSpeakerIndex,
+                                    speakerLabel: nil,
+                                    isCurrent: true
+                                )
+                            }
+
+                            Color.clear
+                                .frame(height: 1)
+                                .id("live_subtitle_bottom")
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    } else if let err = liveTranslate.lastError {
-                        Text(err)
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.orange)
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .onChange(of: scrollTrigger) { _, _ in
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            proxy.scrollTo("live_subtitle_bottom", anchor: .bottom)
+                        }
                     }
                 }
 
-                // 3-Stage Timing Telemetry Strip for the latest turn (supports both live streaming partials and settled turns)
+                // 3-Stage Timing Telemetry Strip for the latest turn
                 if settings.showLiveSubtitleTiming,
                    let latest = liveTranslate.liveDisplayEntry ?? liveTranslate.entries.last {
                     timingBadgeRow(for: latest)
@@ -466,6 +497,99 @@ struct LiveSubtitleOverlayView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private func speakerBadgeColor(for index: Int) -> Color {
+        let palette: [UInt32] = [0x38BDF8, 0xF472B6, 0x34D399, 0xFBBF24, 0xA78BFA, 0xFB7185]
+        return Color(nsColor: NSColor(hex: palette[abs(index) % palette.count]))
+    }
+
+    private func subtitleTurnRow(
+        original: String,
+        translated: String?,
+        isTranslating: Bool,
+        speakerIndex: Int?,
+        speakerLabel: String?,
+        isCurrent: Bool
+    ) -> some View {
+        let dimFactor: Double = isCurrent ? 1.0 : 0.62
+        let origSize = max(12, settings.liveSubtitleFontSize - (isCurrent ? 2 : 3))
+        let transSize = settings.liveSubtitleFontSize + (isCurrent ? 1 : -1)
+
+        return VStack(alignment: .leading, spacing: 3) {
+            // Original Language Line (wraps freely, never clipped)
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                if settings.enableLiveSpeakerDetection, let spkIdx = speakerIndex {
+                    let spkColor = speakerBadgeColor(for: spkIdx)
+                    Text("S\(spkIdx + 1)")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(spkColor)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(spkColor.opacity(0.20))
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                } else {
+                    Text(settings.liveTranslateSourceLanguage.shortCode)
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.6))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.white.opacity(0.1))
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                }
+
+                Text(original)
+                    .font(.system(size: origSize, weight: isCurrent ? .medium : .regular))
+                    .foregroundStyle(Color.white.opacity(0.84 * dimFactor))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            // Target Language Line (wraps freely, never clipped)
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Text(settings.liveTranslateTargetLanguage.shortCode)
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color(nsColor: NSColor(hex: 0x38BDF8)).opacity(dimFactor))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Color(nsColor: NSColor(hex: 0x0EA5E9)).opacity(0.22 * dimFactor))
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+
+                if let trans = translated, !trans.isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(trans)
+                            .font(.system(size: transSize, weight: isCurrent ? .semibold : .medium))
+                            .foregroundStyle(Color(nsColor: NSColor(hex: 0xF8FAFC)).opacity((isTranslating && isCurrent ? 0.72 : 1.0) * dimFactor))
+                            .lineSpacing(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if isTranslating && isCurrent {
+                            ProgressView()
+                                .controlSize(.small)
+                                .scaleEffect(0.62)
+                        }
+                    }
+                } else if isTranslating && isCurrent {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                            .scaleEffect(0.7)
+                        Text(L10n.t("กำลังแปล...", "Translating..."))
+                            .font(.system(size: max(12, settings.liveSubtitleFontSize - 1), weight: .medium))
+                            .foregroundStyle(Color(nsColor: NSColor(hex: 0x7DD3FC)).opacity(0.85))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else if isCurrent, let err = liveTranslate.lastError {
+                    Text(err)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
     }
 
     private func timingBadgeRow(for entry: LiveSubtitleEntry) -> some View {

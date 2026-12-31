@@ -4,8 +4,8 @@ import ScreenCaptureKit
 import CoreMedia
 
 final class SystemAudioWriterOutput: NSObject, SCStreamOutput, SCStreamDelegate {
-    private let assetWriter: AVAssetWriter
-    private let audioInput: AVAssetWriterInput
+    private let assetWriter: AVAssetWriter?
+    private let audioInput: AVAssetWriterInput?
     private var hasStartedSession = false
     private var lastAppendedPTS: CMTime = .invalid
     private var hasReportedWriterFailure = false
@@ -27,24 +27,32 @@ final class SystemAudioWriterOutput: NSObject, SCStreamOutput, SCStreamDelegate 
     private var pcmBatch: [Float] = []
     private let pcmBatchTargetSamples = 2400 // ~150ms at 16kHz to avoid ~100+ MainActor hops/sec
 
-    init(outputURL: URL) throws {
-        if FileManager.default.fileExists(atPath: outputURL.path) {
-            try? FileManager.default.removeItem(at: outputURL)
-        }
-        self.assetWriter = try AVAssetWriter(outputURL: outputURL, fileType: .m4a)
-        // Flush fragmented MP4 headers periodically so recorded audio remains playable
-        // even if writing is interrupted (e.g. Disk Full or unexpected app termination).
-        self.assetWriter.movieFragmentInterval = CMTime(seconds: 10, preferredTimescale: 600)
-        let settings: [String: Any] = [
-            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-            AVSampleRateKey: 48000,
-            AVNumberOfChannelsKey: 2,
-            AVEncoderBitRateKey: 128000
-        ]
-        self.audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
-        self.audioInput.expectsMediaDataInRealTime = true
-        if assetWriter.canAdd(audioInput) {
-            assetWriter.add(audioInput)
+    init(outputURL: URL?) throws {
+        if let outputURL {
+            if FileManager.default.fileExists(atPath: outputURL.path) {
+                try? FileManager.default.removeItem(at: outputURL)
+            }
+            let writer = try AVAssetWriter(outputURL: outputURL, fileType: .m4a)
+            // Flush fragmented MP4 headers periodically so recorded audio remains playable
+            // even if writing is interrupted (e.g. Disk Full or unexpected app termination).
+            writer.movieFragmentInterval = CMTime(seconds: 10, preferredTimescale: 600)
+            let settings: [String: Any] = [
+                AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+                AVSampleRateKey: 48000,
+                AVNumberOfChannelsKey: 2,
+                AVEncoderBitRateKey: 128000
+            ]
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
+            input.expectsMediaDataInRealTime = true
+            if writer.canAdd(input) {
+                writer.add(input)
+            }
+            self.assetWriter = writer
+            self.audioInput = input
+        } else {
+            // Stream-only mode (e.g. standalone Live Video Subtitles): zero disk writes, never hits Disk Full
+            self.assetWriter = nil
+            self.audioInput = nil
         }
         super.init()
     }
@@ -68,6 +76,11 @@ final class SystemAudioWriterOutput: NSObject, SCStreamOutput, SCStreamDelegate 
                 pcmBatch.removeAll(keepingCapacity: true)
                 onPCMMono16k(batch)
             }
+        }
+
+        guard let assetWriter, let audioInput else {
+            sampleCount += 1
+            return
         }
 
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
@@ -243,6 +256,9 @@ final class SystemAudioWriterOutput: NSObject, SCStreamOutput, SCStreamDelegate 
             let batch = pcmBatch
             pcmBatch.removeAll(keepingCapacity: false)
             onPCMMono16k?(batch)
+        }
+        guard let assetWriter, let audioInput else {
+            return (false, sampleCount)
         }
         guard hasStartedSession, assetWriter.status == .writing else {
             // Only cancelWriting() (which deletes the output file) when no audio was written.

@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [0.4.0-preview.11] - 2027-01-01
+
+### Added
+- **Rolling 2–3 Turn Live Subtitles with Full Wrap & Auto-Scroll:** Upgraded the floating Live Video Subtitles panel to show the previous 1–2 settled turns (subtly dimmed) above the active turn inside an auto-scrolling `ScrollView` with full text wrapping (no `...` clipping on long sentences).
+- **Configurable Pause Split Duration (`0.6s – 3.0s`):** Added a live pause timer picker (`⏱ 1.6s ▾`) on the subtitle bar (default `1.6s`, max clause length `220` chars) so users can prevent premature mid-sentence cuts in movies and dramas — tuning both Apple Speech Streaming and Local Whisper VAD live.
+- **Real-Time Speaker-Change Detection (`TitaNet`):** Added a fast local `POST /v1/speaker_embedding` endpoint in `openthai_asr_server.py` (~20–40ms) and a toggleable speaker detector (`person.2.fill`) that color-codes live subtitle turns (`S1`, `S2`, `S3`...) when the voice changes.
+
+### Fixed
+- **Zero-Disk Stream-Only Capture for Standalone Video Subtitles:** Added `SystemMeetingCaptureService.startSystemAudioStreamOnly()` (`outputURL: nil`) so watching long movies writes **0 MB** to disk and never fails with `AVAssetWriter: Disk Full`.
+- **Eliminated Apple Speech & Apple Translation Freezes:** Added restart cooldown + 10-second audio-active watchdog in `LiveStreamingSpeechService`, anchored `extractUncommittedTail` on trailing words so text-shrinking revisions never stall new words, serialized and cached a single warm `TranslationSession` per language pair (with 0ms reuse of just-translated partials) to prevent `Unable to Translate` errors, and prevented silent fallback to slow CLI providers (`agy_cli` / `claude_cli` / `codex_cli`).
+
 ## [0.4.0-preview.10] - 2026-12-31
 
 ### Added

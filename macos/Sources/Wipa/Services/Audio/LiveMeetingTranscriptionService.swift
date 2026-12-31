@@ -75,13 +75,20 @@ final class LiveMeetingTranscriptionService: ObservableObject {
 
     var onSegmentSettled: ((TranscriptSegment) -> Void)?
     var onSegmentSettledWithTiming: ((TranscriptSegment, LiveSegmentTiming) -> Void)?
+    var onSegmentSettledWithAudio: ((TranscriptSegment, LiveSegmentTiming, [Float]) -> Void)?
 
     private let sampleRate: Double = 16_000.0
     private let speechRMSThreshold: Float = 0.005
     private var chunkProfile: ChunkProfile = .meeting
     private var minSpeechSeconds: Double { chunkProfile.minSpeechSeconds }
     private var minChunkSeconds: Double { chunkProfile.minChunkSeconds }
-    private var silenceSplitSeconds: Double { chunkProfile.silenceSplitSeconds }
+    private var silenceSplitSeconds: Double {
+        if chunkProfile == .liveSubtitle {
+            // Scale Whisper VAD pause threshold with user's Pause setting (clamped 0.30s..1.80s)
+            return max(0.30, min(1.80, SettingsStore.shared.settings.liveSubtitlePauseSeconds * 0.45))
+        }
+        return chunkProfile.silenceSplitSeconds
+    }
     private var maxChunkSeconds: Double { chunkProfile.maxChunkSeconds }
     private let overlapSeconds: Double = 0.25
     private var sourceLanguageOverride: LiveSubtitleSourceLanguage? = nil
@@ -436,6 +443,7 @@ final class LiveMeetingTranscriptionService: ObservableObject {
                 statusNote = L10n.t("ถอดสดแล้ว \(segments.count) ท่อน", "\(segments.count) live turns transcribed")
                 onSegmentSettled?(segment)
                 onSegmentSettledWithTiming?(segment, timing)
+                onSegmentSettledWithAudio?(segment, timing, job.samples)
             } catch {
                 statusNote = L10n.t("ถอดช่วง \(Self.formatTimestamp(job.startTime)) ไม่สำเร็จ", "Chunk failed at \(Self.formatTimestamp(job.startTime))")
                 WipaLogger.shared.warning("LiveMeetingASR", "Chunk transcription failed at \(Self.formatTimestamp(job.startTime)): \(error.localizedDescription)")

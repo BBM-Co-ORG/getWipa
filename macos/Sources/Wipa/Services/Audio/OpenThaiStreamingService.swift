@@ -1247,6 +1247,34 @@ final class OpenThaiStreamingService: ObservableObject {
         return total
     }
 
+    /// Fast (~20-40ms) 192-dim TitaNet speaker embedding extraction from raw 16kHz mono Float32 PCM
+    /// for real-time speaker-change detection during Live Video & Meeting Subtitles.
+    func extractSpeakerEmbedding(pcm16k: [Float], baseURL: String) async -> [Float]? {
+        guard serverReachable, pcm16k.count >= 12_800 else { return nil }
+        let trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let url = URL(string: "\(trimmedBase)/v1/speaker_embedding") else { return nil }
+
+        // Cap at 4.0s (64,000 samples) to keep latency ~20-40ms
+        let slice = pcm16k.count > 64_000 ? Array(pcm16k.suffix(64_000)) : pcm16k
+        let body = slice.withUnsafeBufferPointer { Data(buffer: $0) }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 1.5
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.httpBody = body
+
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            struct EmbeddingResp: Decodable { let embedding: [Float]? }
+            let decoded = try JSONDecoder().decode(EmbeddingResp.self, from: data)
+            return decoded.embedding
+        } catch {
+            return nil
+        }
+    }
+
     // MARK: - Helpers
 
     private func makeWebSocketURL(from baseURL: String, path: String) throws -> URL {

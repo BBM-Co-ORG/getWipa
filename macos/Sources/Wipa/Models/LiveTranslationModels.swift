@@ -216,6 +216,7 @@ struct LiveSubtitleEntry: Identifiable, Codable, Equatable, Sendable {
     var segmentID: UUID
     var timestamp: String
     var speaker: String
+    var speakerIndex: Int? = nil
     var originalText: String
     var translatedText: String? = nil
     var isTranslating: Bool = false
