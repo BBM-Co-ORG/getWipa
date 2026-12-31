@@ -44,9 +44,10 @@ enum WipaToolboxToolID: String, CaseIterable, Identifiable, Codable {
     case captureSlideWindow = "capture_slide_window"
     case captureSlideArea = "capture_slide_area"
 
-    // AI Assistant & Utilities (2)
+    // AI Assistant & Utilities (3)
     case voiceAssistant = "voice_assistant"
     case quickTranslate = "quick_translate"
+    case liveVideoTranslate = "live_video_translate"
 
     // Export & Share (2)
     case copySummaryChat = "copy_summary_chat"
@@ -70,6 +71,7 @@ enum WipaToolboxToolID: String, CaseIterable, Identifiable, Codable {
             Self.captureSlideWindow.rawValue,
             Self.voiceAssistant.rawValue,
             Self.quickTranslate.rawValue,
+            Self.liveVideoTranslate.rawValue,
             Self.muteMicrophone.rawValue,
             Self.keepAwake.rawValue
         ]
@@ -83,7 +85,7 @@ enum WipaToolboxToolID: String, CaseIterable, Identifiable, Codable {
             return .meetings
         case .recognizeTextOCR, .captureSlideFull, .captureSlideWindow, .captureSlideArea:
             return .capture
-        case .voiceAssistant, .quickTranslate:
+        case .voiceAssistant, .quickTranslate, .liveVideoTranslate:
             return .assistant
         case .copySummaryChat, .draftFollowUpEmail:
             return .export
@@ -109,6 +111,7 @@ enum WipaToolboxToolID: String, CaseIterable, Identifiable, Codable {
         case .captureSlideArea: return L10n.t("ลากครอบภาพ", "Capture Area")
         case .voiceAssistant: return L10n.t("ผู้ช่วยวิภา", "Voice Assistant")
         case .quickTranslate: return L10n.t("แปลข้อความ", "Quick Translate")
+        case .liveVideoTranslate: return L10n.t("ซับแปลวิดีโอสด", "Live Video Subtitles")
         case .copySummaryChat: return L10n.t("สรุปส่งแชท", "Chat Summary")
         case .draftFollowUpEmail: return L10n.t("ร่างอีเมลประชุม", "Follow-Up Email")
         case .muteMicrophone: return L10n.t("ปิด/เปิดไมค์", "Mute Mic")
@@ -148,6 +151,8 @@ enum WipaToolboxToolID: String, CaseIterable, Identifiable, Codable {
             return L10n.t("พูดสั่งสร้างงาน Reminders, Calendar, ร่างอีเมล หรือโน้ต", "Speak to create Reminders, Calendar events, or notes")
         case .quickTranslate:
             return L10n.t("แปลข้อความใน Clipboard ไทย ↔ อังกฤษ อัตโนมัติด้วย AI", "Auto-translate clipboard text between Thai and English")
+        case .liveVideoTranslate:
+            return L10n.t("ฟังเสียงวิดีโอที่กำลังเล่น แล้วขึ้นซับ 2 ภาษา (ต้นฉบับ + คำแปล) แบบเรียลไทม์", "Listen to playing video audio and show real-time dual-language subtitles")
         case .copySummaryChat:
             return L10n.t("คัดลอกสรุปประชุมล่าสุดรูปแบบพร้อมส่ง LINE / Slack", "Copy latest meeting summary formatted for LINE / Slack")
         case .draftFollowUpEmail:
@@ -176,6 +181,7 @@ enum WipaToolboxToolID: String, CaseIterable, Identifiable, Codable {
         case .captureSlideArea: return "crop"
         case .voiceAssistant: return "cpu.fill"
         case .quickTranslate: return "character.book.closed.fill"
+        case .liveVideoTranslate: return "captions.bubble.fill"
         case .copySummaryChat: return "bubble.left.and.bubble.right.fill"
         case .draftFollowUpEmail: return "envelope.fill"
         case .muteMicrophone: return "mic.slash.fill"
@@ -215,6 +221,8 @@ enum WipaToolboxToolID: String, CaseIterable, Identifiable, Codable {
             return [Color(nsColor: NSColor(hex: 0xF97316)), Color(nsColor: NSColor(hex: 0xD97706))]
         case .quickTranslate:
             return [Color(nsColor: NSColor(hex: 0x3B82F6)), Color(nsColor: NSColor(hex: 0x7C3AED))]
+        case .liveVideoTranslate:
+            return [Color(nsColor: NSColor(hex: 0x0EA5E9)), Color(nsColor: NSColor(hex: 0x6366F1))]
         case .copySummaryChat:
             return [Color(nsColor: NSColor(hex: 0x22C55E)), Color(nsColor: NSColor(hex: 0x059669))]
         case .draftFollowUpEmail:
@@ -243,6 +251,7 @@ enum WipaToolboxToolID: String, CaseIterable, Identifiable, Codable {
         case .captureSlideArea: return "capture area crop region slide screenshot ลากครอบ สไลด์"
         case .voiceAssistant: return "assistant agent reminder calendar mail shortcut ผู้ช่วยวิภา สั่งงาน"
         case .quickTranslate: return "translate thai english clipboard แปลภาษา แปลข้อความ อังกฤษ ไทย"
+        case .liveVideoTranslate: return "live subtitle video translate dual caption youtube movie japanese korean chinese thai english ซับไตเติล แปลวิดีโอ แปลสด 2 ภาษา ญี่ปุ่น เกาหลี จีน"
         case .copySummaryChat: return "summary line slack chat copy export สรุปประชุม ส่งแชท"
         case .draftFollowUpEmail: return "email mail follow up draft summary ร่างอีเมล ติดตามผล"
         case .muteMicrophone: return "mute mic microphone silence audio ปิดไมค์ เปิดไมค์ ไมโครโฟน"

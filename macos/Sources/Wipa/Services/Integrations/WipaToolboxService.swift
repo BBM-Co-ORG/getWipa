@@ -49,6 +49,8 @@ final class WipaToolboxService: ObservableObject {
             return coordinator.isAgentVoiceRecordingActive
         case .quickTranslate:
             return isTranslating
+        case .liveVideoTranslate:
+            return LiveTranslationService.shared.isStandaloneActive
         case .muteMicrophone:
             return isMicrophoneMuted
         case .keepAwake:
@@ -212,6 +214,10 @@ final class WipaToolboxService: ObservableObject {
 
         case .quickTranslate:
             Task { await runQuickTranslateClipboard() }
+
+        case .liveVideoTranslate:
+            dismissPopover?()
+            Task { await LiveTranslationService.shared.toggleStandalone() }
 
         case .copySummaryChat:
             if let meeting = targetMeeting(in: store) {

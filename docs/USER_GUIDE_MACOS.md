@@ -2,7 +2,7 @@
 
 # Wipa — Complete User Guide (English)
 
-**Wipa** (`v0.4.0-preview.9`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and a 19-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
+**Wipa** (`v0.4.0-preview.10`) is a native macOS **Voice Intelligence** application unifying Quick Dictate, Bot-Free Meeting Intelligence, Wipa Assistant, and a 19-tool Menu Bar Toolbox — built for mixed Thai-English workflows with live **English / Thai** UI switching and optional offline AI models.
 
 ---
 
@@ -99,7 +99,7 @@ open build/Wipa.app
   - **`⏸ / ▶`** Pause / Resume
   - **`★`** Bookmark Highlight (`⌘⇧H`)
   - **`📷 Slide | 🗂 | ▾`** Capture Slide (`⌥S`), toggle the **Live Slide Gallery** ON/OFF (newest-first thumbnails with **Star**, Open Full, and confirmed Delete), and open the Mode/Window picker
-  - **Expandable Live Caption Drawer:** Toggle live captions directly from the mini-bar, or expand the main window for the full-pane live transcript with **Oldest / Newest** sort toggle.
+  - **Expandable Live Caption Drawer & Real-Time Bilingual Translation:** Toggle live captions and **Live Translate** directly from the mini-bar or the Live Meeting header — choose Source Language (`Auto`, `EN`, `TH`, `JA`, `KO`, `ZH`, etc.), Target Language (`TH`, `EN`, `JA`, `KO`, `ZH`), **Apple Live Stream (~1s)** vs. **Local Whisper**, **Apple Offline (~0.15s)** vs. **Wipa AI**, and optional **3-stage timing**. Every settled clause is saved with its `translatedText` into the Meeting Note alongside full audio, slides, and summary.
   - **`✕`** Cancel & discard recording (always asks confirmation first)
   - **`■ Stop`** Stop recording, restore main window, and generate summary
   - **`⤢ / ⤡`** Toggle show/hide main Wipa window
@@ -143,18 +143,26 @@ Press **`⌥A`** globally or open **Wipa Assistant (`⌘3`)** to run macOS actio
 
 ---
 
-## 5. Wipa Toolbox (19-Tool Menu Bar UI)
+## 5. Wipa Toolbox (20-Tool Menu Bar UI)
 
-Click the **Wipa icon in the macOS Menu Bar** to open the **Wipa Toolbox** — 19 quick-access tools organized into 6 categories with pinning, recent history, grid/list toggle, shortcut hints, and readiness-aware guards:
+Click the **Wipa icon in the macOS Menu Bar** to open the **Wipa Toolbox** — 20 quick-access tools organized into 6 categories with pinning, recent history, grid/list toggle, shortcut hints, and readiness-aware guards:
 
 | Category | Tools |
 |---|---|
 | **Voice** | Quick Dictate, AI Prompt Dictate, **Prompt Enhancer**, Voice Edit Selection, Copy Last Dictation |
 | **Meetings** | Record Meeting (Mic + System), Record System Audio, Record Voice Memo, Import Audio |
 | **Capture & OCR** | **Screen OCR** (drag-to-copy text from any screen), Capture Slide (Full / Window / Area) |
-| **Assistant** | Voice Assistant, **Quick Translate** |
+| **Assistant** | Voice Assistant, **Quick Translate**, **Live Video Subtitles** |
 | **Export** | Copy Summary for Chat, Draft Follow-Up Email |
 | **System** | **Mute Microphone**, **Keep Awake** (prevent display sleep) |
+
+### Live Video Subtitles (Standalone Real-Time Dual-Language Bar)
+Launch **Live Video Subtitles** from the Toolbox to listen to any playing video (YouTube, Netflix, courses, webinars) without saving a full audio recording:
+- **Draggable Always-on-Top Bar:** Grab the 6-dot grip or any background area to move the translucent subtitle bar anywhere over your video; displays **Original** on top and **Target** translation underneath.
+- **Fast Real-Time Streaming (~1s) vs. Auto Mixed-Language:**
+  - Pick an explicit source language (`EN`, `KO`, `JA`, `ZH`, `TH`, `VI`, `ES`, `FR`, `DE`) to use **Apple Speech Streaming (~1s)** with instant language switching and **Apple On-Device Translation (~0.15s, free offline on macOS 15+)** (includes a 1-click **Download Pack** button when a language pack is not yet installed).
+  - Pick **`Auto`** (or switch ASR to **Local Whisper**) for videos that switch between multiple languages mid-clip, or switch translator to **Wipa AI** for context-aware technical jargon.
+- **3-Stage Timing Telemetry (`clock` toggle), History & Save:** Toggle the clock icon to inspect per-line latency (`Audio → ASR → Trans • Total`), open the expandable bilingual history drawer to copy all lines, or click **Save** to store the bilingual transcript as a Wipa Library note.
 
 ---
 

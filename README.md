@@ -8,7 +8,7 @@
 
 ---
 
-## Key Capabilities (v0.4.0-preview.9)
+## Key Capabilities (v0.4.0-preview.10)
 
 ### 1. Quick Dictate (`Right ⌥` Hold-to-Talk / `⌥D`)
 - **Hold-to-Talk & Hands-Free Lock:** Hold **Right `⌥`** (configurable to `Fn`, Right `⌘`, or Right `⌃`) to speak and release to polish & paste instantly — or double-tap to lock hands-free recording. Press `Esc` anytime to cancel.
@@ -20,6 +20,7 @@
 ### 2. Bot-Free Voice Notes & Meetings (`⌘⇧R`)
 - **3 Bot-Free Audio Modes:** **Mic + System**, **System Only** (via Apple `ScreenCaptureKit` — works even with headphones), and **Mic Only**.
 - **Auto Meeting Detection, Silence Guard & Cost-Safety Caps:** Automatically detects active calls (Zoom, Google Meet, Microsoft Teams, Slack Huddle, FaceTime, Discord) via `CoreAudio` mic-in-use + window matching to prompt recording, and triggers a **10-second auto-stop countdown** on sustained silence (`3 / 5 / 10 min`) or Whisper silence-hallucination loops. Includes a configurable **Max Recording Duration Cap** (`2 / 4 / 6 / 8 hrs`) and automatically skips paid LLM auto-summarization on unattended auto-stops or >2h recordings so you can trim quiet tails first.
+- **Live Dual-Language Subtitles (Videos & Meetings):** Watch any playing video (YouTube, courses, movies) or join live calls with a draggable always-on-top bilingual subtitle bar (**Original + Target** language: `TH`, `EN`, `JA`, `KO`, `ZH`, `VI`, `ES`, `FR`, `DE`). Combines **Apple Speech Streaming (~1s, instant language switch)** or **Local Whisper** (for `Auto` / mixed-language speech) with **Apple On-Device Translation (~0.15s, free offline)** or **Wipa AI**, complete with an optional **3-stage latency strip** (`Audio → ASR → Trans`), bilingual history, and 1-click Save to Library.
 - **Floating Meeting Mini-Bar:** Auto-collapses the main window into a draggable Liquid Glass floating bar (Horizontal or Vertical) with a tightly-sized click-through child drawer for **Live Transcript**, toggleable **Live Slide Gallery** (newest-first thumbnails), Pause/Resume, Highlight (`⌘⇧H`), Cancel with confirmation, and Stop & Summarize.
 - **Auto & 3-Mode Slide Capture (`⌥S`), Selective Framing (`No Chrome` / `Slide Area`), Live Monitor & Pluggable Slide OCR:** Capture **Full Screen (multi-monitor picker, auto-hiding Wipa)**, **Selected Window** (with visual thumbnail picker, conservative title-aware re-binding, and Space/occlusion blank-frame guards), or **Lock Slide Area** (window-anchored normalized crop that strips Chrome tabs, Zoom toolbars, and audience panels for both Auto Slide and manual captures). Includes a **Live Watching Monitor Strip** in the floating gallery, explicit **Star / Unstar** marking, fast full-slide flip commit, and off-main-thread `dHash` deduplication. Automatically extracts slide text/tables/figures via **OpenThai OCR / Typhoon OCR**, **Gemini Vision**, **Claude Vision**, or offline **Apple Vision On-Device**, feeding slide content into summaries, search, and **Ask Wipa**.
 - **Local Speaker Diarization, Range Re-Transcribe & Smooth Playback:** Offline voiceprint diarization (Pyannote 3.0 + TitaNet) separates `Speaker 1, 2, 3...`, 1-click batch speaker rename updates the whole transcript and summary, non-blocking background reprocessing lets you browse existing notes while live progress runs, and a pinned Transcript toolbar + `LazyVStack` provides instant tab switching, **Pause/Resume & ±10s Rewind/Forward**, Now-Playing auto-scroll, **per-segment / time-range Re-transcribe**, and **multi-select batch Delete (with confirmation) & Re-transcribe** (`Shift+Click` range & `Select to End`).
@@ -43,7 +44,7 @@
 
 | Platform | Status | Download |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon, macOS 14+) | **Preview Available (`v0.4.0-preview.9`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
+| **macOS** (Apple Silicon, macOS 14+) | **Preview Available (`v0.4.0-preview.10`)** | [GitHub Releases](https://github.com/BBM-Co-ORG/getWipa/releases) |
 | **Windows / Android / iOS** | Planned | Coming soon |
 
 ### Installing macOS Preview
@@ -97,7 +98,7 @@ We proudly recognize and link back to the teams and communities whose work makes
 
 | Layer | Project / Provider | Role in Wipa |
 | :--- | :--- | :--- |
-| **Native OS** | [Apple macOS Frameworks](https://developer.apple.com/documentation/) (`SwiftUI`, `ScreenCaptureKit`, `AVFoundation`, `Speech`, `Vision`) | Zero-dependency native Swift app, bot-free system audio capture, on-device Speech & Vision OCR fallback |
+| **Native OS** | [Apple macOS Frameworks](https://developer.apple.com/documentation/) (`SwiftUI`, `ScreenCaptureKit`, `AVFoundation`, `Speech`, `Translation`, `Vision`) | Zero-dependency native Swift app, bot-free system audio capture, on-device Speech streaming, on-device Translation (macOS 15+), & Vision OCR fallback |
 | **Thai Open AI** | [OpenThaiGPT / iApp](https://huggingface.co/iapp) · [ohmeet-com Sherpa-ONNX Packaging](https://huggingface.co/ohmeet-com/openthai2.0-asr-streaming-sherpa-onnx-560ms-int8) | Real-time Thai-English streaming ASR (`OpenThai 2.0`), local `OpenThai OCR`, and `OpenThai 2.0` LLM |
 | **Thai Slide OCR** | [Typhoon OCR by SCB 10X](https://opentyphoon.ai) (`scb10x/typhoon-ocr`) | High-accuracy pluggable Vision OCR for Thai-English slides and tables |
 | **Offline Speech & Voiceprint** | [k2-fsa / sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) · [pyannote.audio 3.0](https://github.com/pyannote/pyannote-audio) · [NVIDIA NeMo TitaNet](https://github.com/NVIDIA/NeMo) | Fast CPU/ONNX speech streaming, speaker segmentation, and offline cross-meeting Voiceprint Profiles |

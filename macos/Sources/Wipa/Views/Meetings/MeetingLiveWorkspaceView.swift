@@ -42,6 +42,104 @@ extension MeetingsView {
                     .disabled(liveDigest.isGeneratingCatchUp || liveASR.segments.isEmpty)
                 }
 
+                Menu {
+                    Toggle(
+                        L10n.t("แปลซับสดระหว่างประชุม", "Enable Live Translation"),
+                        isOn: Binding(
+                            get: { store.settings.enableLiveMeetingTranslation },
+                            set: { enabled in
+                                store.settings.enableLiveMeetingTranslation = enabled
+                                if enabled && !liveTranslate.isLiveMeetingAttached {
+                                    liveTranslate.attachToLiveMeeting()
+                                }
+                            }
+                        )
+                    )
+                    Toggle(
+                        L10n.t("แสดงเวลากำกับ 3 ช่วง", "Show 3-Stage Timing"),
+                        isOn: Binding(
+                            get: { store.settings.showLiveSubtitleTiming },
+                            set: { store.settings.showLiveSubtitleTiming = $0 }
+                        )
+                    )
+                    Divider()
+                    Menu(L10n.t("ภาษาต้นฉบับ (\(store.settings.liveTranslateSourceLanguage.shortCode))", "Source Language (\(store.settings.liveTranslateSourceLanguage.shortCode))")) {
+                        ForEach(LiveSubtitleSourceLanguage.allCases) { src in
+                            Button {
+                                store.settings.liveTranslateSourceLanguage = src
+                                liveTranslate.handleLanguageConfigChanged()
+                            } label: {
+                                HStack {
+                                    Text(src.displayName)
+                                    if store.settings.liveTranslateSourceLanguage == src {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Menu(L10n.t("ภาษาปลายทาง (\(store.settings.liveTranslateTargetLanguage.shortCode))", "Target Language (\(store.settings.liveTranslateTargetLanguage.shortCode))")) {
+                        ForEach(LiveSubtitleTargetLanguage.allCases) { target in
+                            Button {
+                                store.settings.liveTranslateTargetLanguage = target
+                                store.settings.enableLiveMeetingTranslation = true
+                                liveTranslate.handleLanguageConfigChanged()
+                            } label: {
+                                HStack {
+                                    Text("→ \(target.displayName)")
+                                    if store.settings.liveTranslateTargetLanguage == target {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                    Menu(L10n.t("ตัวถอดเสียงสด (\(liveTranslate.isUsingAppleStreaming ? "Stream ~1s" : "Whisper"))", "Live ASR (\(liveTranslate.isUsingAppleStreaming ? "Stream ~1s" : "Whisper"))")) {
+                        ForEach(LiveSubtitleASREngine.allCases) { engine in
+                            Button {
+                                store.settings.liveSubtitleASREngine = engine
+                                liveTranslate.handleLanguageConfigChanged()
+                            } label: {
+                                HStack {
+                                    Text(engine.displayName)
+                                    if store.settings.liveSubtitleASREngine == engine {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Menu(L10n.t("ตัวแปล (\(store.settings.liveTranslationBackend.shortBadge))", "Translator (\(store.settings.liveTranslationBackend.shortBadge))")) {
+                        ForEach(LiveTranslationBackend.allCases) { backend in
+                            Button {
+                                store.settings.liveTranslationBackend = backend
+                                liveTranslate.handleLanguageConfigChanged()
+                            } label: {
+                                HStack {
+                                    Text(backend.displayName)
+                                    if store.settings.liveTranslationBackend == backend {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Label(
+                        store.settings.enableLiveMeetingTranslation
+                            ? L10n.t(
+                                "\(store.settings.liveTranslateSourceLanguage.shortCode)→\(store.settings.liveTranslateTargetLanguage.shortCode)\(liveTranslate.isUsingAppleStreaming ? " ⚡" : "")",
+                                "\(store.settings.liveTranslateSourceLanguage.shortCode)→\(store.settings.liveTranslateTargetLanguage.shortCode)\(liveTranslate.isUsingAppleStreaming ? " ⚡" : "")"
+                            )
+                            : L10n.t("แปลสด / สตรีม", "Live Translate"),
+                        systemImage: liveTranslate.isUsingAppleStreaming ? "bolt.horizontal.fill" : "character.book.closed"
+                    )
+                }
+                .menuStyle(.borderedButton)
+                .controlSize(.small)
+                .fixedSize()
+
                 Button {
                     liveTranscriptNewestFirst.toggle()
                 } label: {
@@ -137,7 +235,45 @@ extension MeetingsView {
                             }
                         }
 
-                        if liveASR.segments.isEmpty {
+                        if liveTranslate.isUsingAppleStreaming && !liveTranslate.latestOriginal.isEmpty {
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(Color(nsColor: NSColor(hex: 0x10B981)))
+                                        .frame(width: 7, height: 7)
+                                    Text(L10n.t("กำลังสตรีมสด (~1 วิ)", "Live Streaming (~1s)"))
+                                        .font(.caption.bold())
+                                        .foregroundStyle(Color(nsColor: NSColor(hex: 0x10B981)))
+                                    Spacer()
+                                    if store.settings.showLiveSubtitleTiming, let entry = liveTranslate.liveDisplayEntry {
+                                        let asrLat = LiveSubtitleEntry.formatLatency(entry.asrLatencyMs)
+                                        let trLat = LiveSubtitleEntry.formatLatency(entry.translationLatencyMs)
+                                        Text("ASR +\(asrLat) • Trans +\(trLat)")
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(WipaTheme.textTertiary)
+                                    }
+                                }
+                                Text(liveTranslate.latestOriginal)
+                                    .font(.system(size: 14.5))
+                                    .foregroundStyle(WipaTheme.textPrimary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                if store.settings.enableLiveMeetingTranslation && !liveTranslate.latestTranslated.isEmpty {
+                                    Text(liveTranslate.latestTranslated)
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(WipaTheme.prismCobalt)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            .padding(12)
+                            .background(WipaTheme.prismCobalt.opacity(0.08))
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .strokeBorder(WipaTheme.prismCobalt.opacity(0.28), lineWidth: 1)
+                            )
+                        }
+
+                        if liveASR.segments.isEmpty && liveTranslate.latestOriginal.isEmpty {
                             VStack(spacing: 10) {
                                 Image(systemName: "waveform.and.mic")
                                     .font(.system(size: 32))
@@ -180,6 +316,16 @@ extension MeetingsView {
                                                 .foregroundStyle(WipaTheme.textPrimary)
                                                 .textSelection(.enabled)
                                                 .frame(maxWidth: .infinity, alignment: .leading)
+
+                                            if let translated = seg.translatedText, !translated.isEmpty {
+                                                Text(translated)
+                                                    .font(.system(size: 14, weight: .medium))
+                                                    .lineSpacing(WipaTheme.thaiLineSpacing)
+                                                    .foregroundStyle(WipaTheme.prismCobalt)
+                                                    .textSelection(.enabled)
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                                    .padding(.top, 2)
+                                            }
                                         }
                                     }
                                     .padding(12)

@@ -12,6 +12,7 @@ struct MeetingsView: View {
     @ObservedObject var autoSlide = AutoSlideCaptureService.shared
     @ObservedObject var slideOCR = SlideOCRService.shared
     @ObservedObject var liveASR = LiveMeetingTranscriptionService.shared
+    @ObservedObject var liveTranslate = LiveTranslationService.shared
     @ObservedObject var liveDigest = LiveMeetingDigestService.shared
     @ObservedObject var coordinator = WipaCoordinator.shared
     @ObservedObject var captureRunner = MeetingCaptureRunner.shared

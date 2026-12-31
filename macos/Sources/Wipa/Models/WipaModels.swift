@@ -472,6 +472,14 @@ struct AppSettings: Codable, Equatable {
     var enforceMonthlyBudgetCap: Bool = true
     var fallbackToLocalOnBudgetCap: Bool = false
     var enableLiveMeetingDigest: Bool = true
+    var liveTranslationBackend: LiveTranslationBackend = .aiProvider
+    var liveSubtitleASREngine: LiveSubtitleASREngine = .appleStreaming
+    var liveTranslateSourceLanguage: LiveSubtitleSourceLanguage = .auto
+    var liveTranslateTargetLanguage: LiveSubtitleTargetLanguage = .thai
+    var enableLiveMeetingTranslation: Bool = false
+    var liveSubtitleFontSize: Double = 16.0
+    var liveSubtitleOpacity: Double = 0.88
+    var showLiveSubtitleTiming: Bool = true
     var usageCurrency: String = "THB"
     var customUsdToThb: Double = 0.0
 
@@ -494,6 +502,7 @@ struct AppSettings: Codable, Equatable {
         case enableAutoMeetingDetection, enableSilenceGuard, silenceGuardMinutes, silenceGuardAutoStop, maxRecordingHours, skipAutoSummarizeOnUnattendedStop, ignoredMeetingApps
         case mcpServerEnabled, mcpServerPort
         case monthlyBudgetUSD, enforceMonthlyBudgetCap, fallbackToLocalOnBudgetCap, enableLiveMeetingDigest, usageCurrency, customUsdToThb
+        case liveTranslationBackend, liveSubtitleASREngine, liveTranslateSourceLanguage, liveTranslateTargetLanguage, enableLiveMeetingTranslation, liveSubtitleFontSize, liveSubtitleOpacity, showLiveSubtitleTiming
     }
 
     init() {}
@@ -592,6 +601,16 @@ struct AppSettings: Codable, Equatable {
         enforceMonthlyBudgetCap = try c.decodeIfPresent(Bool.self, forKey: .enforceMonthlyBudgetCap) ?? true
         fallbackToLocalOnBudgetCap = try c.decodeIfPresent(Bool.self, forKey: .fallbackToLocalOnBudgetCap) ?? false
         enableLiveMeetingDigest = try c.decodeIfPresent(Bool.self, forKey: .enableLiveMeetingDigest) ?? true
+        liveTranslationBackend = try c.decodeIfPresent(LiveTranslationBackend.self, forKey: .liveTranslationBackend) ?? .aiProvider
+        liveSubtitleASREngine = try c.decodeIfPresent(LiveSubtitleASREngine.self, forKey: .liveSubtitleASREngine) ?? .appleStreaming
+        liveTranslateSourceLanguage = try c.decodeIfPresent(LiveSubtitleSourceLanguage.self, forKey: .liveTranslateSourceLanguage) ?? .auto
+        liveTranslateTargetLanguage = try c.decodeIfPresent(LiveSubtitleTargetLanguage.self, forKey: .liveTranslateTargetLanguage) ?? .thai
+        enableLiveMeetingTranslation = try c.decodeIfPresent(Bool.self, forKey: .enableLiveMeetingTranslation) ?? false
+        let rawSubFont = try c.decodeIfPresent(Double.self, forKey: .liveSubtitleFontSize) ?? 16.0
+        liveSubtitleFontSize = max(12.0, min(28.0, rawSubFont))
+        let rawSubOpacity = try c.decodeIfPresent(Double.self, forKey: .liveSubtitleOpacity) ?? 0.88
+        liveSubtitleOpacity = max(0.45, min(1.0, rawSubOpacity))
+        showLiveSubtitleTiming = try c.decodeIfPresent(Bool.self, forKey: .showLiveSubtitleTiming) ?? true
         let rawCurrency = try c.decodeIfPresent(String.self, forKey: .usageCurrency) ?? "THB"
         usageCurrency = (rawCurrency == "USD" || rawCurrency == "THB") ? rawCurrency : "THB"
         let rawRate = try c.decodeIfPresent(Double.self, forKey: .customUsdToThb) ?? 0.0

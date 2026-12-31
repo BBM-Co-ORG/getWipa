@@ -700,6 +700,54 @@ extension AIService {
         }
     }
 
+    func translateLiveSubtitleLine(
+        _ text: String,
+        sourceLanguage: LiveSubtitleSourceLanguage,
+        targetLanguage: LiveSubtitleTargetLanguage,
+        recentContext: [String] = [],
+        settings: AppSettings,
+        meetingID: UUID? = nil
+    ) async throws -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        let routedSettings = settings.settings(for: .quickText)
+        let active = effectiveProvider(settings: routedSettings)
+        guard active != .onDevice else {
+            throw NSError(
+                domain: "Wipa.Translate",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: L10n.t(
+                    "ยังไม่ได้เชื่อมต่อ AI Provider (หรือสลับเป็น Apple ออฟไลน์บน macOS 15+)",
+                    "No AI provider configured (or switch to Apple On-Device on macOS 15+)."
+                )]
+            )
+        }
+
+        let contextBlock: String = {
+            let lines = recentContext.suffix(2).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            guard !lines.isEmpty else { return "" }
+            return "\nPrevious subtitle context (for coherence only, do NOT translate these):\n" + lines.map { "- \($0)" }.joined(separator: "\n")
+        }()
+
+        let systemPrompt = """
+        You are a real-time video subtitle translator.
+        Translate the spoken line from \(sourceLanguage.promptLanguageName) into \(targetLanguage.promptInstruction).
+        Output ONLY the translated subtitle line — no quotes, no commentary, no explanations, no speaker labels.
+        If the line is already entirely in the target language, return it cleaned up naturally.
+        """
+        let userPrompt = "Line to translate:\n\(trimmed)\(contextBlock)"
+
+        let raw = try await AIUsageContext.$current.withValue(
+            AIUsageContext(feature: .liveTranslate, meetingID: meetingID)
+        ) {
+            try await generateText(system: systemPrompt, user: userPrompt, settings: routedSettings)
+        }
+        return raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"“”"))
+    }
+
     func translateTranscriptSegments(
         _ segments: [TranscriptSegment],
         targetLanguageCode: String,

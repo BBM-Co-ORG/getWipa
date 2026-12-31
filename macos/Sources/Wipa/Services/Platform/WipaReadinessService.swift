@@ -345,6 +345,9 @@ final class WipaReadinessService {
         case .quickTranslate:
             return requiresExternalLLMReadiness
 
+        case .liveVideoTranslate:
+            return screenCaptureReadiness
+
         case .copySummaryChat, .draftFollowUpEmail:
             guard let target = targetMeeting(in: store) else {
                 return ToolReadiness(

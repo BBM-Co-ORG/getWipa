@@ -6,6 +6,7 @@ enum AIFeatureType: String, Codable, CaseIterable, Identifiable, Sendable {
     case quickDictate = "quick_dictate"
     case voiceEdit = "voice_edit"
     case translate = "translate"
+    case liveTranslate = "live_translate"
     case meetingSummary = "meeting_summary"
     case meetingTranscriptTranslate = "meeting_transcript_translate"
     case askWipa = "ask_wipa"
@@ -21,6 +22,7 @@ enum AIFeatureType: String, Codable, CaseIterable, Identifiable, Sendable {
         case .quickDictate: return L10n.t("พิมพ์ด้วยเสียง (Dictation)", "Quick Dictate")
         case .voiceEdit: return L10n.t("แก้ไขข้อความด้วยเสียง", "Voice Edit")
         case .translate: return L10n.t("แปลภาษา", "Translate")
+        case .liveTranslate: return L10n.t("แปลซับไตเติลสด", "Live Subtitle Translate")
         case .meetingSummary: return L10n.t("สรุปประชุม & Mind Map", "Meeting Summary")
         case .meetingTranscriptTranslate: return L10n.t("แปลเทปประชุม", "Transcript Translate")
         case .askWipa: return L10n.t("ถามวิภา (Ask Wipa)", "Ask Wipa")
@@ -35,7 +37,7 @@ enum AIFeatureType: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .quickDictate: return "mic.fill"
         case .voiceEdit: return "wand.and.stars"
-        case .translate, .meetingTranscriptTranslate: return "character.book.closed"
+        case .translate, .liveTranslate, .meetingTranscriptTranslate: return "character.book.closed"
         case .meetingSummary: return "doc.text.fill"
         case .askWipa: return "bubble.left.and.bubble.right.fill"
         case .slideOCR: return "rectangle.on.rectangle"
@@ -72,6 +74,7 @@ enum AIBillingMode: String, Codable, CaseIterable, Identifiable, Sendable {
             || p == "local_whisper"
             || p == "apple_speech"
             || p == "apple_vision"
+            || p == "apple_translation"
             || p == "on_device" {
             return .localFree
         }

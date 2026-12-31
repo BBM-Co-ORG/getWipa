@@ -72,10 +72,23 @@ final class FloatingMeetingBarController: ObservableObject {
     private init() {}
 
     func startObserving() {
+        let liveCaptionStream = Publishers.CombineLatest(
+            LiveMeetingTranscriptionService.shared.$latestCaption,
+            LiveTranslationService.shared.$latestOriginal
+        )
+        .map { caption, streamingOriginal -> String in
+            if LiveTranslationService.shared.isLiveMeetingAttached
+                && LiveTranslationService.shared.isUsingAppleStreaming
+                && !streamingOriginal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return streamingOriginal
+            }
+            return caption
+        }
+
         panelStateCancellable = Publishers.CombineLatest4(
             SystemMeetingCaptureService.shared.$latestSlidePreview,
             MeetingCaptureRunner.shared.$isConfirmingCancelMeeting,
-            LiveMeetingTranscriptionService.shared.$latestCaption,
+            liveCaptionStream,
             $isCaptionExpanded
         )
         .combineLatest(
@@ -383,7 +396,10 @@ final class FloatingMeetingBarController: ObservableObject {
             showingGallery: isSlideGalleryVisible,
             showingCaption: SettingsStore.shared.settings.showLiveCaptionOnMiniBar
                 && SettingsStore.shared.settings.meetingLiveMode != .postOnly
-                && !LiveMeetingTranscriptionService.shared.latestCaption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                && (!LiveMeetingTranscriptionService.shared.latestCaption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || (LiveTranslationService.shared.isLiveMeetingAttached
+                        && LiveTranslationService.shared.isUsingAppleStreaming
+                        && !LiveTranslationService.shared.latestOriginal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)),
             captionExpanded: isCaptionExpanded
         )
     }

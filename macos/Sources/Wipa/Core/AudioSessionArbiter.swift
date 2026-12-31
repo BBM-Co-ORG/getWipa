@@ -15,6 +15,7 @@ enum FeatureOwner: String, CaseIterable, Hashable, Sendable {
     case dictation
     case meetingCapture
     case assistantVoice
+    case liveSubtitle
 
     var displayName: String {
         switch self {
@@ -24,6 +25,8 @@ enum FeatureOwner: String, CaseIterable, Hashable, Sendable {
             return L10n.t("บันทึกการประชุม", "Meeting Recording")
         case .assistantVoice:
             return L10n.t("สั่งงานผู้ช่วยด้วยเสียง", "Assistant Voice")
+        case .liveSubtitle:
+            return L10n.t("ซับแปลวิดีโอสด", "Live Video Subtitles")
         }
     }
 
@@ -33,6 +36,8 @@ enum FeatureOwner: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .meetingCapture:
             return 100
+        case .liveSubtitle:
+            return 70
         case .assistantVoice:
             return 50
         case .dictation:

@@ -181,21 +181,32 @@ final class SystemAudioWriterOutput: NSObject, SCStreamOutput, SCStreamDelegate 
             var mono = [Float]()
             mono.reserveCapacity(outCount)
             let bufCount = buffers.count
+            // Boxcar anti-aliasing average across each decimation window (e.g. 3 frames for 48kHz -> 16kHz)
+            // so high-frequency BGM/sibilants do not alias into the 0-8kHz speech band.
             for outIdx in 0..<outCount {
-                let srcFrame = min(framesPerBuf - 1, Int(Double(outIdx) * step))
-                var sum: Float = 0
-                var validCh = 0
-                for bIdx in 0..<bufCount {
-                    guard let mData = buffers[bIdx].mData else { continue }
-                    let bFrames = Int(buffers[bIdx].mDataByteSize) / MemoryLayout<Float>.size
-                    guard srcFrame < bFrames else { continue }
-                    let v = mData.assumingMemoryBound(to: Float.self)[srcFrame]
-                    if v.isFinite {
-                        sum += v
-                        validCh += 1
+                let startFrame = min(framesPerBuf - 1, Int(Double(outIdx) * step))
+                let endFrame = min(framesPerBuf, max(startFrame + 1, Int(Double(outIdx + 1) * step)))
+                var windowSum: Float = 0
+                var windowCount = 0
+                for f in startFrame..<endFrame {
+                    var chSum: Float = 0
+                    var validCh = 0
+                    for bIdx in 0..<bufCount {
+                        guard let mData = buffers[bIdx].mData else { continue }
+                        let bFrames = Int(buffers[bIdx].mDataByteSize) / MemoryLayout<Float>.size
+                        guard f < bFrames else { continue }
+                        let v = mData.assumingMemoryBound(to: Float.self)[f]
+                        if v.isFinite {
+                            chSum += v
+                            validCh += 1
+                        }
+                    }
+                    if validCh > 0 {
+                        windowSum += chSum / Float(validCh)
+                        windowCount += 1
                     }
                 }
-                mono.append(validCh > 0 ? (sum / Float(validCh)) : 0)
+                mono.append(windowCount > 0 ? (windowSum / Float(windowCount)) : 0)
             }
             return mono
         } else {
@@ -208,13 +219,20 @@ final class SystemAudioWriterOutput: NSObject, SCStreamOutput, SCStreamDelegate 
             var mono = [Float]()
             mono.reserveCapacity(outCount)
             for outIdx in 0..<outCount {
-                let srcFrame = min(frameCount - 1, Int(Double(outIdx) * step))
-                var sum: Float = 0
-                for ch in 0..<channels {
-                    let v = floatPtr[srcFrame * channels + ch]
-                    if v.isFinite { sum += v }
+                let startFrame = min(frameCount - 1, Int(Double(outIdx) * step))
+                let endFrame = min(frameCount, max(startFrame + 1, Int(Double(outIdx + 1) * step)))
+                var windowSum: Float = 0
+                var windowCount = 0
+                for f in startFrame..<endFrame {
+                    var chSum: Float = 0
+                    for ch in 0..<channels {
+                        let v = floatPtr[f * channels + ch]
+                        if v.isFinite { chSum += v }
+                    }
+                    windowSum += chSum / Float(channels)
+                    windowCount += 1
                 }
-                mono.append(sum / Float(channels))
+                mono.append(windowCount > 0 ? (windowSum / Float(windowCount)) : 0)
             }
             return mono
         }

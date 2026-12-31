@@ -34,6 +34,7 @@ final class SpeechService: ObservableObject {
     func transcribeAudioFile(
         url: URL,
         language: SpeechLanguage,
+        localeIdentifierOverride: String? = nil,
         treatNoSpeechAsEmpty: Bool = false,
         onProgress: (@MainActor (Int, Int) -> Void)? = nil
     ) async throws -> String {
@@ -47,7 +48,7 @@ final class SpeechService: ObservableObject {
             )
         }
 
-        let localeID = language.appleLocaleIdentifier
+        let localeID = localeIdentifierOverride ?? language.appleLocaleIdentifier
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeID)), recognizer.isAvailable else {
             throw NSError(
                 domain: "Wipa.Speech",

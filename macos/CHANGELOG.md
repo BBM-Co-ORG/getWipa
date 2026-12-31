@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [0.4.0-preview.10] - 2026-12-31
+
+### Added
+- **Live Real-Time Video Dual-Language Subtitles (`Live Video Subtitles` in Wipa Toolbox):** Added a draggable, always-on-top translucent subtitle bar for any playing video (YouTube, courses, movies) displaying **Original** on top and **Target** translation underneath (`EN`, `TH`, `JA`, `KO`, `ZH`, `VI`, `ES`, `FR`, `DE` → `TH / EN / JA / KO / ZH`), with font size (`A-`/`A+`), expandable bilingual history + Copy All, Pause/Resume, and 1-click Save to Wipa Library.
+- **Apple Speech Live Streaming (`~1s` Real-Time ASR) + Dual Translation Engines:** Added `LiveStreamingSpeechService` (`SFSpeechAudioBufferRecognitionRequest`, on-device Neural Engine when supported) for ~0.5–1.5s streaming subtitles with instant language switching (zero model reload), paired with **Apple On-Device Translation** (macOS 15+, free offline ~0.15s with 1-click native macOS language pack download sheet) and **Wipa AI** (context-aware, metered under `live_translate`).
+- **Real-Time Streaming & Bilingual Translation in Live Meetings:** Integrated live dual-language streaming, Source/Target pickers, ASR mode (`Stream ~1s` / `Whisper`), and Translator selector directly into **Floating Meeting Bar** and **Live Meeting Workspace** — preserving full `.m4a` recording, slide capture, speaker diarization, and post-meeting summary/Mind Map with `translatedText` written onto saved segments.
+- **3-Stage Latency Telemetry (`Audio → ASR → Trans`):** Added a toggleable clock strip showing exact wall-clock timestamps and per-stage latency for audio capture, speech-to-text, and translation in both the live overlay and history drawer.
+
+### Improved
+- **Cleaner System Audio Capture & BGM-Resilient VAD:** Upgraded 48kHz → 16kHz downsampling in `SystemAudioWriterOutput` with boxcar anti-aliasing averaging to reduce high-frequency BGM/sibilant distortion, added an adaptive noise-floor VAD with quietest energy-dip splitting so fast speech with background music splits between words instead of mid-syllable, and added stale-queue dropping in live subtitle mode to prevent latency backlog accumulation.
+
+### Fixed
+- **Overlay Dragging & Apple Translation Sheet Readability:** Added native `performDrag` surface and 6-dot drag grip handle so the floating subtitle bar moves smoothly anywhere on screen (and remembers its position), and isolated `.environment(\.colorScheme, .dark)` from `.translationTask` so macOS's native language-pack download sheet renders readable system text.
+
 ## [0.4.0-preview.9] - 2026-12-28
 
 ### Added

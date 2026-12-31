@@ -11,6 +11,7 @@ struct MenuBarContentView: View {
     @ObservedObject var coordinator = WipaCoordinator.shared
     @ObservedObject var systemCapture = SystemMeetingCaptureService.shared
     @ObservedObject var toolbox = WipaToolboxService.shared
+    @ObservedObject var liveTranslate = LiveTranslationService.shared
     @ObservedObject var usageTracker = AIUsageTracker.shared
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
@@ -270,6 +271,7 @@ struct MenuBarContentView: View {
     @ViewBuilder
     private var liveActivitySection: some View {
         let hasLiveBanner = coordinator.isMeetingRecordingActive
+            || liveTranslate.isStandaloneActive
             || toolbox.isMicrophoneMuted
             || toolbox.isKeepAwakeActive
             || toolbox.lastFeedback != nil
@@ -278,6 +280,38 @@ struct MenuBarContentView: View {
             VStack(spacing: 8) {
                 if coordinator.isMeetingRecordingActive {
                     activeMeetingStrip
+                }
+
+                if liveTranslate.isStandaloneActive {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(liveTranslate.isPaused ? Color.orange : Color(nsColor: NSColor(hex: 0x0EA5E9)))
+                            .frame(width: 7, height: 7)
+                        Text(L10n.t(
+                            "ซับแปลวิดีโอสด: \(settingsStore.settings.liveTranslateSourceLanguage.shortCode) → \(settingsStore.settings.liveTranslateTargetLanguage.shortCode)",
+                            "Live Video Subtitles: \(settingsStore.settings.liveTranslateSourceLanguage.shortCode) → \(settingsStore.settings.liveTranslateTargetLanguage.shortCode)"
+                        ))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(WipaTheme.textPrimary)
+                        Spacer()
+                        Button {
+                            Task { await liveTranslate.stopStandalone() }
+                        } label: {
+                            Text(L10n.t("หยุด", "Stop"))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3.5)
+                                .background(WipaTheme.statusRecording)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(WipaTheme.elevated)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(WipaTheme.borderHairline, lineWidth: 0.8))
                 }
 
                 if toolbox.isMicrophoneMuted || toolbox.isKeepAwakeActive {

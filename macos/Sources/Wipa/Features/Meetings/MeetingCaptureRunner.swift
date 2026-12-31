@@ -184,20 +184,45 @@ final class MeetingCaptureRunner: ObservableObject {
                 } else {
                     LiveMeetingDigestService.shared.cancel()
                 }
-                LiveMeetingTranscriptionService.shared.onSegmentSettled = { [weak self] segment in
+                let elapsedProvider: () -> TimeInterval = { [weak self] in self?.activeMeetingElapsedTime ?? 0 }
+                let handleSettled: (TranscriptSegment) -> Void = { [weak self] segment in
                     self?.handleLiveSegmentForSilenceGuard(segment)
                     if isCopilot {
                         LiveMeetingDigestService.shared.handleNewSettledSegment(segment)
                     }
                 }
+
+                LiveTranslationService.shared.attachToLiveMeeting(
+                    audioSource: source,
+                    elapsedProvider: elapsedProvider,
+                    onExternalSegmentSettled: handleSettled
+                )
+                LiveMeetingTranscriptionService.shared.onSegmentSettled = nil
+                LiveMeetingTranscriptionService.shared.onSegmentSettledWithTiming = { segment, timing in
+                    handleSettled(segment)
+                    LiveTranslationService.shared.handleIncomingSegment(segment, timing: timing)
+                }
+
+                let liveSourceOverride: LiveSubtitleSourceLanguage? =
+                    settingsStore.settings.liveTranslateSourceLanguage == .auto
+                        ? nil
+                        : settingsStore.settings.liveTranslateSourceLanguage
+
+                // Start LiveMeetingTranscriptionService first (keeps mic ASR + segment store active),
+                // then hand off the system audio track to ~1s Apple Streaming if eligible!
                 LiveMeetingTranscriptionService.shared.start(
                     source: source,
                     settings: settingsStore.settings,
-                    elapsedProvider: { [weak self] in self?.activeMeetingElapsedTime ?? 0 }
+                    sourceLanguageOverride: liveSourceOverride,
+                    elapsedProvider: elapsedProvider
+                )
+                _ = await LiveTranslationService.shared.startLiveMeetingSystemStreamingIfEligible(
+                    settings: settingsStore.settings
                 )
             } else {
                 LiveMeetingTranscriptionService.shared.cancel()
                 LiveMeetingDigestService.shared.cancel()
+                LiveTranslationService.shared.detachFromLiveMeeting()
             }
         } catch {
             releaseLease()
@@ -212,6 +237,7 @@ final class MeetingCaptureRunner: ObservableObject {
             systemCapture.setPaused(nextPaused)
             AutoSlideCaptureService.shared.setPaused(nextPaused)
             LiveMeetingTranscriptionService.shared.setPaused(nextPaused)
+            LiveTranslationService.shared.setLiveMeetingPaused(nextPaused)
             if nextPaused {
                 snoozeSilenceGuard()
             }
@@ -222,11 +248,13 @@ final class MeetingCaptureRunner: ObservableObject {
             systemCapture.setPaused(false)
             AutoSlideCaptureService.shared.setPaused(false)
             LiveMeetingTranscriptionService.shared.setPaused(false)
+            LiveTranslationService.shared.setLiveMeetingPaused(false)
         } else {
             ports.audioCapture.pauseRecording()
             systemCapture.setPaused(true)
             AutoSlideCaptureService.shared.setPaused(true)
             LiveMeetingTranscriptionService.shared.setPaused(true)
+            LiveTranslationService.shared.setLiveMeetingPaused(true)
             snoozeSilenceGuard()
         }
     }
@@ -331,6 +359,7 @@ final class MeetingCaptureRunner: ObservableObject {
         stopSilenceGuardTimer()
         LiveMeetingTranscriptionService.shared.cancel()
         LiveMeetingDigestService.shared.cancel()
+        LiveTranslationService.shared.detachFromLiveMeeting()
         let discardedSlides = systemCapture.capturedSlides
         for slide in discardedSlides {
             try? FileManager.default.removeItem(at: meetingHistory.slideURL(for: slide.imageFileName))
@@ -376,6 +405,7 @@ final class MeetingCaptureRunner: ObservableObject {
         WipaStore.shared.selectedSection = .meetings
 
         let liveSegments = await LiveMeetingTranscriptionService.shared.flushAndStop()
+        LiveTranslationService.shared.detachFromLiveMeeting()
         let liveDigests = LiveMeetingDigestService.shared.stopAndCollectDigests()
         let slides = systemCapture.capturedSlides
         let timeline = systemCapture.slideTimeline

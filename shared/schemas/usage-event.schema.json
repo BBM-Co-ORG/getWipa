@@ -15,6 +15,7 @@
         "quick_dictate",
         "voice_edit",
         "translate",
+        "live_translate",
         "meeting_summary",
         "meeting_transcript_translate",
         "ask_wipa",

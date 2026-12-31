@@ -17,6 +17,7 @@ struct FloatingMeetingBarView: View {
     @ObservedObject var systemCapture = SystemMeetingCaptureService.shared
     @ObservedObject var autoSlide = AutoSlideCaptureService.shared
     @ObservedObject var liveASR = LiveMeetingTranscriptionService.shared
+    @ObservedObject var liveTranslate = LiveTranslationService.shared
     @ObservedObject var barController = FloatingMeetingBarController.shared
     @AppStorage("wipa.liveTranscriptNewestFirst") private var liveTranscriptNewestFirst: Bool = false
     @State private var pendingDeleteSlideID: UUID? = nil
@@ -37,8 +38,12 @@ struct FloatingMeetingBarView: View {
                 .transition(.opacity)
         } else if settingsStore.settings.showLiveCaptionOnMiniBar,
                   settingsStore.settings.meetingLiveMode != .postOnly,
-                  !liveASR.latestCaption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            liveCaptionBanner(liveASR.latestCaption)
+                  (!liveASR.latestCaption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                   || (liveTranslate.isUsingAppleStreaming && !liveTranslate.latestOriginal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) {
+            let liveText = (liveTranslate.isUsingAppleStreaming && !liveTranslate.latestOriginal.isEmpty)
+                ? "\(L10n.t("คู่สนทนา", "Participant")): \(liveTranslate.latestOriginal)"
+                : liveASR.latestCaption
+            liveCaptionBanner(liveText)
                 .transition(.opacity)
         }
     }
@@ -50,7 +55,8 @@ struct FloatingMeetingBarView: View {
             || systemCapture.latestSlidePreview != nil
             || (settingsStore.settings.showLiveCaptionOnMiniBar
                 && settingsStore.settings.meetingLiveMode != .postOnly
-                && !liveASR.latestCaption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                && (!liveASR.latestCaption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || (liveTranslate.isUsingAppleStreaming && !liveTranslate.latestOriginal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)))
     }
 
     var body: some View {
@@ -209,6 +215,34 @@ struct FloatingMeetingBarView: View {
                 Text(L10n.t("ถอดเสียงสด (\(liveASR.segments.count) ท่อน)", "Live Transcript (\(liveASR.segments.count))"))
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(Color(nsColor: NSColor(hex: 0x94A3B8)))
+
+                Button {
+                    settingsStore.settings.enableLiveMeetingTranslation.toggle()
+                    if settingsStore.settings.enableLiveMeetingTranslation && !liveTranslate.isLiveMeetingAttached {
+                        liveTranslate.attachToLiveMeeting()
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "character.book.closed.fill")
+                            .font(.system(size: 9))
+                        Text(settingsStore.settings.enableLiveMeetingTranslation
+                             ? "→ \(settingsStore.settings.liveTranslateTargetLanguage.shortCode)"
+                             : L10n.t("แปลสด", "Translate"))
+                            .font(.system(size: 9.5, weight: .semibold))
+                    }
+                    .foregroundStyle(settingsStore.settings.enableLiveMeetingTranslation
+                                     ? Color(nsColor: NSColor(hex: 0x38BDF8))
+                                     : Color(nsColor: NSColor(hex: 0xCBD5E1)))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(settingsStore.settings.enableLiveMeetingTranslation
+                                ? Color(nsColor: NSColor(hex: 0x0EA5E9)).opacity(0.22)
+                                : Color.white.opacity(0.08))
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("เปิด/ปิดคำแปลภาษาปลายทางแบบเรียลไทม์", "Toggle real-time bilingual translation"))
+
                 Spacer()
                 if barController.isCaptionExpanded {
                     Button {
@@ -274,11 +308,20 @@ struct FloatingMeetingBarView: View {
                                         .foregroundStyle(seg.sourceTrack == "mic"
                                                          ? Color(nsColor: NSColor(hex: 0x38BDF8))
                                                          : Color(nsColor: NSColor(hex: 0xF472B6)))
-                                    Text(seg.text)
-                                        .font(.system(size: 12, weight: .regular))
-                                        .foregroundStyle(Color(nsColor: NSColor(hex: 0xF8FAFC)))
-                                        .lineSpacing(3)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(seg.text)
+                                            .font(.system(size: 12, weight: .regular))
+                                            .foregroundStyle(Color(nsColor: NSColor(hex: 0xF8FAFC)))
+                                            .lineSpacing(3)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        if let translated = seg.translatedText, !translated.isEmpty {
+                                            Text(translated)
+                                                .font(.system(size: 11.5, weight: .medium))
+                                                .foregroundStyle(Color(nsColor: NSColor(hex: 0x7DD3FC)))
+                                                .lineSpacing(2)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
+                                    }
                                 }
                                 .id(seg.id)
                             }
@@ -292,12 +335,37 @@ struct FloatingMeetingBarView: View {
                     }
                 }
             } else {
-                Text(text)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(Color(nsColor: NSColor(hex: 0xF8FAFC)))
-                    .lineSpacing(3)
-                    .lineLimit(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(text)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Color(nsColor: NSColor(hex: 0xF8FAFC)))
+                        .lineSpacing(3)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if settingsStore.settings.enableLiveMeetingTranslation {
+                        let displayedTranslation: String? = {
+                            if liveTranslate.isUsingAppleStreaming && !liveTranslate.latestTranslated.isEmpty {
+                                return liveTranslate.latestTranslated
+                            }
+                            if let segTrans = liveASR.segments.last?.translatedText, !segTrans.isEmpty {
+                                return segTrans
+                            }
+                            return liveTranslate.latestTranslated.isEmpty ? nil : liveTranslate.latestTranslated
+                        }()
+                        if let latestTranslated = displayedTranslation {
+                            Text(latestTranslated)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Color(nsColor: NSColor(hex: 0x7DD3FC)))
+                                .lineSpacing(2)
+                                .lineLimit(2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else if liveTranslate.isTranslatingLatest {
+                            Text(L10n.t("กำลังแปล...", "Translating..."))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Color(nsColor: NSColor(hex: 0x7DD3FC)).opacity(0.75))
+                        }
+                    }
+                }
             }
         }
         .padding(.horizontal, 12)

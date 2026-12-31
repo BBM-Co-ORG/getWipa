@@ -5,6 +5,39 @@ import AVFoundation
 final class LiveMeetingTranscriptionService: ObservableObject {
     static let shared = LiveMeetingTranscriptionService()
 
+    enum ChunkProfile {
+        case meeting
+        case liveSubtitle
+
+        var minSpeechSeconds: Double {
+            switch self {
+            case .meeting: return 0.8
+            case .liveSubtitle: return 0.55
+            }
+        }
+
+        var minChunkSeconds: Double {
+            switch self {
+            case .meeting: return 2.5
+            case .liveSubtitle: return 1.4
+            }
+        }
+
+        var silenceSplitSeconds: Double {
+            switch self {
+            case .meeting: return 0.50
+            case .liveSubtitle: return 0.36
+            }
+        }
+
+        var maxChunkSeconds: Double {
+            switch self {
+            case .meeting: return 7.5
+            case .liveSubtitle: return 4.2
+            }
+        }
+    }
+
     enum Track: String {
         case mic = "mic"
         case system = "system"
@@ -22,6 +55,7 @@ final class LiveMeetingTranscriptionService: ObservableObject {
         let samples: [Float]
         let startTime: TimeInterval
         let endTime: TimeInterval
+        let capturedAt: Date
     }
 
     private struct TrackVADState {
@@ -29,6 +63,7 @@ final class LiveMeetingTranscriptionService: ObservableObject {
         var chunkStartTime: TimeInterval? = nil
         var speechSeconds: Double = 0
         var trailingSilenceSeconds: Double = 0
+        var noiseFloorRMS: Float = 0.005
     }
 
     @Published var isActive: Bool = false
@@ -39,14 +74,17 @@ final class LiveMeetingTranscriptionService: ObservableObject {
     @Published var statusNote: String = ""
 
     var onSegmentSettled: ((TranscriptSegment) -> Void)?
+    var onSegmentSettledWithTiming: ((TranscriptSegment, LiveSegmentTiming) -> Void)?
 
     private let sampleRate: Double = 16_000.0
     private let speechRMSThreshold: Float = 0.005
-    private let minSpeechSeconds: Double = 0.8
-    private let minChunkSeconds: Double = 2.5
-    private let silenceSplitSeconds: Double = 0.50
-    private let maxChunkSeconds: Double = 7.5
+    private var chunkProfile: ChunkProfile = .meeting
+    private var minSpeechSeconds: Double { chunkProfile.minSpeechSeconds }
+    private var minChunkSeconds: Double { chunkProfile.minChunkSeconds }
+    private var silenceSplitSeconds: Double { chunkProfile.silenceSplitSeconds }
+    private var maxChunkSeconds: Double { chunkProfile.maxChunkSeconds }
     private let overlapSeconds: Double = 0.25
+    private var sourceLanguageOverride: LiveSubtitleSourceLanguage? = nil
 
     private var micEngine: AVAudioEngine?
     private var micVAD = TrackVADState()
@@ -63,16 +101,22 @@ final class LiveMeetingTranscriptionService: ObservableObject {
     func start(
         source: MeetingAudioSource,
         settings: AppSettings,
+        profile: ChunkProfile = .meeting,
+        sourceLanguageOverride: LiveSubtitleSourceLanguage? = nil,
         elapsedProvider: @escaping () -> TimeInterval
     ) {
         cancel()
+        self.chunkProfile = profile
+        self.sourceLanguageOverride = sourceLanguageOverride
         self.settingsSnapshot = settings
         self.elapsedProvider = elapsedProvider
         self.isActive = true
         self.isPaused = false
         self.segments = []
         self.latestCaption = ""
-        self.statusNote = L10n.t("กำลังฟังและถอดเสียงสด (~3–6 วิ/ช่วง)...", "Listening for live VAD transcription (~3–6s chunks)...")
+        self.statusNote = profile == .liveSubtitle
+            ? L10n.t("กำลังฟังเสียงวิดีโอ (~1.5–4 วิ/ช่วง)...", "Listening to video audio (~1.5–4s chunks)...")
+            : L10n.t("กำลังฟังและถอดเสียงสด (~3–6 วิ/ช่วง)...", "Listening for live VAD transcription (~3–6s chunks)...")
 
         if source == .micOnly || source == .micAndSystem {
             startMicTap()
@@ -83,6 +127,28 @@ final class LiveMeetingTranscriptionService: ObservableObject {
             }
         }
         WipaLogger.shared.info("LiveMeetingASR", "Started live VAD transcription (source=\(source.rawValue), mode=\(settings.meetingLiveMode.rawValue))")
+    }
+
+    func updateSourceLanguageOverride(_ override: LiveSubtitleSourceLanguage?) {
+        self.sourceLanguageOverride = override
+    }
+
+    func updateSegmentTranslation(id: UUID, translatedText: String) {
+        guard let idx = segments.firstIndex(where: { $0.id == id }) else { return }
+        segments[idx].translatedText = translatedText
+    }
+
+    /// Appends a settled segment produced by `LiveStreamingSpeechService` (e.g. remote system audio
+    /// in ~1s Apple Streaming mode during a live meeting) so it is preserved in the saved meeting transcript.
+    func appendExternalSegment(_ segment: TranscriptSegment) {
+        segments.append(segment)
+        segments.sort { ($0.startTime ?? 0) < ($1.startTime ?? 0) }
+        latestCaption = "\(segment.speaker): \(segment.text)"
+        statusNote = L10n.t("ถอดสดแล้ว \(segments.count) ท่อน", "\(segments.count) live turns transcribed")
+    }
+
+    func ingestExternalSystemSamples(_ samples: [Float]) {
+        ingestSamples(samples, track: .system)
     }
 
     func setPaused(_ paused: Bool) {
@@ -196,14 +262,23 @@ final class LiveMeetingTranscriptionService: ObservableObject {
 
         let duration = Double(samples.count) / sampleRate
         let rms = computeRMS(samples)
-        let isSpeech = rms >= speechRMSThreshold
         let nowElapsed = elapsedProvider?() ?? 0
 
         var state = (track == .mic) ? micVAD : systemVAD
 
+        // Adaptive noise floor (capped at 0.018 so speech never raises the threshold above quiet voices)
+        if rms < state.noiseFloorRMS {
+            state.noiseFloorRMS = state.noiseFloorRMS * 0.7 + rms * 0.3
+        } else if state.buffer.isEmpty || rms < 0.025 {
+            state.noiseFloorRMS = min(0.018, state.noiseFloorRMS * 0.995 + rms * 0.005)
+        }
+        let adaptiveThreshold = min(0.024, max(speechRMSThreshold, state.noiseFloorRMS * 1.35))
+        let isSpeech = rms >= adaptiveThreshold
+
         if state.buffer.isEmpty {
             if !isSpeech {
                 // Don't start buffering leading silence
+                if track == .mic { micVAD = state } else { systemVAD = state }
                 return
             }
             state.chunkStartTime = max(0, nowElapsed - duration)
@@ -228,24 +303,41 @@ final class LiveMeetingTranscriptionService: ObservableObject {
         if shouldSplitOnSilence || shouldForceSplit {
             let startT = state.chunkStartTime ?? max(0, nowElapsed - bufferedSeconds)
             let endT = max(startT + 0.2, nowElapsed)
-            let chunkSamples = state.buffer
             let hadEnoughSpeech = state.speechSeconds >= minSpeechSeconds
+            let preservedNoiseFloor = state.noiseFloorRMS
+
+            var chunkSamples = state.buffer
+            var chunkEndT = endT
 
             if shouldForceSplit && hadEnoughSpeech {
-                // Keep small tail overlap so words at forced boundaries aren't cut in half
-                let overlapCount = min(chunkSamples.count, Int(overlapSeconds * sampleRate))
-                state.buffer = Array(chunkSamples.suffix(overlapCount))
-                state.chunkStartTime = max(0, endT - overlapSeconds)
-                state.speechSeconds = overlapSeconds * 0.5
+                // Find the quietest energy dip in the last 1.0s so forced splits land between words/clauses
+                // instead of chopping syllables in half during fast speech with BGM.
+                let splitIdx = Self.findQuietestSplitIndex(
+                    in: state.buffer,
+                    sampleRate: sampleRate,
+                    searchTailSeconds: 1.0,
+                    minPrefixSeconds: minChunkSeconds
+                )
+                chunkSamples = Array(state.buffer.prefix(splitIdx))
+                let remainder = Array(state.buffer.dropFirst(splitIdx))
+                let chunkDur = Double(chunkSamples.count) / sampleRate
+                chunkEndT = startT + chunkDur
+
+                let overlapCount = min(chunkSamples.count, Int(0.20 * sampleRate))
+                let overlapPrefix = Array(chunkSamples.suffix(overlapCount))
+                state = TrackVADState(noiseFloorRMS: preservedNoiseFloor)
+                state.buffer = overlapPrefix + remainder
+                state.chunkStartTime = max(0, chunkEndT - Double(overlapCount) / sampleRate)
+                state.speechSeconds = Double(remainder.count) / sampleRate
                 state.trailingSilenceSeconds = 0
             } else {
-                state = TrackVADState()
+                state = TrackVADState(noiseFloorRMS: preservedNoiseFloor)
             }
 
             if track == .mic { micVAD = state } else { systemVAD = state }
 
-            if hadEnoughSpeech {
-                enqueueChunk(ChunkJob(track: track, samples: chunkSamples, startTime: startT, endTime: endT))
+            if hadEnoughSpeech && !chunkSamples.isEmpty {
+                enqueueChunk(ChunkJob(track: track, samples: chunkSamples, startTime: startT, endTime: chunkEndT, capturedAt: Date()))
             }
         } else {
             if track == .mic { micVAD = state } else { systemVAD = state }
@@ -266,10 +358,15 @@ final class LiveMeetingTranscriptionService: ObservableObject {
         let endT = max(startT + 0.2, nowElapsed)
         let samples = state.buffer
         if track == .mic { micVAD = TrackVADState() } else { systemVAD = TrackVADState() }
-        enqueueChunk(ChunkJob(track: track, samples: samples, startTime: startT, endTime: endT))
+        enqueueChunk(ChunkJob(track: track, samples: samples, startTime: startT, endTime: endT, capturedAt: Date()))
     }
 
     private func enqueueChunk(_ job: ChunkJob) {
+        // In live video subtitle mode, never let a stale backlog pile up behind slow ASR/model reloads:
+        // drop older unstarted chunks and keep only the newest chunk.
+        if chunkProfile == .liveSubtitle && !pendingChunks.isEmpty {
+            pendingChunks.removeAll(keepingCapacity: true)
+        }
         pendingChunks.append(job)
         if workerTask == nil {
             workerTask = Task(priority: .utility) { [weak self] in
@@ -326,11 +423,19 @@ final class LiveMeetingTranscriptionService: ObservableObject {
                     sourceTrack: job.track.rawValue,
                     refinementState: .settled
                 )
+                let asrFinishedAt = Date()
+                let audioDurMs = Int((Double(job.samples.count) / sampleRate * 1000.0).rounded())
+                let timing = LiveSegmentTiming(
+                    audioCapturedAt: job.capturedAt,
+                    asrCompletedAt: asrFinishedAt,
+                    audioDurationMs: audioDurMs
+                )
                 segments.append(segment)
                 segments.sort { ($0.startTime ?? 0) < ($1.startTime ?? 0) }
                 latestCaption = "\(segment.speaker): \(cleaned)"
                 statusNote = L10n.t("ถอดสดแล้ว \(segments.count) ท่อน", "\(segments.count) live turns transcribed")
                 onSegmentSettled?(segment)
+                onSegmentSettledWithTiming?(segment, timing)
             } catch {
                 statusNote = L10n.t("ถอดช่วง \(Self.formatTimestamp(job.startTime)) ไม่สำเร็จ", "Chunk failed at \(Self.formatTimestamp(job.startTime))")
                 WipaLogger.shared.warning("LiveMeetingASR", "Chunk transcription failed at \(Self.formatTimestamp(job.startTime)): \(error.localizedDescription)")
@@ -351,14 +456,22 @@ final class LiveMeetingTranscriptionService: ObservableObject {
             _ = await openThai.pingASRServer(baseURL: settings.openThaiASRBaseURL)
         }
 
+        let hasExplicitForeignSource = sourceLanguageOverride != nil && sourceLanguageOverride != .auto && sourceLanguageOverride != .thai
         let preferWhisper = (settings.asrEngine == .localWhisper && openThai.whisperReady)
+            || (hasExplicitForeignSource && openThai.whisperReady)
+            || (sourceLanguageOverride == .auto && openThai.whisperReady)
             || (settings.asrEngine == .auto && settings.language != .thai && openThai.whisperReady)
 
         if preferWhisper {
-            let whisperLang = Self.preferredWhisperLanguage(
-                configured: settings.language,
-                recentTrackTexts: recentTrackTexts
-            )
+            let whisperLang: String
+            if let override = sourceLanguageOverride {
+                whisperLang = override.whisperLanguageCode
+            } else {
+                whisperLang = Self.preferredWhisperLanguage(
+                    configured: settings.language,
+                    recentTrackTexts: recentTrackTexts
+                )
+            }
             do {
                 let text = try await openThai.transcribeFile(
                     audioURL: wavURL,
@@ -374,11 +487,12 @@ final class LiveMeetingTranscriptionService: ObservableObject {
             }
         }
 
-        if settings.asrEngine == .appleSpeech || settings.language == .english {
+        if settings.asrEngine == .appleSpeech || settings.language == .english || hasExplicitForeignSource {
             do {
                 return try await SpeechService.shared.transcribeAudioFile(
                     url: wavURL,
                     language: settings.language,
+                    localeIdentifierOverride: sourceLanguageOverride?.appleLocaleIdentifier,
                     treatNoSpeechAsEmpty: true
                 )
             } catch {
@@ -418,6 +532,39 @@ final class LiveMeetingTranscriptionService: ObservableObject {
             sum += s * s
         }
         return sqrt(sum / Float(samples.count))
+    }
+
+    /// Scans the tail of a buffer in 50ms windows and returns the sample index of the lowest-energy dip
+    /// so forced splits occur between words/clauses instead of mid-syllable.
+    nonisolated static func findQuietestSplitIndex(
+        in samples: [Float],
+        sampleRate: Double,
+        searchTailSeconds: Double,
+        minPrefixSeconds: Double
+    ) -> Int {
+        let total = samples.count
+        let minStart = min(total, max(0, Int(minPrefixSeconds * sampleRate)))
+        let searchStart = max(minStart, total - Int(searchTailSeconds * sampleRate))
+        let windowSize = max(160, Int(0.05 * sampleRate)) // 50ms
+        let stepSize = max(80, windowSize / 2)
+        guard searchStart + windowSize < total else { return total }
+
+        var bestIndex = total
+        var bestEnergy: Float = .greatestFiniteMagnitude
+        var idx = searchStart
+        while idx + windowSize <= total {
+            var sum: Float = 0
+            for i in idx..<(idx + windowSize) {
+                let v = samples[i]
+                sum += v * v
+            }
+            if sum < bestEnergy {
+                bestEnergy = sum
+                bestIndex = idx + (windowSize / 2)
+            }
+            idx += stepSize
+        }
+        return bestIndex
     }
 
     private static func formatTimestamp(_ seconds: TimeInterval) -> String {
